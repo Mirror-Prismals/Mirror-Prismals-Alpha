@@ -2,6 +2,9 @@ import importlib.util
 from pathlib import Path, PurePosixPath
 import tempfile
 import unittest
+from unittest import mock
+import subprocess
+import zipfile
 
 spec = importlib.util.spec_from_file_location("export_source", Path(__file__).with_name("export_source.py"))
 module = importlib.util.module_from_spec(spec)
@@ -9,6 +12,24 @@ spec.loader.exec_module(module)
 
 
 class SourceRules(unittest.TestCase):
+    def repository_fixture(self, root):
+        files = {"Wormwood/main.rs": "mirror", "Wormwood/Cargo.standalone.toml": "mirror manifest",
+                 "Wormwood/Cargo.standalone.lock": "mirror lock", "Prismals/src/lib.rs": "prismals",
+                 "Prismals/Cargo.standalone.toml": "mod manifest", "Prismals/Cargo.standalone.lock": "mod lock",
+                 "Wormwood/Modding/API/src/lib.rs": "api"}
+        for name, content in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(root), *args], stderr=subprocess.DEVNULL).decode().strip()
+        git("init", "-q")
+        git("config", "user.name", "Source test")
+        git("config", "user.email", "source-test@invalid.local")
+        git("add", ".")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
     def test_private_and_generated_trees_are_excluded(self):
         for name in ("Wormwood/USER/Workstation/Current.wormwood", "Wormwood/.git/config",
                      "Wormwood/output/Mirror.app/Contents/MacOS/wormwood", "Prismals/target/release/lib.dylib",
@@ -37,6 +58,39 @@ class SourceRules(unittest.TestCase):
     def test_missing_template_fails_instead_of_broken_source(self):
         with self.assertRaisesRegex(ValueError, "standalone build input"):
             module.archive_members("mirror", {"Wormwood/main.rs": ("a", 0)})
+
+    def test_source_mutated_after_inventory_leaves_no_archives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            commit = self.repository_fixture(root)
+            output = Path(directory) / "artifacts"
+            original = module.archive_members
+            def change_second_product(product, tracked):
+                if product == "prismals":
+                    # Same byte length proves this check validates content,
+                    # rather than only size or a fresh mutable-file digest.
+                    (root / "Prismals/src/lib.rs").write_text("mutated!")
+                return original(product, tracked)
+            with mock.patch.object(module, "archive_members", side_effect=change_second_product):
+                with self.assertRaisesRegex(ValueError, "changed while archiving"):
+                    module.archives(root, commit, "test", output)
+            self.assertFalse(list(output.glob("*.zip")))
+            self.assertFalse(list(output.glob("*.partial")))
+            self.assertFalse((output.parent / "source-artifacts.json").exists())
+
+    def test_archives_are_deterministic_and_preserve_original_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            commit = self.repository_fixture(root)
+            first = module.archives(root, commit, "test", Path(directory) / "one")
+            second = module.archives(root, commit, "test", Path(directory) / "two")
+            self.assertEqual([row["sha256"] for row in first], [row["sha256"] for row in second])
+            for row in first:
+                with zipfile.ZipFile(Path(directory) / "one" / row["filename"]) as archive:
+                    self.assertIsNone(archive.testzip())
+                self.assertEqual(row["source_commit"], commit)
 
 
 if __name__ == "__main__":

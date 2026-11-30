@@ -513,7 +513,8 @@ pub(crate) struct Runtime {
     load_failed: bool,
     #[cfg(target_os="wasi")]
     exact_browser_revision: Option<u64>,
-    #[cfg(target_os="macos")]
+    // Opening a world session is shared desktop behavior, even where the
+    // platform has no relay adapter consuming this generation yet.
     opened: u64,
     session_lock: Option<std::fs::File>,
 }
@@ -523,7 +524,6 @@ impl Default for Runtime {
             session_path:None, checked:false, enabled:!cfg!(test), saved_revision:None, worker:None, error:None, load_failed:false,
             #[cfg(target_os="wasi")]
             exact_browser_revision:None,
-            #[cfg(target_os="macos")]
             opened:0,
             session_lock:None,
         }

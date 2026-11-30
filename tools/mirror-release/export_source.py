@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import tempfile
 import zipfile
 
 REPOSITORY = "Mirror-Prismals/Mirror-Prismals-Alpha"
@@ -176,7 +177,7 @@ def git(repository: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(repository), *args])
 
 
-def tracked_files(repository: Path, commit: str) -> tuple[str, dict[str, tuple[Path, int]]]:
+def tracked_files(repository: Path, commit: str) -> tuple[str, dict[str, tuple[Path, int, str, int]]]:
     commit = git(repository, "rev-parse", "--verify", f"{commit}^{{commit}}").decode().strip()
     rows = git(repository, "ls-tree", "-rlz", commit).split(b"\0")
     tracked = {}
@@ -194,13 +195,19 @@ def tracked_files(repository: Path, commit: str) -> tuple[str, dict[str, tuple[P
         blob = git(repository, "cat-file", "blob", oid.decode())
         if blob.startswith(b"version https://git-lfs.github.com/spec/v1\n"):
             match = re.search(rb"oid sha256:([0-9a-f]{64})\nsize ([0-9]+)", blob)
-            if not match or path.stat().st_size != int(match[2]) or digest(path) != match[1].decode():
+            if not match:
+                raise ValueError(f"Invalid Git LFS pointer: {name}")
+            expected_sha, expected_size = match[1].decode(), int(match[2])
+            if path.stat().st_size != expected_size or digest(path) != expected_sha:
                 raise ValueError(f"Git LFS source is missing or modified: {name}; run git lfs pull")
         else:
-            actual = hashlib.sha1(f"blob {path.stat().st_size}\0".encode() + path.read_bytes()).hexdigest()
-            if actual != oid.decode():
+            expected_sha, expected_size = hashlib.sha256(blob).hexdigest(), len(blob)
+            if path.stat().st_size != expected_size or digest(path) != expected_sha:
                 raise ValueError(f"Working source differs from pinned commit: {name}")
-        tracked[name] = (path, 0o755 if mode == b"100755" else 0o644)
+        # Keep the expected bytes derived from the immutable Git object, not
+        # from a later read of the possibly changing working-tree file.
+        tracked[name] = (path, 0o755 if mode == b"100755" else 0o644,
+                         expected_sha, expected_size)
     return commit, tracked
 
 
@@ -230,38 +237,72 @@ def archives(repository: Path, commit: str, tag: str, output: Path) -> list[dict
         raise ValueError("Unsafe release tag")
     commit, tracked = tracked_files(repository, commit)
     output.mkdir(parents=True, exist_ok=True)
-    results = []
-    for product in ("mirror", "prismals"):
-        name = "Mirror" if product == "mirror" else "Prismals"
-        archive = output / f"{name}-{tag}-source.zip"
-        if archive.exists():
-            raise ValueError(f"Refusing to overwrite released source: {archive}")
-        members = archive_members(product, tracked)
-        prefix = f"{name}-source/"
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as bundle:
-            for relative, (path, mode) in sorted(members.items()):
-                info = zipfile.ZipInfo(prefix + relative, (2026, 1, 1, 0, 0, 0))
-                info.external_attr = (0o100000 | mode) << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
-                with path.open("rb") as source, bundle.open(info, "w", force_zip64=True) as destination:
-                    shutil.copyfileobj(source, destination, 1024 * 1024)
-            provenance = {"schema_version": 1, "repository": REPOSITORY, "commit": commit,
-                          "tag": tag, "product": product,
-                          "manifest_mapping": {f"{'Wormwood' if product == 'mirror' else 'Prismals'}/Cargo.standalone.toml": "Cargo.toml", "Cargo.standalone.lock": "Cargo.lock"},
-                          "files": [{"path": relative, "sha256": digest(path), "bytes": path.stat().st_size}
-                                    for relative, (path, _) in sorted(members.items())]}
-            provenance_info = zipfile.ZipInfo(prefix + "source-provenance.json", (2026, 1, 1, 0, 0, 0))
-            provenance_info.external_attr = 0o100644 << 16
-            provenance_info.compress_type = zipfile.ZIP_DEFLATED
-            bundle.writestr(provenance_info, json.dumps(provenance, indent=2, sort_keys=True) + "\n")
-        with zipfile.ZipFile(archive) as bundle:
-            failed = bundle.testzip()
-            if failed:
-                raise ValueError(f"Source ZIP CRC failure: {failed}")
-        results.append({"product": product, "kind": "source", "platform": "source", "filename": archive.name,
-                        "bytes": archive.stat().st_size, "sha256": digest(archive), "source_commit": commit})
-    write_json(output.parent / "source-artifacts.json", results)
-    return results
+    results, pending, published = [], [], []
+    manifest_partial = None
+    try:
+        for product in ("mirror", "prismals"):
+            name = "Mirror" if product == "mirror" else "Prismals"
+            archive = output / f"{name}-{tag}-source.zip"
+            if archive.exists():
+                raise ValueError(f"Refusing to overwrite released source: {archive}")
+            with tempfile.NamedTemporaryFile(prefix=archive.name + ".", suffix=".partial",
+                                             dir=output, delete=False) as temporary:
+                partial = Path(temporary.name)
+            pending.append((partial, archive))
+            members = archive_members(product, tracked)
+            prefix = f"{name}-source/"
+            with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as bundle:
+                for relative, (path, mode, expected_sha, expected_size) in sorted(members.items()):
+                    info = zipfile.ZipInfo(prefix + relative, (2026, 1, 1, 0, 0, 0))
+                    info.external_attr = (0o100000 | mode) << 16
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    copied_sha, copied_size = hashlib.sha256(), 0
+                    with path.open("rb") as source, bundle.open(info, "w", force_zip64=True) as destination:
+                        for block in iter(lambda: source.read(1024 * 1024), b""):
+                            copied_sha.update(block)
+                            copied_size += len(block)
+                            destination.write(block)
+                    if copied_size != expected_size or copied_sha.hexdigest() != expected_sha:
+                        raise ValueError(f"Source changed while archiving pinned commit: {relative}")
+                provenance = {"schema_version": 1, "repository": REPOSITORY, "commit": commit,
+                              "tag": tag, "product": product,
+                              "manifest_mapping": {f"{'Wormwood' if product == 'mirror' else 'Prismals'}/Cargo.standalone.toml": "Cargo.toml", "Cargo.standalone.lock": "Cargo.lock"},
+                              "files": [{"path": relative, "sha256": expected_sha, "bytes": expected_size}
+                                        for relative, (_, _, expected_sha, expected_size) in sorted(members.items())]}
+                provenance_info = zipfile.ZipInfo(prefix + "source-provenance.json", (2026, 1, 1, 0, 0, 0))
+                provenance_info.external_attr = 0o100644 << 16
+                provenance_info.compress_type = zipfile.ZIP_DEFLATED
+                bundle.writestr(provenance_info, json.dumps(provenance, indent=2, sort_keys=True) + "\n")
+            with zipfile.ZipFile(partial) as bundle:
+                failed = bundle.testzip()
+                if failed:
+                    raise ValueError(f"Source ZIP CRC failure: {failed}")
+            results.append({"product": product, "kind": "source", "platform": "source", "filename": archive.name,
+                            "bytes": partial.stat().st_size, "sha256": digest(partial), "source_commit": commit})
+        # All bytes and CRCs for both products are verified before either public
+        # filename appears. A failed second product leaves no first-product ZIP.
+        manifest = output.parent / "source-artifacts.json"
+        with tempfile.NamedTemporaryFile(prefix=manifest.name + ".", suffix=".partial",
+                                         dir=manifest.parent, delete=False) as temporary:
+            manifest_partial = Path(temporary.name)
+        write_json(manifest_partial, results)
+        for _, archive in pending:
+            if archive.exists():
+                raise ValueError(f"Refusing to overwrite released source: {archive}")
+        for partial, archive in pending:
+            partial.rename(archive)
+            published.append(archive)
+        manifest_partial.replace(manifest)
+        return results
+    except BaseException:
+        for archive in published:
+            archive.unlink(missing_ok=True)
+        raise
+    finally:
+        for partial, _ in pending:
+            partial.unlink(missing_ok=True)
+        if manifest_partial is not None:
+            manifest_partial.unlink(missing_ok=True)
 
 
 def main() -> None:
