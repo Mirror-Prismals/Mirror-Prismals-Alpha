@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "source": "Baked/Clips/images.rgba8",
+  "grain_scale": 0.25,
+  "entries": [
+    {
+      "name": "aluminum",
+      "base": [
+        0,
+        1536,
+        288,
+        0
+      ],
+      "grain": [
+        442368,
+        1280,
+        120,
+        0
+      ]
+    },
+    {
+      "name": "black-aluminum",
+      "base": [
+        595968,
+        1536,
+        288,
+        0
+      ],
+      "grain": [
+        1038336,
+        1280,
+        120,
+        0
+      ]
+    }
+  ]
+}

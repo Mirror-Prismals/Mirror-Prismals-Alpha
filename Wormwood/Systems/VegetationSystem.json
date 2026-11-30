@@ -1,0 +1,209 @@
+{
+  "system": "VegetationSystem",
+  "layer": 2,
+  "functions": {
+    "QueryPerches": {
+      "calls": []
+    },
+    "QueryPlants": {
+      "calls": []
+    },
+    "QueryGeometry": {
+      "calls": []
+    },
+    "AdvanceGrowth": {
+      "calls": []
+    },
+    "ApplyDamage": {
+      "calls": []
+    },
+    "Snapshot": {
+      "calls": []
+    },
+    "Restore": {
+      "calls": []
+    },
+    "QueryWood": {
+      "calls": []
+    },
+    "MaterialTree": {
+      "calls": []
+    }
+  },
+  "init_steps": [],
+  "intent": {
+    "schema_version": 1,
+    "behaviors": [
+      {
+        "id": "stable_living_vegetation",
+        "description": "Derive reusable tree structure, curved leaves, bark and coherent wind from stable plant identity and explicit age/damage state. Habitat and perch queries use continuous world coordinates independently of the render list. Authored venue clearings suppress geometry/wood/perches while preserving persistent plant identity. November 12 regional geography selects generated trees through the shared forest membership, including the eastern forest between 1 km and 21 km east, its northwest extension, and the forest 11 to 41 km north. Polar snow, seas, plains and desert have no generated trees. This selection applies to nearby discovery and direct root lookup. Near foliage and authored understory sample offline image albedo and roughness; existing silhouette masks, geometry, ecology, LOD selection and far-tree images remain independent. Distant representative selection descends through deterministic hashed quadrants, retaining parent representatives during refinement while removing regular lattice-corner subsampling. Actual roots, stable IDs, habitat membership and geometry budgets are unchanged. At the author's November 22 graphics-redesign request, near trees use connected leaf-bearing shoots and petioles, curved authored leaf outlines and thicker indexed branch sections. The stable structural branch graph, root IDs, age/damage interpretation and stored physical wood remain authoritative. Native surfaces evaluate diffuse light, roughness-controlled GGX reflection and leaf transmission in linear light, then apply a common display shoulder and horizon haze. The earlier flat display-space leaf lighting and independent fixed-angle atlas sampling are superseded; desktop atlas sampling interpolates adjacent views within one species. The second November22 visual review replaces identical broadleaf proxy patterns with seeded seven-by-six leaf layouts surrounding connected twig/leaf geometry. Proxy seasonal loss is per leaf cell rather than whole-cluster disappearance. Lighting properties interpolate over the triangle while material kind remains a separate flat varying, preserving root-to-tip ambient occlusion. Leaf cuticle roughness and metric bark furrows add bounded surface response; existing white/black clipping is not used to conceal missing geometry. Conifer needle patches also use independent stable layout phases while retaining their existing needle cell scales; their physical roughness remains fixed at0.60.",
+        "retention": "supported",
+        "selection": "Mirror vegetation replacement. Architectural profiles are artistic approximations; explicit growth steps do not establish complete recruitment, competition, hydrology or ecological calibration. Damage state commits only after the application has accepted a material interaction; this operation does not create physical wood. Discovery now applies Pennsylvania habitat density; exact root-ID resolution retains the original placement membership so existing saved individuals remain resolvable. Visual season does not advance ecological age. Central-PA species replace the generic profile mixture for generated sites; existing IDs and roots remain. Old saved branch damage applies to the corresponding branch IDs on the new species architecture; exact historical silhouettes are not preserved. Previously stored physical bodies retain their stored branches. Original generic profiles remain available for regression and explicit callers. The author rejects full-crown geometric LODs that change species silhouette. The solid conical hemlock and generic crossed crown envelopes are explicitly retired as desktop forest representations. Desktop distant trees now use multi-angle cutouts baked from production detailed meshes; damaged or mechanically moving trees retain surviving geometry. iOS retains geometric Far meshes pending device-specific integration. Author-requested November 10 expansion adds sugar maple, black cherry and yellow birch, and raises occupancy multiplier .95 to 1.25 without moving candidate roots. Seven-species desktop cutouts replace the four-species atlas. Existing species/damage interpretation can change; stored physical branch bodies remain unchanged. The former saved-root membership expectation is superseded outside the authored forest regions; retained physical wood bodies are not deleted. November 22 explicitly changes the earlier rendering limits and appearances: live geometry is bounded at 196608 triangles; reflection-plane clipping may use at most 393216 triangles and 1179648 vertices/indices. Near is preferred below 24 metres, Middle below 112 metres, subject to the nearest-first budget; the earlier 32-metre Near boundary is superseded. The old 16384/32768 limits are retired, not disabled. Raising these bounds is not evidence of acceptable frame time. Trunk and attached foliage keep shared CPU tree sway. The independent per-leaf flutter remains frozen in the cached rest mesh; this revision does not claim a dynamic branch/leaf physics solver or GPU-driven clustered forest renderer.",
+        "implements": [
+          "QueryPerches",
+          "QueryPlants",
+          "QueryGeometry",
+          "AdvanceGrowth",
+          "ApplyDamage",
+          "Snapshot",
+          "Restore",
+          "QueryWood",
+          "MaterialTree"
+        ],
+        "sources": [
+          "BaseSystem/LayerTwo/VegetationSystem.rs",
+          "BaseSystem/LayerFour/VegetationGeometry.rs",
+          "Vegetation/Forest.rs",
+          "Host/Host.rs",
+          "Vegetation/mod.rs",
+          "Vegetation/Math.rs",
+          "Vegetation/Profiles.rs",
+          "Vegetation/BranchGraph.rs",
+          "Vegetation/Geometry.rs",
+          "Procedures/Shaders/vegetation.gl.vert",
+          "Procedures/Shaders/vegetation.gl.frag",
+          "Procedures/Shaders/vegetation.vert",
+          "Procedures/Shaders/vegetation.frag",
+          "Procedures/Shaders/vegetation.wgsl",
+          "Procedures/Shaders/vegetation.ios.vert",
+          "Procedures/Shaders/vegetation.ios.frag",
+          "Procedures/Shaders/vegetation.shadow.frag",
+          "Procedures/Shaders/vegetation.shadow.vk.frag",
+          "Procedures/Shaders/vegetation.shadow.ios.frag",
+          "Vegetation/Packet.rs",
+          "Render/Vegetation/mod.rs",
+          "Render/Vegetation/opengl.rs",
+          "Render/Vegetation/vulkan.rs",
+          "Render/Vegetation/webgpu.rs",
+          "Render/Scene.rs",
+          "Vegetation/Season.rs",
+          "Terrain/Woodland.rs",
+          "Vegetation/Species.rs",
+          "Art/Trees/species.json",
+          "Art/Trees/make_trees.py",
+          "Render/TreeCheck.rs",
+          "Audio/Volumes.rs",
+          "Vegetation/Impostor.rs",
+          "Vegetation/ImpostorBake.rs",
+          "Art/Trees/LOD/bounds.json",
+          "Art/Trees/LOD/impostors.rgba",
+          "Art/Trees/make_hardwoods.py",
+          "Terrain/Regions.rs",
+          "Vegetation/SurfaceMaterials.rs",
+          "Art/Understory/export_image_materials.py",
+          "BuildSupport/generate_vegetation_surface_shaders.py",
+          "Procedures/Assets/Vegetation/surfaces.rgba",
+          "BuildSupport/generate_vegetation_lighting.py",
+          "Render/Vegetation/GLES.h",
+          "Render/Vegetation/GLES.m",
+          "Vegetation/INTEGRATION.txt"
+        ],
+        "checks": [
+          {
+            "id": "identity_state_habitat",
+            "kind": "behavior",
+            "expectation": "Tree and branch IDs survive camera movement and detail changes; snapshots preserve growth/damage. Perches respect caller distance bounds, stay separate, and exclude removed branches and trees. Invalid snapshots do not change state. Targeted occupied-perch refresh resolves stable keys without habitat ranking and distinguishes confirmed removal from unresolved lookup.",
+            "procedure": "Run vegetation state/geometry checks through integration owner; exercise registered QueryPerches and QueryGeometry hooks in the live application and restore a saved snapshot. Verify every caller handles an empty habitat result. Tests and runtime results remain separate. Run targeted_perches_follow_wind_and_distinguish_removal_from_lookup_miss. Validate native indexed packet bounds and 208-byte Scene packing with native_packet_retains_indexed_layout_and_integer_shadow_option. Run plant_identity_encodes_face_and_signed_coordinates_without_xor_aliases and the unchanged root-equality assertions in tree_identity_is_not_a_render_query_index. Snapshot schema2 retains current age/damage; legacy ambiguous schema1 must fail before state mutation. Run direct_site_resolution_matches_discovery_roots_across_faces_and_seams; targeted refresh/damage must resolve exact IDs independently of candidate truncation. ApplyDamage prepare:true returns exact detached subtree without changing living state. An expected_revision commit must reject stale plans before mutation; descriptors retain parent and both tapered branch radii. Physical material acceptance remains the application/material owner responsibility. Confirm the three lighting w components carry a nonzero spherical up vector; the new atmosphere vec4 contains horizon RGB and positive extinction distance before integer options. Reject malformed packets before native upload."
+          },
+          {
+            "id": "leaf_tree_hillside_realism",
+            "kind": "behavior",
+            "expectation": "Solid placeholder crowns are replaced in the live scene by layered foliage with gaps, inner branches, curved varied leaves, bark relief, backlighting, silhouette-matched shadows and shared branch/leaf wind. Distant detail remains bounded without changing plant identity. Near leaves begin at explicit petioles on leaf-bearing shoots rather than unconnected random crown-volume positions. Actual leaf outlines are not clipped to an unrelated ellipse. Aggregate sprays retain metre-scale leaf/needle holes; their color and sunlight-depth silhouettes agree.",
+            "procedure": "Run leaf_shoots_and_petioles_share_exact_structural_attachment, indexed_canopies_are_bounded_without_expanding_every_triangle_vertex, winter_and_partial_leaf_drop_preserve_the_same_branch_mesh and existing identity/damage/wind tests. Capture comparable leaf, whole-tree and hillside views in front light and backlight on each selected native backend. Inspect attachment, silhouettes from horizontal and elevated views, crown depth, material response, wind and the detailed-to-atlas transition. The earlier October30 far geometric envelope is retired on desktop; the current desktop representation remains a multi-view atlas baked from actual detailed meshes, while iOS uses geometric Far. Check total live geometry <=196608 triangles and worst-case reflected geometry <=393216, plus 1179648 vertex/index transport bounds. Measure CPU preparation, GPU color/shadow time, memory and complete frame time separately. Compiler, numeric, source and Blender evidence do not establish native image quality or performance. In the second review, compare the seeded proxy layouts and cell-level seasonal cover with their offline bake. Verify flat materialKind versus smooth material properties on all native shader interfaces, and inspect continuous grass/leaf occlusion rather than triangle bands. Inspect bark furrow scale under grazing light and leaf cuticle highlights without glossy wood. Inspect new native images before accepting realism; shader validation alone does not satisfy this obligation. Verify repeated unchanged forest packets do not rebuild known oversized/rejected meshes; cached counts are invalidated with the local mesh key. Native frame cost remains separately measured."
+          },
+          {
+            "id": "central_pa_species",
+            "kind": "behavior",
+            "expectation": "White oak, red maple, eastern white pine and eastern hemlock use Blender-authored branch graphs and leaf outlines. Stable habitat-weighted selection agrees in discovery and exact-ID resolution. Evergreens retain green foliage in winter. Species differ in crown, foliage and bark without altering site roots or the geometry budget.",
+            "procedure": "Run pa_species tests and existing vegetation identity, damage, perching, packet and budget regressions. Review Blender lineup and native near/middle/distant views in summer and winter; validate wind, cutting, shadows and frame cost separately."
+          },
+          {
+            "id": "authored_tree_wood_bound",
+            "kind": "behavior",
+            "expectation": "QueryWood retains all branches of up to 128 queried trees. Acoustic ingestion uses the same bound derived from the largest authored branch graph, including 88-branch conifers. No silent branch truncation or disabled live audio is used to pass in-game DAW validation.",
+            "procedure": "Run authored_conifer_wood_bound_accepts_complete_query_and_rejects_overflow, then run the in-game workstation benchmark through the real theatre computer transition with live EnvironmentAudioSystem and verify normal cleanup and zero wood-volume errors."
+          },
+          {
+            "id": "authored_branch_identity_bounds",
+            "kind": "behavior",
+            "expectation": "Every perch emitted by an authored tree can be refreshed by identity, including IDs above30. Damage and vegetation/physical-wood restore accept the same complete authored branch graphs and reject out-of-range identities without mutation.",
+            "procedure": "Run authored_high_branch_perches_refresh_and_damage_roundtrip and vegetation regressions, then an extended normal Play Mirror session with birds/audio enabled plus the embedded game DAW. Preserve unresolved lookup versus confirmed removal semantics."
+          },
+          {
+            "id": "species_lod_silhouette_continuity",
+            "kind": "behavior",
+            "expectation": "Desktop forest LOD retains the corresponding detailed species crown and branches, exact root and growth scale, season and orientation. No solid conical replacement or grid of generic leaf ellipses is emitted for whole crowns. The total geometry budget remains bounded. Broken branches never reappear through an undamaged baked image.",
+            "procedure": "Run vegetation tests including atlas layers/root bounds, stable identity and total forest budget. Run --check-trees WebGPU/OpenGL and the bounded normal-scene forest-floor/forest-edge/forest-ridge review poses. Compare near geometry and baked LOD at 24/48/80 metres and elevated views; inspect silhouettes, representative orientation interpolation, summer/winter, thinning and damage. Near is preferred below 24 metres and Middle below 112 metres; the former 32-metre threshold and 16384/32768 limits are superseded by 196608 live/393216 reflected triangles. Verify adjacent 16-view interpolation wraps within the same species and matches color/shadow masks. Review camera travel at 1/3/6km, clearings, frame time and the normal game launch independently. All native appearance/performance obligations remain pending until their actual review. The native atlas payload now appends nine isolated normal/coverage mip levels and calibrated per-view seasonal alpha cutoffs. Validate mip offsets and upload sizes on every backend, preserve the base/surface prefixes, and compare magnified leaf masks with minified summer/autumn crowns during camera motion. Minified samples must not use the old unfiltered 192x256 seasonal hash. Compare silhouette area, angle-wrap continuity and normal response; static shader validation alone does not establish visual stability."
+          }
+        ]
+      },
+      {
+        "id": "pa_understory_colonies",
+        "description": "Render Christmas fern, mountain laurel and mayapple colonies on woodland terrain through the native vegetation packet. Ground flora is visual decoration and does not create tree, perch or wood identities. Include witch-hazel, wood sorrel, Pennsylvania sedge and decorative sandstone/shale/streamstone colonies. Near foliage and authored understory sample offline image albedo and roughness; existing silhouette masks, geometry, ecology, LOD selection and far-tree images remain independent. November 22 adds world-anchored grass and sedge-like crowns through GroundCover, sharing this packet but retaining separate deterministic placement and support filters. Authored living understory now follows coherent wind with stiff roots; stone assets remain stationary. The final November22 fern refinement replaces the selected Christmas-fern render mesh with three cached rosette variants in Vegetation/Fern.rs: eight arching rachises with attached paired pinnae. The original Blender fern asset remains as an explicit reference alternative; it is no longer the selected live fern path. Mountain laurel now selects three cached branching shrub variants from Vegetation/Laurel.rs, with broad attached oval leaves and bark. The former ladder-like mountain-laurel live mesh is retired; its authored asset is preserved as a reference. All other understory asset selections remain.",
+        "retention": "supported",
+        "selection": "Requested Pennsylvania fern hollow and laurel/mayapple understory. Three authored variants and three decimated mesh levels per species. Stable six-metre cube-face colony seeds; soil, moisture, woodland, water and venue-clearance filters. Flora shares the existing total geometry budget, using at most one half, within 40 metres. Mayapple is visible on calendar days 85 through 230; fern and laurel remain. The former laurel flowering artwork is retained with the authored reference asset; the replacement live shrub currently renders leaves and bark only. The original no-wind understory selection is superseded on November 22 by analytic wind deformation of living flora. Ecological growth, cutting, plant collision and gathering are not established by this visual integration. November 10 expansion raises candidate colony occupancy from 0.58 to 0.86 and small colony sizes from four to six; original colonies retain their species. New deciduous shrub/herb artwork hides outside days 85..300. Stones have no collision or material-transfer claim. The authored colonies retain their 40-metre limit; the grass layer extends to 80 metres with density thinning from 32 metres. The combined understory/grass budget uses one half of the current live triangle budget, with grass initially allocated three quarters of that share. Render budget exhaustion may simplify or omit visual plants; it does not remove physical turf. Christmas fern retains its existing placement, evergreen season, wind and colony identity. Its cached LODs use 672, 204 and 80 triangles at the existing 10/23-metre thresholds. The retired fern asset is retained in Art/Understory/runtime.json for reference, not silently deleted. Mountain laurel preserves species1 placement, colony identity, wind and evergreen scheduling while selecting its new 960/296/102-triangle LODs at the existing 10/23-metre thresholds. This explicitly replaces the former live laurel asset selection without deleting the reference data.",
+        "implements": [
+          "QueryGeometry"
+        ],
+        "sources": [
+          "Vegetation/Understory.rs",
+          "Vegetation/Fern.rs",
+          "Vegetation/Laurel.rs",
+          "Vegetation/mod.rs",
+          "BaseSystem/LayerFour/VegetationGeometry.rs",
+          "Art/Understory/export_runtime.py",
+          "Art/Understory/runtime.json",
+          "Art/Understory/make_woodland_expansion.py",
+          "Vegetation/SurfaceMaterials.rs",
+          "Art/Understory/export_image_materials.py",
+          "BuildSupport/generate_vegetation_surface_shaders.py",
+          "Procedures/Assets/Vegetation/surfaces.rgba",
+          "Vegetation/GroundCover.rs",
+          "BuildSupport/generate_vegetation_lighting.py"
+        ],
+        "checks": [
+          {
+            "id": "understory_native_placement_budget",
+            "kind": "behavior",
+            "expectation": "Meshes retain authored material colors, finite Y-up geometry and decreasing LOD costs. Colony roots remain stable across camera anchors, avoid water and venue clearings, and fit the shared vegetation packet budget.",
+            "procedure": "Run authored_understory and colonies tests plus vegetation regressions. Run native WebGPU/OpenGL game captures near woodland ground and inspect fern silhouettes, the current laurel leaf/bark shrub, mayapple leaves, terrain contact and tree coexistence. Check runtime packet counts; independently evaluate LOD transitions and frame cost. Compilation and Blender previews alone do not establish native appearance. Confirm living assets deform under the shared wind while decorative stone positions remain unchanged; inspect coexistence with the new grass layer at the actual combined packet budget. Run arching_fern_rosettes_have_grounded_paired_pinnae_and_bounded_lods; verify paired pinnae remain attached, frond tips hang below their peak, all three variants are finite and budgets match 672/204/80 triangles. Native review must confirm the new fern at close range, its 10/23-metre transitions and unchanged nonfern colonies. Run laurel_is_a_branched_shrub_with_connected_waxy_leaves_and_bounded_lods; inspect continuous primary/secondary/tip attachment, attached oval leaves, finite bounds and exact 960/296/102-triangle budgets. Review native shrub silhouette, waxy leaf response and 10/23-metre transitions. Retained reference flowering artwork is not evidence of live flowers in the new shrub."
+          }
+        ]
+      },
+      {
+        "id": "world_anchored_ground_cover",
+        "description": "Display habitat-dependent grass and sedge-like crowns rooted to deterministic four-metre tiles, using actual curved tapered blades nearby and cutout tuft cards farther away. Crown roots are stable across camera movement and representation changes. Analytic traveling wind bends tips; explicit grounded-player contact creates bounded temporary displacement with recovery. This is visual vegetation over the existing matter simulation, not a separate grass collision or root solver. The second visual pass uses finer, shorter grass geometry and interspersed curled fallen leaves. Material10 is solid two-sided litter geometry using vertex albedo, roughness and modest transmission; it does not require a new texture or binding. Distant material9 resolves thirteen irregular independently rooted blades with elliptical arcs, large height variation and modest blade-to-blade color variation. This supersedes the evenly spaced thirty-nine-ribbon experiment, which appeared as rectangular combs in native review. Smaller irregular litter leaves retain physical curl; filtered dry-leaf mottling and metric midrib/vein relief supplement their geometry. The final close-range refinement emits fifteen curved physical blades per crown, three triangles each, with varied olive/tan albedo and some drooping tips. Masked cards begin only after the seeded 7\u20138.5-metre transition; near-card layering is explicitly retired. The two-card middle-distance alternative is retired because it doubled projected blade coverage into a camera-relative dense band. Every distant crown now uses one thirteen-blade card, whose cached albedo averages the same fifteen blade colors used nearby. Close geometry and world-root placement remain unchanged. The earlier distance-based height shrink is explicitly retired in favor of a density-only outer fringe: surviving grass keeps its authored blade and card height. A cached six-metre world-space field mixed with stable crown variation determines which clumps remain, producing patches that break apart with distance rather than a new fuller ring.",
+        "retention": "supported",
+        "selection": "Author-requested November22 graphics redesign. Draw to at most80metres within the shared vegetation budget. Reject water, unsuitable soil/regions, authored clearings and explicit ground_cover_exclusions. The accepted ground_cover_surface field suppresses crowns over refined or removed support. ground_contact_position is optional and must be explicit; an observer or security camera alone never creates trampling. Keep at most32 recent contact samples for four seconds. Material8 is solid curved blade geometry; material9 is a masked tuft with identical color/depth coverage. The old static EnvironmentGeometry lawn is retired from presentation; Physics/matter/turf.rs crowns on lifted or disturbed sod remain under matter ownership. For the normal 80-metre range, all supported crowns remain eligible through 32 metres, then a smooth distance threshold progressively removes world-fixed clumps until none remain at 80 metres. Surviving billboards retain their full height, width and wind/contact deformation. The 44-metre range and height-scaling fade are superseded; the same triangle budget, habitat and support filters remain. The former 64-metre endpoint is extended to 80 metres while the 32-metre full-density boundary remains fixed; the longer taper retains every previously eligible crown at the same distance. The selected threshold equally blends the established 32\u201364-metre falloff with a 32\u201380-metre falloff. A uniform stretch is retired after wide-view testing exhausted the packet budget before the outer fade. The sparse-tail blend extends coverage while retaining the established inner population and the fixed packet limit.",
+        "implements": [
+          "QueryGeometry"
+        ],
+        "sources": [
+          "Vegetation/GroundCover.rs",
+          "Vegetation/GroundCoverTests.rs",
+          "Vegetation/Understory.rs",
+          "Vegetation/Packet.rs",
+          "Vegetation/mod.rs",
+          "BaseSystem/LayerFour/VegetationGeometry.rs",
+          "BaseSystem/LayerFour/AppearanceSystem.rs",
+          "BaseSystem/LayerFive/PlanetNavigationSystem.rs",
+          "Physics/matter/world_field.rs",
+          "Physics/matter/turf.rs",
+          "BuildSupport/generate_vegetation_lighting.py",
+          "Procedures/Shaders/vegetation.wgsl",
+          "Procedures/Shaders/vegetation.gl.frag",
+          "Procedures/Shaders/vegetation.frag",
+          "Procedures/Shaders/vegetation.ios.frag"
+        ],
+        "checks": [
+          {
+            "id": "ground_cover_support_wind_and_contact",
+            "kind": "behavior",
+            "expectation": "Stable rooted crowns preserve root position while tips respond to wind and explicit player contact. Invalid or spectator contact does not trample. Contact decays, clearings/support exclusions suppress display crowns, and every small or full triangle allocation stays bounded.",
+            "procedure": "Run grass_root_stays_fixed_while_tips_follow_wind, distant_cover_keeps_crown_identity_and_real_budget, spectator_does_not_trample_and_explicit_steps_recover and complete_cover_respects_every_small_packet_budget_and_clearings. Validate all native material8/9 and shadow shaders. In the normal game inspect standing, walking, flight, security cameras, excavation, lifted turf, water edges and 7-9m/20-24m representation transitions. Review ground contact, coverage, temporal stability and CPU/GPU frame cost independently; deterministic numeric checks alone do not establish convincing grass. Verify the thirteen-blade curved mask has varied endpoints, clear space above the tallest blade and finite coverage, and inspect its native silhouette; the previous three-neighbor optimization is retired. Inspect shorter grass and curled litter near, at mid range and under real tree shadows. Root-to-tip lighting properties must interpolate smoothly; ambient remains sky-dependent rather than emissive. Verify each close crown contains fifteen physical blades/45 triangles and no material9 card, with root-fixed motion and individual olive/tan variation. Review the 7\u20138.5-metre switch without rectangular patches or a coverage ring. Run ground_cover_camera_motion_reports_radial_budget_coverage, approaching_crown_preserves_single_card_geometry_and_near_palette, distant_crowns_thin_in_nested_world_anchored_patches, fringe_rank_varies_in_coherent_world_patches and surviving_fringe_cards_keep_full_height_width_and_wind_contact_shape. During real forward walking, inspect that the former two-card band no longer becomes fuller than the near blades and that the 32\u201380-metre fringe breaks into fewer full-height clumps before reaching smooth distant ground. CPU projected-area estimates and numeric traversal evidence do not establish native visual equivalence. Run wider_downward_view_preserves_near_grass_with_a_bounded_outer_fringe. Compare actual near vertices at 64m and 80m, measure cold/warm preparation, and confirm outer billboards remain within the unchanged packet budget. Native walking should show stable patches thinning beyond the old range, with no height contraction of surviving grass; inspect gradual cluster disappearance and frame time separately from these CPU checks. Run density_thinning_does_not_remove_litter_in_short_range_views to confirm that a smaller grass view does not thin the independent litter layer. Run longer_taper_retains_the_previous_64m_population; verify the previous 64-metre population remains a subset at each distance and actual outer billboards extend past the former limit without budget truncation."
+          }
+        ]
+      }
+    ]
+  }
+}

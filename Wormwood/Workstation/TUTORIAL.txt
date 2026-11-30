@@ -1,0 +1,120 @@
+FIRST-RUN ONBOARDING
+
+On first opening the desktop DAW, choose a preset or create a theme through
+individual top/bottom/left/right panel styles and supported control styles; then continuous palette picking;
+per-panel 2D gradient colors/anchors, grain, specular and gloss; up to four
+colored ellipse/rectangle light shapes per 2D panel; classic brown tape, aluminum, black aluminum, white porcelain frame and filled porcelain; filled porcelain body colors; independent waveform styles;
+etched, flat or outlined lettering; and live review. Continue saves a uniquely
+named theme in Application Support/MirrorPrismals/Themes, listed in Settings > Themes. Skip theme selects
+July, the default ruby. The guide docks beside the live DAW and highlights the
+relevant workspace area. Color, shape, clip and waveform choices preview in
+memory immediately, including real-recording clip previews, without changing
+the project. Continue saves; returning to theme selection restores the saved
+appearance. Bundled artwork remains fixed; no live lighting work.
+First choose Plain, Passthrough, or a custom background, then create or select
+a theme. Selection previews immediately; Continue saves it, and Skip uses
+Plain. Audio visualizations take DAW output or an audio file; Video loops a
+chosen file. The in-app shader editor saves and compiles the selected source. Pinwheel
+Classic and Pinwheel Modern expose visibility plus separate sky and hill hue
+parameters. Binary Waterfall has been removed.
+The workstation setup presents Fit Timeline and input-control visibility one
+at a time. Input Controls is the INPUT ON/OFF button on right-panel page two;
+it reveals track controls without enabling microphone monitoring. Follow
+Playhead remains a normal DAW control, outside onboarding. Each step has looping Off/On examples assembled from
+the default Ruby thumbnail. Continue saves that choice; Skip keeps its prior
+value without discarding earlier choices. Back revisits the preceding setting.
+After workstation preferences, choose the piano note style and its independent
+background. Bubbles, Gem, Classic Minimal, Modern Minimal, Cardinal Candy and
+Pill share the same note-editing coordinates. Skip keeps the saved piano choices.
+Use Settings > Piano appearance to revise them later, including while the piano
+is open. Then choose sounds one cue at a time: cursor click,
+keyboard clack, panel motion, button click, open, close, startup and workspace
+swoosh. Each cue can be on or off independently. Preview plays its sound with a
+small action animation even while Off. Continue saves the cue; Skip restores its
+saved choice. All sounds off saves the whole set muted. Skip sound setup keeps
+accepted choices and discards the current draft. The soundtrack fades before
+sound setup so auditions can be heard clearly.
+
+Choose a supplied variant, import a supported audio file, choose a ChucK script, or make
+an editable copy with Create your own. The in-app sound editor saves user files
+in Application Support/MirrorPrismals/Sounds; the Preview button compiles them
+through the existing DAW sound engine. Imported audio is wrapped as a one-shot
+of up to five seconds. More supplied variants can be added to the sound catalog.
+The last page opens Audio or MIDI basics, or can be skipped independently.
+Completion is stored in the normal settings file. Settings > Redo onboarding
+closes Settings and reopens the full flow, including automatic soundtrack.
+Unapplied Settings edits are discarded as with Back to workstation.
+LEARN reopens this flow when
+no lesson is open; with a lesson open it hides the card.
+
+Cardinal's title-screen track, Komiku - Morning's chill, is bundled as practice
+material. It plays automatically through the audio preview path once native
+audio is ready, repeats while setup is open, and fades out over 1.5 seconds when leaving onboarding. It is listed in the Audio browser
+under Wormwood Tutorial and never inserted into the user's project automatically.
+
+BUILT-IN HANDS-ON LESSONS
+
+Click the ruby LEARN button on page two of the desktop DAW right panel. Choose Audio basics or MIDI
+basics. Hide Lesson collapses the card without losing progress. Choosing a
+lesson tab restarts only that lesson's progress, never the project. Practice
+tracks and edits remain ordinary project content. Progress is session state;
+no preferences file or separate tutorial project is written.
+
+Audio basics: create a new Audio Track from Components; import a WAV from the
+Audio browser onto that track; move its tape; change its gain in the bottom
+Mixer; play through the clip; explicitly confirm hearing it. The existing
+USER/USER_SAMPLES/sine_440Hz_10s_48k_mono.wav is suitable practice material.
+The local packaged app uses the checkout's USER library when available.
+
+MIDI basics: create a new Midi Track; select empty time on that lane and press
+Command-Shift-M; double-click that clip; draw a note in the separate piano room;
+move or resize an existing note; play through the clip; confirm hearing it.
+The default built-in instrument avoids a plugin-install prerequisite. The
+lesson does not require a global project BPM or an automatic arrangement grid.
+
+Next unlocks only after the current action is observed. Skip this step advances
+without claiming the action was performed; Skip tutorial closes the card. It never performs that
+action for the learner. Track identity is captured from a new matching track
+after lesson start. Subsequent steps follow a clip on that track. Other tracks,
+local editing previews and a stationary playhead cannot satisfy those steps.
+Removing the practice clip/track asks the learner to restart the lesson. A
+missing target does not silently transfer progress to an unrelated track.
+
+Playback observes at least two progressing native transport positions inside
+the clip. This is not evidence of audibility: mute, gain, routing, silent source
+material, external plugins and device configuration can all affect sound. The
+final I heard it / finish button is a human report. The tutorial does not mark
+listening verified based on a meter or rendered PCM.
+
+The card uses the existing unlit UIOnly PluginSurface. Text, button faces and
+progress never enter the gem optical frame or request asset baking. Layer five
+owns input and observes authoritative document snapshots outside audio callbacks.
+Retained callback clicks and final held samples are consumed before other
+controllers; focus loss and foreign drags must not activate tutorial controls.
+No new public Host hook or cross-engine dependency is introduced.
+
+ADDING A LESSON
+
+Keep an action small enough to practice and verify independently. Bind its
+completion predicate to committed state on the lesson's selected identities.
+Use the production edit path in regression coverage, including rejected or
+irrelevant actions. Check the actual native input and presentation separately.
+If a taught feature fails, repair that feature and retain a regression before
+claiming the lesson works. Do not add text that teaches a proposed shortcut or
+unimplemented feature. Device listening always needs separate human evidence.
+
+Current scope is the macOS desktop workflow, both standalone and embedded.
+Phone lesson controls, progress persistence, recording, plugin setup, export,
+warping and automation lessons are future work.
+
+Custom themes: the Indicators and holograms step independently colors the playhead laser, chevron, routing matrix, and clip overview outline. Use the color picker to preview changes, then save the theme.
+
+Shape your workspace offers Brushed aluminum and Black brushed aluminum separately for the top, bottom, left and right panels and for buttons. These keep their baked metal finish; gradient and colored-light editing remains for Classic, Modern and Pill styles.
+
+Track handles: workstation setup offers Thin or Fixed square with a Ruby resizing example. Square handles stay fixed when the lane resizes. Appearance settings also expose this preference. Choose Track handles separately on the custom theme Shape your workspace page to set their material.
+
+Arrange your pages: choose Default, Mixer left or Mixer right, then click page destinations to customize. Tabs at each panel open its assigned pages. Side mixers use horizontal faders and meters; browser and properties can occupy different panels. Waveform, capture and drum editors are restricted to horizontal panels. Settings → Panel layout → Choose pages reopens these choices.
+
+CandyShell uses the same Gem / base color picker as Ruby. Brushed metal panel grain stays at fixed density when panels are resized.
+
+Onboarding previews the workspace itself. Background selection closes the panels; panel and control choices open their target and dim the rest. Piano appearance shows the piano roll and a phrase. Fit Timeline opens and closes the real side panels. Exiting setup restores the earlier workspace navigation without discarding accepted appearance preferences.

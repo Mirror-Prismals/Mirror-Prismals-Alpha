@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "asset": "ambient.bin",
+  "encoding": "little-endian IEEE-754 float32",
+  "stride_bytes": 56,
+  "attributes": {
+    "position": [
+      0,
+      3
+    ],
+    "color": [
+      12,
+      3
+    ],
+    "style": [
+      24,
+      4
+    ],
+    "detail": [
+      40,
+      4
+    ]
+  },
+  "count": 42000,
+  "old_light": [
+    1.01499999,
+    0.99999994,
+    0.974999964
+  ],
+  "young_light": [
+    0.797292352,
+    1.0173378,
+    1.59989583
+  ],
+  "sha256": "c60b2b0eef47217671118fb6837073423c5b2d834ace3f74fd2e07f31e7cd192",
+  "ambient_material_counts": {
+    "6": 1479,
+    "0": 40474,
+    "10": 47
+  },
+  "defaults": {
+    "yaw": -0.15,
+    "pitch": 0.68,
+    "zoom": 11.5,
+    "rotation_speed": -0.012,
+    "brightness": 1.0,
+    "particle_scale": 1.0,
+    "dust_strength": 0.62,
+    "bulge_size": 1.0
+  },
+  "reference": {
+    "source": "Salamander137/BaseSystem/SampleGalaxySystem.cpp",
+    "source_sha256": "b7772597f8285b9d065263a9db2ab4ca859a1026eb01cc69a544cddda7a45d50",
+    "functions": [
+      "semanticArmAngle",
+      "semanticArmPosition",
+      "stellarContinuum",
+      "generateAmbientParticles"
+    ],
+    "functions_sha256": "f2853e2a529b0ea62ca263f78ed50329a2c53a5894e2d38d8cca287d1398def1",
+    "random_engine": "std::mt19937(1337)",
+    "distributions": "libc++ uniform_real_distribution<float>, normal_distribution<float>"
+  },
+  "generator": {
+    "source": "BuildSupport/Workstation/generate_sample_galaxy.cpp",
+    "source_sha256": "af701231f1dc2fa71abef3c862195b4ef8b2791ed4fd690cc603e38399254543",
+    "compiler": "Apple clang version 17.0.0 (clang-1700.3.19.1)",
+    "flags": [
+      "-std=c++17",
+      "-O2"
+    ]
+  },
+  "policy": "Frozen reference geometry. Offline generation only; regeneration must match the pinned population hash."
+}

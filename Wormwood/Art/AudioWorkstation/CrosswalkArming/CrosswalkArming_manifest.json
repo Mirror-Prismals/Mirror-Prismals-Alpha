@@ -1,0 +1,186 @@
+{
+  "units": "metres",
+  "source_units_to_metres": 0.0005,
+  "diodes": {
+    "walk": 285,
+    "hand": 409,
+    "shared": 173,
+    "unique": 521
+  },
+  "components_before_join": [
+    {
+      "name": "Housing",
+      "vertices": 400,
+      "triangles": 796,
+      "closed_manifold": true,
+      "volume_m3": 9.264001412235055e-05
+    },
+    {
+      "name": "Display_Rim",
+      "vertices": 8,
+      "triangles": 12,
+      "closed_manifold": true,
+      "volume_m3": 3.969000085164326e-06
+    },
+    {
+      "name": "Glossy_Dark_Face",
+      "vertices": 8,
+      "triangles": 12,
+      "closed_manifold": true,
+      "volume_m3": 1.9800003198534082e-06
+    },
+    {
+      "name": "Visor_Top",
+      "vertices": 8,
+      "triangles": 12,
+      "closed_manifold": true,
+      "volume_m3": 3.934700707429465e-06
+    },
+    {
+      "name": "Visor_Top_Lip",
+      "vertices": 8,
+      "triangles": 12,
+      "closed_manifold": true,
+      "volume_m3": 7.699988140163747e-08
+    },
+    {
+      "name": "Visor_Left",
+      "vertices": 8,
+      "triangles": 12,
+      "closed_manifold": true,
+      "volume_m3": 2.9874504353105008e-06
+    },
+    {
+      "name": "Visor_Left_Lip",
+      "vertices": 8,
+      "triangles": 12,
+      "closed_manifold": true,
+      "volume_m3": 7.449995328112518e-08
+    },
+    {
+      "name": "Visor_Right",
+      "vertices": 8,
+      "triangles": 12,
+      "closed_manifold": true,
+      "volume_m3": 2.9874504353105008e-06
+    },
+    {
+      "name": "Visor_Right_Lip",
+      "vertices": 8,
+      "triangles": 12,
+      "closed_manifold": true,
+      "volume_m3": 7.44999532811256e-08
+    },
+    {
+      "name": "Screw_12_12",
+      "vertices": 32,
+      "triangles": 60,
+      "closed_manifold": true,
+      "volume_m3": 3.903005227046631e-09
+    },
+    {
+      "name": "Screw_12_148",
+      "vertices": 32,
+      "triangles": 60,
+      "closed_manifold": true,
+      "volume_m3": 3.903005227046629e-09
+    },
+    {
+      "name": "Screw_148_12",
+      "vertices": 32,
+      "triangles": 60,
+      "closed_manifold": true,
+      "volume_m3": 3.903005227046643e-09
+    },
+    {
+      "name": "Screw_148_148",
+      "vertices": 32,
+      "triangles": 60,
+      "closed_manifold": true,
+      "volume_m3": 3.90300522704665e-09
+    },
+    {
+      "name": "LED_Seats",
+      "vertices": 8336,
+      "triangles": 14588,
+      "closed_manifold": true,
+      "volume_m3": 7.187985653024919e-08
+    },
+    {
+      "name": "Shared_LED_Array",
+      "vertices": 17193,
+      "triangles": 32302,
+      "closed_manifold": true,
+      "volume_m3": 4.733062975048265e-08
+    }
+  ],
+  "single_mesh": {
+    "name": "CrosswalkArming",
+    "vertices": 26121,
+    "triangles": 48022,
+    "closed_manifold": true,
+    "volume_m3": 0.00010885943840057325
+  },
+  "state_checks": [
+    {
+      "mode": 0,
+      "recording": false,
+      "frame": 1,
+      "visible_variant": 0
+    },
+    {
+      "mode": 1,
+      "recording": false,
+      "frame": 1,
+      "visible_variant": 1
+    },
+    {
+      "mode": 2,
+      "recording": false,
+      "frame": 1,
+      "visible_variant": 2
+    },
+    {
+      "mode": 1,
+      "recording": true,
+      "frame": 13,
+      "visible_variant": 1
+    },
+    {
+      "mode": 2,
+      "recording": true,
+      "frame": 1,
+      "visible_variant": 2
+    },
+    {
+      "mode": 2,
+      "recording": true,
+      "frame": 12,
+      "visible_variant": 2
+    },
+    {
+      "mode": 2,
+      "recording": true,
+      "frame": 13,
+      "visible_variant": 0
+    },
+    {
+      "mode": 2,
+      "recording": true,
+      "frame": 24,
+      "visible_variant": 0
+    },
+    {
+      "mode": 2,
+      "recording": true,
+      "frame": 25,
+      "visible_variant": 2
+    }
+  ],
+  "export": {
+    "file": "CrosswalkArming.glb",
+    "one_mesh_one_node": true,
+    "state": "Armed, steady orange hand",
+    "zero_origin": true
+  }
+}

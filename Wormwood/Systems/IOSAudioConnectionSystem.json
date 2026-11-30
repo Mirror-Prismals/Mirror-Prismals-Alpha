@@ -1,0 +1,33 @@
+{
+  "system": "IOSAudioConnectionSystem",
+  "layer": 1,
+  "functions": {
+    "Prepare": {
+      "calls": []
+    },
+    "Start": {
+      "calls": []
+    },
+    "Stop": {
+      "calls": []
+    },
+    "Release": {
+      "calls": []
+    },
+    "Complete": {
+      "calls": []
+    },
+    "RouteChanged": {
+      "calls": []
+    },
+    "Attach": {
+      "calls": [
+        "ChuckConnectionSystem.AttachOutput"
+      ]
+    },
+    "Info": {
+      "calls": []
+    }
+  },
+  "init_steps": []
+}

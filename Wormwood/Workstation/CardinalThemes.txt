@@ -1,0 +1,158 @@
+Monthly gem and Cardinal themes in Wormwood
+
+July is the default theme and keeps the original red ruby artwork. The twelve
+monthly themes use the same 3D gem shapes and fixed artwork, with these colors:
+
+  January    Garnet       July       Ruby (default)
+  February   Amethyst     August     Peridot
+  March      Aquamarine   September  Sapphire
+  April      Diamond      October    Opal
+  May        Emerald      November   Topaz
+  June       Alexandrite  December   Turquoise
+
+These are fixed color interpretations of the birthstones, not simulations of
+color-changing or iridescent minerals. The gem_color field applies an inexpensive,
+unlit red-chroma remap to baked ruby panels, buttons and stock EQ gems. It retains
+facets and neutral highlights. White hardware, metal audio clips, live meter
+colors and other non-ruby artwork retain their existing appearance. July omits
+gem_color so its original colors pass through unchanged. No theme recalculates
+lighting, reflection or refraction during interaction.
+
+Settings > Workspace > Theme cycles the monthly themes and original Cardinal
+presets. Apply changes the appearance and saves the selection. Cancel leaves the
+selection unchanged. July is first. There is no automatic calendar switching.
+Under Settings > Themes, Classic Minimal restores Cardinal's original
+projected panel, timeline ruler and transport faces, pressed depth and transport glyphs using
+the original cream-and-teal preset. Modern Minimal is the existing 2D style,
+with its inset bevels. The saved Default token still selects Modern Minimal.
+Command-line and environment selections have priority over a saved preference.
+Theme switching loads artwork on the control thread, outside audio callbacks.
+Appearance selection does not edit the audio graph, document, transport,
+arrangement, piano editor or input ownership.
+
+From the Wormwood directory:
+
+  ./target/debug/wormwood --daw-only WebGPU --theme September
+  ./target/debug/wormwood --daw-only WebGPU --theme July
+  ./target/debug/wormwood --daw-only WebGPU --theme cardinal
+  ./target/debug/wormwood --daw-only WebGPU --theme "Classic Minimal"
+  ./target/debug/wormwood --daw-only WebGPU --theme "Modern Minimal"
+  ./target/debug/wormwood --daw-only WebGPU --theme RubyDaw
+  ./target/debug/wormwood --daw-only WebGPU --theme "/path/to/custom.json"
+  ./target/debug/wormwood --list-themes
+  ./target/debug/wormwood --check-theme "/path/to/custom.json"
+  ./target/debug/wormwood --copy-theme "/path/to/source.json" "/path/to/copy.json"
+
+WORMWOOD_THEME accepts the same names or paths. ruby-3d remains an alias for
+July, including old saved preferences. The production desktop WebGPU compositor
+supports custom themes and mixed 2D/3D presentation. Other render backends retain
+the original July appearance; they reject unsupported custom theme selections.
+Custom GLB model styles have their own authoring format and are not combined with
+custom theme presentation.
+
+Art/AudioWorkstation/CardinalThemes retains byte-for-byte copies of Cardinal's
+18 saved presets, excluding Cardinal's last-selected _state.json, alongside the
+12 monthly presets. Loading a preset never promotes its builtin flag to the
+application default. Version 1 through 6 is accepted. Colors use RRGGBBAA, as in
+Cardinal, not ARGB. Unknown fields are retained when copying a preset. The theme
+chooser does not edit bundled files.
+
+Authoring 2D and 3D elements
+
+Version 6 adds presentation ("2d" or "3d") for the theme-wide default, and an
+element_dimensions object for individual choices. A theme can mix both. A target
+first checks its exact key, then the longest matching trailing-* prefix, then
+presentation. The key "*" matches everything. Without presentation, existing
+Cardinal presets default to 2D. Only one trailing * is allowed in a pattern.
+
+Art/AudioWorkstation/CardinalThemes/Examples/Hybrid.json is a ready-to-edit
+mixed theme. Select its full path with --theme to preview it.
+
+A copy of July can keep most of the original 3D artwork while making the top
+panel and play button 2D:
+
+  "presentation": "3d",
+  "element_dimensions": {
+    "panel:panel_top": "2d",
+    "button:transport_play": "2d"
+  }
+
+Supported renderer targets:
+
+  panel:panel_top, panel:panel_bottom, panel:panel_left, panel:panel_right
+  button:transport_rewind, button:transport_stop, button:transport_record,
+    button:transport_play
+  button:control:<render ID>             other rendered buttons
+  surface:fader_housing:audio:<index>     mixer housing
+  surface:fader_knob:audio:<index>        mixer slider
+  surface:meter:audio:<index>            mixer meter
+  surface:meter:timeline                 timeline meter copies
+  surface:clip:midi:<index>              MIDI clip surfaces
+  surface:clip:audio:<index>             audio clip surfaces (version 6)
+  surface:track:audio:<render ID>         track and related handles
+  surface:timeline_zoom, surface:timeline_loop
+  surface:midi_note, surface:audio_sphere
+  surface:background, surface:piano_roll
+  text:text                             rendered labels
+
+For a whole family, use a prefix such as "button:*", "surface:fader_knob:*" or
+"surface:clip:*". Render IDs and visible indices describe the renderer's current
+control slots; they are not document UUIDs. The existing 2D and 3D elements share
+layout and hit regions, so appearance choices keep the editing gestures.
+
+2D colors use the original panel, button_colors, glyph_colors, surface_colors,
+text_colors, gradient and palette fields. For example, a 2D play button reads
+button_colors.transport_play or transport_play_button. A 3D ruby gem uses the
+shared gem_color remap; the legacy per-element 2D color fields do not repaint its
+baked material. Setting a target to 3D selects existing baked geometry artwork;
+it does not create a new mesh or enable live optics.
+
+Example, after copying July to a writable file:
+
+  mkdir -p USER/Themes
+  ./target/debug/wormwood --copy-theme \
+    "$(pwd)/Art/AudioWorkstation/CardinalThemes/July.json" \
+    "$(pwd)/USER/Themes/MyMixedTheme.json"
+
+Edit MyMixedTheme.json in a text editor: change name, retain version 6, and set
+presentation and element_dimensions as above. Optionally set gem_color to an
+RRGGBBAA value, and set transport_play_button to the desired 2D color. Then run:
+
+  ./target/debug/wormwood --check-theme "$(pwd)/USER/Themes/MyMixedTheme.json"
+  ./target/debug/wormwood --daw-only WebGPU \
+    --theme "$(pwd)/USER/Themes/MyMixedTheme.json"
+
+The in-app UI selects themes; authoring remains a JSON-file workflow. A schema
+check confirms the theme data, not its visual appearance. Review a custom theme
+in the actual compositor before relying on its labels, contrast or clipping.
+
+Cardinal materials and compatibility
+
+Original 2D panels use Cardinal's bright top and dark left bevel colors. Jelly
+surfaces use its rounded-silhouette and color equations. The renderer preserves
+Cardinal's five gradient anchors and warp equations, grain texture, emission,
+MIDI pitch colors and three meter palettes.
+
+Crystal 2D surfaces sample explicit offline images of Cardinal's original
+DawGem.frag.wgsl shader, with its absorption, IOR, cut, tilt, exposure and finite
+studio emitters. Three aspect families fit live controls. Illumination stays
+fixed while controls move or resize. RGBA8 images use bilinear sampling. This is
+not a claim of pixel identity with Cardinal's dynamically cached lighting.
+
+After editing a theme that uses a 2D "gem" material, rebuild its crystal artwork
+explicitly:
+
+  python3 BuildSupport/Workstation/bake_cardinal_themes.py /path/to/custom.json
+
+The command needs the macOS native WebGPU development library. It writes to
+Art/AudioWorkstation/CardinalThemes/Baked/<preset name>. The application rejects
+missing or stale crystal artwork and never runs a baker at startup. Original
+and jelly 2D materials need no crystal atlas. Mixed themes load the artwork banks
+they require. Pure 2D themes avoid loading the large 3D gem and animated bubble
+pixel banks. Actual memory use and frame cadence require native measurement.
+
+Animated/video/ChuGL backdrops, cursor trails, stickers, Cardinal-specific text
+font/outline controls and its old quick-paint editor are not ported. Specular and
+gloss values are validated and preserved but not rendered. Background appearance
+uses the selected theme and existing Wormwood passthrough control. The preserved
+JSON fields do not imply a complete port of Cardinal's theme editor.

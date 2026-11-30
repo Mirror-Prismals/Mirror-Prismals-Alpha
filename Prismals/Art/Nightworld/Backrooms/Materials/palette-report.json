@@ -1,0 +1,837 @@
+{
+  "format": 1,
+  "authoring": "Deterministic analytic material fields in Blender with numpy; no image-generation model or source-image upscaling",
+  "reference_authority": "References/cardinal-original-manifest.json; atlas_v15_original.png; the later atlas_v15.png comparison is excluded",
+  "master_size": [
+    1024,
+    1024
+  ],
+  "repeat_world_metres": 1.0,
+  "added_detail": "Continuous interlaced staple ridges and pore micro-shading along the original palette axis; separate tangent normals, roughness and height. Runtime receives detailed albedo plus neutral baked scalar illumination only.",
+  "surfaces": {
+    "carpet": {
+      "design": "24 by 24 alternating olive pile cells per metre; small worn pile marks",
+      "reference": "Art/Nightworld/Backrooms/References/cardinal-original-carpet-52.png",
+      "reference_png_sha256": "25d855767c806aa5453baf3af0a23694a9fec297282f87fcfbc461d2f435eb83",
+      "maps": {
+        "albedo": "Art/Nightworld/Backrooms/Materials/carpet.png",
+        "normal": "Art/Nightworld/Backrooms/Materials/carpet-normal.png",
+        "roughness": "Art/Nightworld/Backrooms/Materials/carpet-roughness.png",
+        "height": "Art/Nightworld/Backrooms/Materials/carpet-height.png"
+      },
+      "normal_height_range_metres": 0.0014,
+      "procedural_parameters": {
+        "fitted_design_coefficients": [
+          [
+            142.33126831054688,
+            133.70030212402344,
+            87.86446380615234
+          ],
+          [
+            -4.555759429931641,
+            -4.15744161605835,
+            -2.5665016174316406
+          ]
+        ],
+        "recessed_mark_cells": [
+          [
+            20,
+            1
+          ],
+          [
+            22,
+            1
+          ],
+          [
+            23,
+            1
+          ],
+          [
+            3,
+            2
+          ],
+          [
+            15,
+            2
+          ],
+          [
+            22,
+            2
+          ],
+          [
+            15,
+            3
+          ],
+          [
+            16,
+            4
+          ],
+          [
+            15,
+            5
+          ],
+          [
+            17,
+            5
+          ],
+          [
+            22,
+            5
+          ],
+          [
+            16,
+            6
+          ],
+          [
+            2,
+            7
+          ],
+          [
+            3,
+            7
+          ],
+          [
+            16,
+            7
+          ],
+          [
+            7,
+            8
+          ],
+          [
+            11,
+            8
+          ],
+          [
+            7,
+            9
+          ],
+          [
+            11,
+            9
+          ],
+          [
+            23,
+            9
+          ],
+          [
+            1,
+            10
+          ],
+          [
+            11,
+            12
+          ],
+          [
+            14,
+            12
+          ],
+          [
+            15,
+            12
+          ],
+          [
+            5,
+            15
+          ],
+          [
+            11,
+            15
+          ],
+          [
+            6,
+            16
+          ],
+          [
+            11,
+            16
+          ],
+          [
+            12,
+            17
+          ],
+          [
+            14,
+            17
+          ],
+          [
+            15,
+            17
+          ],
+          [
+            12,
+            18
+          ],
+          [
+            13,
+            18
+          ],
+          [
+            14,
+            18
+          ],
+          [
+            19,
+            18
+          ],
+          [
+            6,
+            19
+          ],
+          [
+            7,
+            19
+          ],
+          [
+            2,
+            20
+          ],
+          [
+            5,
+            20
+          ],
+          [
+            3,
+            21
+          ],
+          [
+            4,
+            21
+          ],
+          [
+            19,
+            22
+          ],
+          [
+            21,
+            22
+          ],
+          [
+            10,
+            23
+          ],
+          [
+            13,
+            23
+          ]
+        ]
+      },
+      "master_png_audit": {
+        "evaluated_pixels": 1048576,
+        "source_mean_srgb": [
+          140.85760498046875,
+          132.40969848632812,
+          87.03469848632812
+        ],
+        "saved_png_mean_srgb": [
+          141.0754,
+          132.6678,
+          87.0344
+        ],
+        "mean_delta_rgb": [
+          0.2178,
+          0.258,
+          -0.0003
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 100.0,
+        "within_3_rgb_of_exact_original_palette_percent": 99.9998,
+        "nearest_palette_rgb_distance_p95": 1.0,
+        "source_scale_luminance_correlation": 0.74548,
+        "source_scale_rgb_rmse": 5.4862,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      },
+      "runtime_png_audit": {
+        "evaluated_pixels": 262144,
+        "source_mean_srgb": [
+          140.85760498046875,
+          132.40969848632812,
+          87.03469848632812
+        ],
+        "saved_png_mean_srgb": [
+          141.1141,
+          132.7096,
+          87.0586
+        ],
+        "mean_delta_rgb": [
+          0.2565,
+          0.2998,
+          0.0239
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 100.0,
+        "within_3_rgb_of_exact_original_palette_percent": 100.0,
+        "nearest_palette_rgb_distance_p95": 1.0,
+        "source_scale_luminance_correlation": 0.74668,
+        "source_scale_rgb_rmse": 5.49848,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      }
+    },
+    "wallpaper": {
+      "design": "Four vertical gold/brown stripe cycles per metre, with a restrained four-cycle cross-thread undertone",
+      "reference": "Art/Nightworld/Backrooms/References/cardinal-original-wallpaper-684.png",
+      "reference_png_sha256": "77d516864a767700c2b659475a1c77d3571fae697114883197371b25863adea3",
+      "maps": {
+        "albedo": "Art/Nightworld/Backrooms/Materials/wallpaper.png",
+        "normal": "Art/Nightworld/Backrooms/Materials/wallpaper-normal.png",
+        "roughness": "Art/Nightworld/Backrooms/Materials/wallpaper-roughness.png",
+        "height": "Art/Nightworld/Backrooms/Materials/wallpaper-height.png"
+      },
+      "normal_height_range_metres": 0.00065,
+      "procedural_parameters": {
+        "fitted_design_coefficients": [
+          [
+            145.00259399414062,
+            119.29778289794922,
+            73.83377838134766
+          ],
+          [
+            8.274238586425781,
+            6.673726558685303,
+            5.071572303771973
+          ],
+          [
+            2.0566933155059814,
+            1.7715606689453125,
+            1.4670372009277344
+          ],
+          [
+            -0.9563320875167847,
+            -0.6992107033729553,
+            -0.4776519536972046
+          ]
+        ],
+        "bright_fleck_cells": [
+          [
+            0,
+            0
+          ],
+          [
+            8,
+            1
+          ],
+          [
+            9,
+            2
+          ],
+          [
+            20,
+            3
+          ],
+          [
+            14,
+            4
+          ],
+          [
+            21,
+            5
+          ],
+          [
+            4,
+            6
+          ],
+          [
+            9,
+            7
+          ],
+          [
+            22,
+            8
+          ],
+          [
+            18,
+            9
+          ],
+          [
+            23,
+            9
+          ],
+          [
+            4,
+            10
+          ],
+          [
+            17,
+            10
+          ],
+          [
+            18,
+            11
+          ],
+          [
+            23,
+            15
+          ],
+          [
+            5,
+            16
+          ],
+          [
+            0,
+            18
+          ],
+          [
+            5,
+            18
+          ],
+          [
+            4,
+            19
+          ],
+          [
+            14,
+            19
+          ],
+          [
+            15,
+            21
+          ],
+          [
+            19,
+            21
+          ]
+        ]
+      },
+      "master_png_audit": {
+        "evaluated_pixels": 1048576,
+        "source_mean_srgb": [
+          145.36109924316406,
+          119.8021011352539,
+          74.33329772949219
+        ],
+        "saved_png_mean_srgb": [
+          145.6701,
+          119.5505,
+          74.2652
+        ],
+        "mean_delta_rgb": [
+          0.3089,
+          -0.2516,
+          -0.0682
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 99.9993,
+        "within_3_rgb_of_exact_original_palette_percent": 99.877,
+        "nearest_palette_rgb_distance_p95": 2.0,
+        "source_scale_luminance_correlation": 0.92164,
+        "source_scale_rgb_rmse": 3.05924,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      },
+      "runtime_png_audit": {
+        "evaluated_pixels": 262144,
+        "source_mean_srgb": [
+          145.36109924316406,
+          119.8021011352539,
+          74.33329772949219
+        ],
+        "saved_png_mean_srgb": [
+          145.6853,
+          119.5486,
+          74.2582
+        ],
+        "mean_delta_rgb": [
+          0.3242,
+          -0.2534,
+          -0.0751
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 100.0,
+        "within_3_rgb_of_exact_original_palette_percent": 99.8848,
+        "nearest_palette_rgb_distance_p95": 1.0,
+        "source_scale_luminance_correlation": 0.92108,
+        "source_scale_rgb_rmse": 3.06909,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      }
+    },
+    "ceiling": {
+      "design": "24 by 24 fine cream stipple/check cells per metre with small recessed pores",
+      "reference": "Art/Nightworld/Backrooms/References/cardinal-original-ceiling-56.png",
+      "reference_png_sha256": "617d6009c19fdcb6fbd5f73c3cd5013da146f814f752832ca6be807c9d5d2f2c",
+      "maps": {
+        "albedo": "Art/Nightworld/Backrooms/Materials/ceiling.png",
+        "normal": "Art/Nightworld/Backrooms/Materials/ceiling-normal.png",
+        "roughness": "Art/Nightworld/Backrooms/Materials/ceiling-roughness.png",
+        "height": "Art/Nightworld/Backrooms/Materials/ceiling-height.png"
+      },
+      "normal_height_range_metres": 0.00035,
+      "procedural_parameters": {
+        "fitted_design_coefficients": [
+          [
+            200.5092315673828,
+            198.17210388183594,
+            185.7229766845703
+          ],
+          [
+            -3.92924165725708,
+            -3.7236344814300537,
+            -3.346621036529541
+          ],
+          [
+            2.2135510444641113,
+            1.8567603826522827,
+            1.909683346748352
+          ],
+          [
+            -2.9789235591888428,
+            -2.537787437438965,
+            -2.6189191341400146
+          ]
+        ],
+        "recessed_mark_cells": [
+          [
+            15,
+            1
+          ],
+          [
+            6,
+            2
+          ],
+          [
+            8,
+            4
+          ],
+          [
+            2,
+            5
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            23,
+            5
+          ],
+          [
+            23,
+            6
+          ],
+          [
+            1,
+            7
+          ],
+          [
+            11,
+            7
+          ],
+          [
+            8,
+            8
+          ],
+          [
+            17,
+            8
+          ],
+          [
+            3,
+            9
+          ],
+          [
+            15,
+            9
+          ],
+          [
+            11,
+            10
+          ],
+          [
+            2,
+            11
+          ],
+          [
+            9,
+            11
+          ],
+          [
+            15,
+            11
+          ],
+          [
+            17,
+            12
+          ],
+          [
+            9,
+            13
+          ],
+          [
+            1,
+            15
+          ],
+          [
+            5,
+            15
+          ],
+          [
+            8,
+            15
+          ],
+          [
+            17,
+            15
+          ],
+          [
+            14,
+            17
+          ],
+          [
+            16,
+            17
+          ],
+          [
+            0,
+            19
+          ],
+          [
+            14,
+            19
+          ],
+          [
+            17,
+            19
+          ],
+          [
+            6,
+            21
+          ],
+          [
+            14,
+            22
+          ],
+          [
+            0,
+            23
+          ],
+          [
+            10,
+            23
+          ],
+          [
+            11,
+            23
+          ]
+        ]
+      },
+      "master_png_audit": {
+        "evaluated_pixels": 1048576,
+        "source_mean_srgb": [
+          199.3125,
+          196.62669372558594,
+          183.93060302734375
+        ],
+        "saved_png_mean_srgb": [
+          198.8227,
+          196.8853,
+          183.7652
+        ],
+        "mean_delta_rgb": [
+          -0.4898,
+          0.2585,
+          -0.1654
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 99.9722,
+        "within_3_rgb_of_exact_original_palette_percent": 99.9606,
+        "nearest_palette_rgb_distance_p95": 1.0,
+        "source_scale_luminance_correlation": 0.73232,
+        "source_scale_rgb_rmse": 6.01483,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      },
+      "runtime_png_audit": {
+        "evaluated_pixels": 262144,
+        "source_mean_srgb": [
+          199.3125,
+          196.62669372558594,
+          183.93060302734375
+        ],
+        "saved_png_mean_srgb": [
+          198.8916,
+          196.9537,
+          183.8391
+        ],
+        "mean_delta_rgb": [
+          -0.4209,
+          0.327,
+          -0.0915
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 99.9722,
+        "within_3_rgb_of_exact_original_palette_percent": 99.9603,
+        "nearest_palette_rgb_distance_p95": 1.0,
+        "source_scale_luminance_correlation": 0.73241,
+        "source_scale_rgb_rmse": 6.02913,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      }
+    },
+    "fluorescent": {
+      "design": "Cool mint/cyan frosted pane, three horizontal phosphor bands, two-source-pixel gray inset frame",
+      "reference": "Art/Nightworld/Backrooms/References/cardinal-original-fluorescent-54.png",
+      "reference_png_sha256": "0f0c94de5e424b3e04cd8c366b32f9b565c364c82685190d7bf0bb08a93ae896",
+      "maps": {
+        "albedo": "Art/Nightworld/Backrooms/Materials/fluorescent.png",
+        "normal": "Art/Nightworld/Backrooms/Materials/fluorescent-normal.png",
+        "roughness": "Art/Nightworld/Backrooms/Materials/fluorescent-roughness.png",
+        "height": "Art/Nightworld/Backrooms/Materials/fluorescent-height.png"
+      },
+      "normal_height_range_metres": 8e-05,
+      "procedural_parameters": {
+        "fitted_pane_coefficients": [
+          [
+            188.4610724230601,
+            208.6300235865703,
+            197.65461137458934
+          ],
+          [
+            1.800101892653506,
+            1.453527179695529,
+            1.8527583250463453
+          ],
+          [
+            1.6534451137397486,
+            1.420061396924011,
+            1.9151650442189272
+          ],
+          [
+            22.55983984290013,
+            18.04426705436625,
+            19.53470512406257
+          ],
+          [
+            10.86366227925008,
+            11.449030048669947,
+            11.523190876489096
+          ]
+        ],
+        "frame_mean_srgb": [
+          129.80682373046875,
+          136.5625,
+          138.90908813476562
+        ],
+        "frosted_mark_cells": [
+          [
+            18,
+            12
+          ],
+          [
+            15,
+            15
+          ]
+        ]
+      },
+      "master_png_audit": {
+        "evaluated_pixels": 1048576,
+        "source_mean_srgb": [
+          180.0955047607422,
+          194.93580627441406,
+          188.7917022705078
+        ],
+        "saved_png_mean_srgb": [
+          180.056,
+          195.5086,
+          188.7467
+        ],
+        "mean_delta_rgb": [
+          -0.0395,
+          0.5728,
+          -0.0449
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 99.6596,
+        "within_3_rgb_of_exact_original_palette_percent": 99.4991,
+        "nearest_palette_rgb_distance_p95": 1.0,
+        "source_scale_luminance_correlation": 0.99195,
+        "source_scale_rgb_rmse": 4.70684,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      },
+      "runtime_png_audit": {
+        "evaluated_pixels": 262144,
+        "source_mean_srgb": [
+          180.0955047607422,
+          194.93580627441406,
+          188.7917022705078
+        ],
+        "saved_png_mean_srgb": [
+          180.0819,
+          195.5357,
+          188.8142
+        ],
+        "mean_delta_rgb": [
+          -0.0136,
+          0.5999,
+          0.0225
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 99.3484,
+        "within_3_rgb_of_exact_original_palette_percent": 99.3484,
+        "nearest_palette_rgb_distance_p95": 1.0,
+        "source_scale_luminance_correlation": 0.99184,
+        "source_scale_rgb_rmse": 4.72793,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      }
+    },
+    "acoustic": {
+      "design": "Optional four by four cream tile grid with one-source-pixel gray joints",
+      "reference": "Art/Nightworld/Backrooms/References/cardinal-original-acoustic-50.png",
+      "reference_png_sha256": "06916ba72d85c1e31e32c5c3c4d4f0f794b21649e4419e479ead79bb90715d33",
+      "maps": {
+        "albedo": "Art/Nightworld/Backrooms/Materials/acoustic.png",
+        "normal": "Art/Nightworld/Backrooms/Materials/acoustic-normal.png",
+        "roughness": "Art/Nightworld/Backrooms/Materials/acoustic-roughness.png",
+        "height": "Art/Nightworld/Backrooms/Materials/acoustic-height.png"
+      },
+      "normal_height_range_metres": 0.00014,
+      "procedural_parameters": {
+        "joint_mean_srgb": [
+          150.34091186523438,
+          148.35227966308594,
+          140.39772033691406
+        ],
+        "tile_mean_srgb": [
+          195.10499572753906,
+          192.48500061035156,
+          181.7624969482422
+        ]
+      },
+      "master_png_audit": {
+        "evaluated_pixels": 1048576,
+        "source_mean_srgb": [
+          181.42709350585938,
+          179.0,
+          169.12330627441406
+        ],
+        "saved_png_mean_srgb": [
+          182.9554,
+          179.4997,
+          169.1549
+        ],
+        "mean_delta_rgb": [
+          1.5283,
+          0.4997,
+          0.0316
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 98.6975,
+        "within_3_rgb_of_exact_original_palette_percent": 98.6938,
+        "nearest_palette_rgb_distance_p95": 1.0,
+        "source_scale_luminance_correlation": 0.96564,
+        "source_scale_rgb_rmse": 5.54511,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      },
+      "runtime_png_audit": {
+        "evaluated_pixels": 262144,
+        "source_mean_srgb": [
+          181.42709350585938,
+          179.0,
+          169.12330627441406
+        ],
+        "saved_png_mean_srgb": [
+          182.9851,
+          179.5102,
+          169.1858
+        ],
+        "mean_delta_rgb": [
+          1.558,
+          0.5102,
+          0.0625
+        ],
+        "within_5_rgb_of_exact_original_palette_percent": 100.0,
+        "within_3_rgb_of_exact_original_palette_percent": 99.9962,
+        "nearest_palette_rgb_distance_p95": 1.0,
+        "source_scale_luminance_correlation": 0.96578,
+        "source_scale_rgb_rmse": 5.62055,
+        "metric_note": "Palette distance is maximum absolute RGB-channel difference to the nearest exact source color; correlation compares 24x24 region averages."
+      }
+    }
+  }
+}

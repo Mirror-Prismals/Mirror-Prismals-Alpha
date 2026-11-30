@@ -1,0 +1,415 @@
+{
+  "format": 2,
+  "description": "Deterministic procedural Blender materials matching original Cardinal forms and measured palettes; no generated-image source",
+  "encoding": "RGBA8 sRGB albedo, unpremultiplied alpha",
+  "row_order": "top-to-bottom",
+  "layout": "slot-major; complete 512-to-1 mip chain within each of eight slots",
+  "base_size": 512,
+  "mip_sizes": [
+    512,
+    256,
+    128,
+    64,
+    32,
+    16,
+    8,
+    4,
+    2,
+    1
+  ],
+  "bank_bytes": 11184800,
+  "bank_sha256": "177412270db31e05654da18a94f5d840fe36936da48a67e6f3b65dd9a0b42e3b",
+  "slots": [
+    {
+      "slot": 0,
+      "surface_tag": 316,
+      "description": "Muted olive checker pile; original Cardinal 52 reference",
+      "master": "Art/Nightworld/Backrooms/Materials/carpet.png",
+      "master_pixels": [
+        1024,
+        1024
+      ],
+      "master_sha256": "1442fd013433d443b191ce887361913b5d90dbd63a3139e791252ee02b87610e",
+      "runtime": "Assets/Procedures/Assets/Nightworld/Backrooms/carpet.png",
+      "levels": [
+        {
+          "level": 0,
+          "size": 512,
+          "offset": 0,
+          "bytes": 1048576
+        },
+        {
+          "level": 1,
+          "size": 256,
+          "offset": 1048576,
+          "bytes": 262144
+        },
+        {
+          "level": 2,
+          "size": 128,
+          "offset": 1310720,
+          "bytes": 65536
+        },
+        {
+          "level": 3,
+          "size": 64,
+          "offset": 1376256,
+          "bytes": 16384
+        },
+        {
+          "level": 4,
+          "size": 32,
+          "offset": 1392640,
+          "bytes": 4096
+        },
+        {
+          "level": 5,
+          "size": 16,
+          "offset": 1396736,
+          "bytes": 1024
+        },
+        {
+          "level": 6,
+          "size": 8,
+          "offset": 1397760,
+          "bytes": 256
+        },
+        {
+          "level": 7,
+          "size": 4,
+          "offset": 1398016,
+          "bytes": 64
+        },
+        {
+          "level": 8,
+          "size": 2,
+          "offset": 1398080,
+          "bytes": 16
+        },
+        {
+          "level": 9,
+          "size": 1,
+          "offset": 1398096,
+          "bytes": 4
+        }
+      ]
+    },
+    {
+      "slot": 1,
+      "surface_tag": 317,
+      "description": "Broad vertical gold/brown stripes; original Cardinal 684 reference",
+      "master": "Art/Nightworld/Backrooms/Materials/wallpaper.png",
+      "master_pixels": [
+        1024,
+        1024
+      ],
+      "master_sha256": "689cb744d1c07c2dd2d489c16f6603a989535c4f2ed55e8d05586b7ab2cee4b3",
+      "runtime": "Assets/Procedures/Assets/Nightworld/Backrooms/wallpaper.png",
+      "levels": [
+        {
+          "level": 0,
+          "size": 512,
+          "offset": 1398100,
+          "bytes": 1048576
+        },
+        {
+          "level": 1,
+          "size": 256,
+          "offset": 2446676,
+          "bytes": 262144
+        },
+        {
+          "level": 2,
+          "size": 128,
+          "offset": 2708820,
+          "bytes": 65536
+        },
+        {
+          "level": 3,
+          "size": 64,
+          "offset": 2774356,
+          "bytes": 16384
+        },
+        {
+          "level": 4,
+          "size": 32,
+          "offset": 2790740,
+          "bytes": 4096
+        },
+        {
+          "level": 5,
+          "size": 16,
+          "offset": 2794836,
+          "bytes": 1024
+        },
+        {
+          "level": 6,
+          "size": 8,
+          "offset": 2795860,
+          "bytes": 256
+        },
+        {
+          "level": 7,
+          "size": 4,
+          "offset": 2796116,
+          "bytes": 64
+        },
+        {
+          "level": 8,
+          "size": 2,
+          "offset": 2796180,
+          "bytes": 16
+        },
+        {
+          "level": 9,
+          "size": 1,
+          "offset": 2796196,
+          "bytes": 4
+        }
+      ]
+    },
+    {
+      "slot": 2,
+      "surface_tag": 318,
+      "description": "Quiet cream stipple/check ceiling; original Cardinal 56 reference",
+      "master": "Art/Nightworld/Backrooms/Materials/ceiling.png",
+      "master_pixels": [
+        1024,
+        1024
+      ],
+      "master_sha256": "c770f05407939c30fa848ce1909ca2abfa6ff4ebe51ac68990e2c07352a438b6",
+      "runtime": "Assets/Procedures/Assets/Nightworld/Backrooms/ceiling.png",
+      "levels": [
+        {
+          "level": 0,
+          "size": 512,
+          "offset": 2796200,
+          "bytes": 1048576
+        },
+        {
+          "level": 1,
+          "size": 256,
+          "offset": 3844776,
+          "bytes": 262144
+        },
+        {
+          "level": 2,
+          "size": 128,
+          "offset": 4106920,
+          "bytes": 65536
+        },
+        {
+          "level": 3,
+          "size": 64,
+          "offset": 4172456,
+          "bytes": 16384
+        },
+        {
+          "level": 4,
+          "size": 32,
+          "offset": 4188840,
+          "bytes": 4096
+        },
+        {
+          "level": 5,
+          "size": 16,
+          "offset": 4192936,
+          "bytes": 1024
+        },
+        {
+          "level": 6,
+          "size": 8,
+          "offset": 4193960,
+          "bytes": 256
+        },
+        {
+          "level": 7,
+          "size": 4,
+          "offset": 4194216,
+          "bytes": 64
+        },
+        {
+          "level": 8,
+          "size": 2,
+          "offset": 4194280,
+          "bytes": 16
+        },
+        {
+          "level": 9,
+          "size": 1,
+          "offset": 4194296,
+          "bytes": 4
+        }
+      ]
+    },
+    {
+      "slot": 3,
+      "surface_tag": 319,
+      "description": "Cool mint/cyan frosted diffuser and gray frame; original Cardinal 54 reference",
+      "master": "Art/Nightworld/Backrooms/Materials/fluorescent.png",
+      "master_pixels": [
+        1024,
+        1024
+      ],
+      "master_sha256": "acf63dc8f5c7ae279103189cdde1438c43c3551bac11bf39113bce7a7c4ee8b2",
+      "runtime": "Assets/Procedures/Assets/Nightworld/Backrooms/fluorescent.png",
+      "levels": [
+        {
+          "level": 0,
+          "size": 512,
+          "offset": 4194300,
+          "bytes": 1048576
+        },
+        {
+          "level": 1,
+          "size": 256,
+          "offset": 5242876,
+          "bytes": 262144
+        },
+        {
+          "level": 2,
+          "size": 128,
+          "offset": 5505020,
+          "bytes": 65536
+        },
+        {
+          "level": 3,
+          "size": 64,
+          "offset": 5570556,
+          "bytes": 16384
+        },
+        {
+          "level": 4,
+          "size": 32,
+          "offset": 5586940,
+          "bytes": 4096
+        },
+        {
+          "level": 5,
+          "size": 16,
+          "offset": 5591036,
+          "bytes": 1024
+        },
+        {
+          "level": 6,
+          "size": 8,
+          "offset": 5592060,
+          "bytes": 256
+        },
+        {
+          "level": 7,
+          "size": 4,
+          "offset": 5592316,
+          "bytes": 64
+        },
+        {
+          "level": 8,
+          "size": 2,
+          "offset": 5592380,
+          "bytes": 16
+        },
+        {
+          "level": 9,
+          "size": 1,
+          "offset": 5592396,
+          "bytes": 4
+        }
+      ]
+    },
+    {
+      "slot": 4,
+      "surface_tag": 320,
+      "description": "Optional cream tile grid; original Cardinal 50 reference",
+      "master": "Art/Nightworld/Backrooms/Materials/acoustic.png",
+      "master_pixels": [
+        1024,
+        1024
+      ],
+      "master_sha256": "272d2000691c593e3063f1fba210b6ecce5a61cdf9c608db4dcaeea72c76a33a",
+      "runtime": "Assets/Procedures/Assets/Nightworld/Backrooms/acoustic.png",
+      "levels": [
+        {
+          "level": 0,
+          "size": 512,
+          "offset": 5592400,
+          "bytes": 1048576
+        },
+        {
+          "level": 1,
+          "size": 256,
+          "offset": 6640976,
+          "bytes": 262144
+        },
+        {
+          "level": 2,
+          "size": 128,
+          "offset": 6903120,
+          "bytes": 65536
+        },
+        {
+          "level": 3,
+          "size": 64,
+          "offset": 6968656,
+          "bytes": 16384
+        },
+        {
+          "level": 4,
+          "size": 32,
+          "offset": 6985040,
+          "bytes": 4096
+        },
+        {
+          "level": 5,
+          "size": 16,
+          "offset": 6989136,
+          "bytes": 1024
+        },
+        {
+          "level": 6,
+          "size": 8,
+          "offset": 6990160,
+          "bytes": 256
+        },
+        {
+          "level": 7,
+          "size": 4,
+          "offset": 6990416,
+          "bytes": 64
+        },
+        {
+          "level": 8,
+          "size": 2,
+          "offset": 6990480,
+          "bytes": 16
+        },
+        {
+          "level": 9,
+          "size": 1,
+          "offset": 6990496,
+          "bytes": 4
+        }
+      ]
+    },
+    {
+      "slot": 5,
+      "surface_tag": 321,
+      "reserved": true,
+      "offset": 6990500,
+      "bytes": 1398100
+    },
+    {
+      "slot": 6,
+      "surface_tag": 322,
+      "reserved": true,
+      "offset": 8388600,
+      "bytes": 1398100
+    },
+    {
+      "slot": 7,
+      "surface_tag": 323,
+      "reserved": true,
+      "offset": 9786700,
+      "bytes": 1398100
+    }
+  ]
+}

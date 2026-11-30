@@ -1,0 +1,41 @@
+Prismals player asset and Cardinal reference port
+
+The GLB is copied unchanged from the author's project:
+/Users/mira/Documents/Code/Languages/_cpp/Projects/SALAMANDER/WORKSPACE_AUG_19/Salamander132 copy/Procedures/assets/glb_files/prismal_player_welded_rigged.glb
+SHA256: 274f67bd7abb385e1911d0230ac3af0d84f081cc52252a95489b9f19c1582ea2
+993 triangles, 22 skin joints. No authored animation clips are present.
+
+prismal_player.rgba contains little-endian uint32 width and height followed
+by RGBA8 rows. It is the unchanged appearance of embedded base-color image 0,
+decoded from its JPEG to 2048 by 2048 RGBA with Pillow, no vertical flip.
+The GLB retains the original embedded JPEG and metallic/roughness image.
+Like Cardinal's PlayerRig shader, the current body draws base color unlit;
+metallic/roughness is retained in the GLB but is not used by that shader.
+
+The author's Cardinal reference files are in WORKSPACE_SEPT_29/Salamander137:
+BaseSystem/PlayerRigSystem.cpp: GLB loading, weighted skinning, inherited wrist
+transforms, dominant-head rigid skinning and first-person head triangle mask.
+BaseSystem/InverseKinematicsSystem.cpp: two-bone FABRIK and pole constraint,
+alternating world-planted gait, head/body yaw separation and arm swing.
+Procedures/Shaders/Block.frag.wgsl: 24 cells per block, 0.03 line threshold,
+default black grid. Mirror maps one original block unit to one metre and
+filters the grid at pixel scale to avoid distance aliasing.
+
+The player locomotion port now retains Cardinal's configured procedural control
+skeleton dimensions, cached FABRIK solves and exponential joint responses.
+PlayerRigSystem retargets that pose by the bind/solved torso length ratio,
+preserves bind-bone lengths and uses the original driven/undriven joint mapping.
+Driven feet retain their level orientation; wrists follow forearm direction.
+The skin's +X side is left; its +Z side is forward. Rig scale is 1.15 and the
+vertical offset setting is 0.92, matching Cardinal's registry values.
+
+PlayerSpatialSystem.cpp supplies the neck hinge and horizontal camera boom.
+CameraSystem.cpp supplies stride-linked sway. Settings are recorded in
+Procedures/player_body.json rather than mixed into the System registry.
+The controller's 1.84-metre neutral eye becomes a capsule-centre input by
+subtracting Cardinal's 0.80 eye offset. Radial up and per-foot height queries
+replace flat Y; double precision preserves world-space planted feet.
+Only the standing/walking/running/airborne body path is currently selected.
+Cardinal vehicle, prone and held-object poses require their corresponding
+features and are not added here. No old terrain, chunk storage or Minecraft
+source is included.

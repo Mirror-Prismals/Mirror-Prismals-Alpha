@@ -1,0 +1,201 @@
+//! Real native EQ processing through the workstation CC scheduler. The same
+//! sample timeline must produce the same PCM regardless of host packet sizes.
+use super::super::{
+    document::{State, dispatch},
+    render_clock::{Clock, Sequence},
+};
+use serde_json::{Value, json};
+
+fn edit(state: &mut State, hook: &str, mut request: Value) -> Value {
+    request["document_revision"] = json!(state.revision);
+    dispatch(state, hook, &request).unwrap()
+}
+fn fixture(rate: u32) -> State {
+    let mut state = State::default();
+    for (id, kind) in [("audio", "audio"), ("cc", "cc")] {
+        edit(
+            &mut state,
+            "PutTrack",
+            json!({"id":id,"name":id,"kind":kind}),
+        );
+    }
+    state.plugins.command(&json!({"op":"add","track":"audio","track_kind":"audio","stock":"LShaping","sample_rate":rate})).unwrap();
+    edit(
+        &mut state,
+        "SetTrackMix",
+        json!({"id":"cc","cc_action":"target_lane_pick","cc_lane":{"track":"audio"}}),
+    );
+    edit(
+        &mut state,
+        "SetTrackMix",
+        json!({"id":"cc","cc_action":"target_device_pick","cc_parameter_slot":1}),
+    );
+    edit(
+        &mut state,
+        "SetTrackMix",
+        json!({"id":"cc","cc_action":"target_param_pick","cc_parameter_slot":0}),
+    );
+    // Adjacent and separated clips have boundaries between sample positions,
+    // deliberately not aligned to either host packets or the control clock.
+    for (id, start, end, a, b) in [
+        ("first", 0., 813.25, 0.5, 0.8),
+        ("adjacent", 813.25, 1421.5, 0.9, 0.2),
+        ("after-gap", 1533.1, 7000., 0.35, 0.95),
+    ] {
+        let start = start / rate as f64;
+        let duration = (end / rate as f64) - start;
+        edit(
+            &mut state,
+            "PutClip",
+            json!({"id":id,"track":"cc","kind":"cc","start_seconds":start,"duration_seconds":duration,
+            "points":[{"offset_seconds":0.,"value":a},{"offset_seconds":duration,"value":b}]}),
+        );
+    }
+    state
+}
+
+fn render(rate: u32, packet: usize, mode: u8) -> Vec<[f32; 2]> {
+    let state = fixture(rate);
+    let total = 4097;
+    let mut result = Vec::with_capacity(total);
+    let seek = 1543;
+    while result.len() < total {
+        let offset = result.len();
+        let mut count = packet.min(total - offset);
+        if mode == 2 && offset < seek {
+            count = count.min(seek - offset);
+        }
+        let (start, generation, sequence, loop_range) = match mode {
+            1 => (
+                137 + (offset as u64 % 1764),
+                1,
+                offset as u64,
+                Some((137, 1901)),
+            ),
+            2 if offset >= seek => (
+                2001 + (offset - seek) as u64,
+                2,
+                (offset - seek) as u64,
+                None,
+            ),
+            _ => (offset as u64, 1, offset as u64, None),
+        };
+        let mut pcm = (offset..offset + count)
+            .map(|sample| {
+                let t = sample as f64 / rate as f64;
+                [
+                    (0.1 * (std::f64::consts::TAU * 997. * t).sin()) as f32,
+                    (0.08 * (std::f64::consts::TAU * 311. * t + 0.7).sin()) as f32,
+                ]
+            })
+            .collect::<Vec<_>>();
+        let clock = Clock {
+            start,
+            frames: count,
+            sequence: Some(Sequence {
+                generation,
+                frame: sequence,
+            }),
+            loop_range,
+        };
+        super::process_clocked(&state, "audio", &mut pcm, rate, &clock, false, None, true).unwrap();
+        result.extend(pcm);
+    }
+    result
+}
+
+#[test]
+fn stock_cc_pcm_is_independent_of_host_packets_at_non_grid_clip_boundaries() {
+    for rate in [44100, 48000, 96000] {
+        let reference = render(rate, 1, 0);
+        for packet in [7, 127, 511, 2048] {
+            let actual = render(rate, packet, 0);
+            let error = actual
+                .iter()
+                .flatten()
+                .zip(reference.iter().flatten())
+                .map(|(a, b)| f64::from((a - b).abs()))
+                .fold(0., f64::max);
+            assert_eq!(
+                error, 0.,
+                "rate={rate}, packet={packet}, maximum PCM difference={error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stock_cc_pcm_keeps_control_time_through_natural_wraps_and_explicit_seeks() {
+    for mode in [1, 2] {
+        let reference = render(48000, 1, mode);
+        for packet in [7, 127, 511, 2048] {
+            let actual = render(48000, packet, mode);
+            let error = actual
+                .iter()
+                .flatten()
+                .zip(reference.iter().flatten())
+                .map(|(a, b)| f64::from((a - b).abs()))
+                .fold(0., f64::max);
+            assert_eq!(
+                error, 0.,
+                "mode={mode}, packet={packet}, maximum PCM difference={error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stock_cc_gaps_and_disconnect_restore_authored_settings_without_resaving_the_curve() {
+    let mut state = fixture(48000);
+    let id = state.plugins.status()["inserts"][0]["id"].clone();
+    state
+        .plugins
+        .command(&json!({"op":"stock_parameter","id":id,"parameter":"gain_db","value":3.}))
+        .unwrap();
+    let saved = state
+        .plugins
+        .command(&json!({"op":"save","id":id}))
+        .unwrap();
+    let process = |state: &State, at: u64| {
+        let mut pcm = vec![[0.1, -0.1]; 17];
+        let clock = Clock {
+            start: at,
+            frames: pcm.len(),
+            sequence: Some(Sequence {
+                generation: at + 1,
+                frame: 0,
+            }),
+            loop_range: None,
+        };
+        super::process_clocked(state, "audio", &mut pcm, 48000, &clock, false, None, true).unwrap();
+    };
+    process(&state, 900);
+    let status = state.plugins.command(&json!({"op":"status"})).unwrap();
+    assert_ne!(status["inserts"][0]["state"]["gain_db"], 3.);
+    assert_eq!(
+        state
+            .plugins
+            .command(&json!({"op":"save","id":id}))
+            .unwrap(),
+        saved
+    );
+    process(&state, 1500); // Gap between the second and third control clips.
+    let status = state.plugins.command(&json!({"op":"status"})).unwrap();
+    assert_eq!(status["inserts"][0]["state"]["gain_db"], 3.);
+    process(&state, 900);
+    edit(
+        &mut state,
+        "SetTrackMix",
+        json!({"id":"cc","cc_action":"target_lane_pick","cc_lane":null}),
+    );
+    process(&state, 900);
+    let status = state.plugins.command(&json!({"op":"status"})).unwrap();
+    assert_eq!(status["inserts"][0]["state"]["gain_db"], 3.);
+    assert_eq!(
+        state
+            .plugins
+            .command(&json!({"op":"save","id":id}))
+            .unwrap(),
+        saved
+    );
+}

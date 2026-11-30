@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readPluginPacket} from './PluginPacket.mjs';
+test('decodes a bounded shared-memory request via a non-shared copy',()=>{const bytes=new TextEncoder().encode('{"track":"audio"}'),shared=new Uint8Array(new SharedArrayBuffer(bytes.length+20));shared.set(bytes);assert.deepEqual(readPluginPacket(shared,bytes.length),{track:'audio'});});
+test('rejects malformed and out-of-bounds requests before processing',()=>{const bytes=new Uint8Array(8);for(const size of [-1,0,9,300000,1.5])assert.throws(()=>readPluginPacket(bytes,size));assert.throws(()=>readPluginPacket(bytes,8));});

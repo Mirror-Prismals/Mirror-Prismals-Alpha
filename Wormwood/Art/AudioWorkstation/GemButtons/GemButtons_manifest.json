@@ -1,0 +1,215 @@
+{
+  "assets": [
+    {
+      "name": "GemButton_Mini",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 3.4342374503308182e-06,
+      "nominal_dimensions_m": [
+        0.022,
+        0.022,
+        0.012649999999999998
+      ],
+      "table_safe_rectangle_m": [
+        0.015179999999999999,
+        0.015179999999999999
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres",
+      "symbol": null,
+      "symbol_meshes": 0,
+      "export": "GemButton_Mini.glb",
+      "suggested_press_travel_m": 0.0015
+    },
+    {
+      "name": "GemButton_Square",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 2.0641547646177953e-05,
+      "nominal_dimensions_m": [
+        0.04,
+        0.04,
+        0.023
+      ],
+      "table_safe_rectangle_m": [
+        0.0276,
+        0.0276
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres",
+      "symbol": null,
+      "symbol_meshes": 0,
+      "export": "GemButton_Square.glb",
+      "suggested_press_travel_m": 0.0015
+    },
+    {
+      "name": "GemButton_Wide",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 2.498868774966086e-05,
+      "nominal_dimensions_m": [
+        0.08,
+        0.03,
+        0.017249999999999998
+      ],
+      "table_safe_rectangle_m": [
+        0.0707,
+        0.0207
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres",
+      "symbol": null,
+      "symbol_meshes": 0,
+      "export": "GemButton_Wide.glb",
+      "suggested_press_travel_m": 0.0015
+    },
+    {
+      "name": "GemButton_Tall",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 1.5510537997402876e-05,
+      "nominal_dimensions_m": [
+        0.028,
+        0.058,
+        0.0161
+      ],
+      "table_safe_rectangle_m": [
+        0.01932,
+        0.04932
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres",
+      "symbol": null,
+      "symbol_meshes": 0,
+      "export": "GemButton_Tall.glb",
+      "suggested_press_travel_m": 0.0015
+    },
+    {
+      "name": "GemButton_Rewind",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 2.0641547646177953e-05,
+      "nominal_dimensions_m": [
+        0.04,
+        0.04,
+        0.023
+      ],
+      "table_safe_rectangle_m": [
+        0.0276,
+        0.0276
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres",
+      "symbol": "rewind",
+      "symbol_meshes": 2,
+      "export": "GemButton_Rewind.glb",
+      "suggested_press_travel_m": 0.0015
+    },
+    {
+      "name": "GemButton_Stop",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 2.0641547646177953e-05,
+      "nominal_dimensions_m": [
+        0.04,
+        0.04,
+        0.023
+      ],
+      "table_safe_rectangle_m": [
+        0.0276,
+        0.0276
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres",
+      "symbol": "stop",
+      "symbol_meshes": 1,
+      "export": "GemButton_Stop.glb",
+      "suggested_press_travel_m": 0.0015
+    },
+    {
+      "name": "GemButton_Record",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 2.0641547646177953e-05,
+      "nominal_dimensions_m": [
+        0.04,
+        0.04,
+        0.023
+      ],
+      "table_safe_rectangle_m": [
+        0.0276,
+        0.0276
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres",
+      "symbol": "record",
+      "symbol_meshes": 1,
+      "export": "GemButton_Record.glb",
+      "suggested_press_travel_m": 0.0015
+    },
+    {
+      "name": "GemButton_Play",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 2.0641547646177953e-05,
+      "nominal_dimensions_m": [
+        0.04,
+        0.04,
+        0.023
+      ],
+      "table_safe_rectangle_m": [
+        0.0276,
+        0.0276
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres",
+      "symbol": "play",
+      "symbol_meshes": 1,
+      "export": "GemButton_Play.glb",
+      "suggested_press_travel_m": 0.0015
+    }
+  ],
+  "units": "metres",
+  "scope": "Blender models; no engine behavior",
+  "reference": "Salamander137/Procedures/Shaders/DawGem.frag.wgsl:13-34"
+}

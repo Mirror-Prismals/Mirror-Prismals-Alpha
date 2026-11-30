@@ -1,0 +1,63 @@
+{
+  "schema": 2,
+  "source": "Art/AudioWorkstation/BubbleNotes/BubbleNotes.blend",
+  "source_sha256": "e7e43e43ecf160599fc43ee2ed8e1ae47b80a8f52eb6b69249196623a1f59fae",
+  "encoding": "premultiplied display reflection RGB + transmitted-background occlusion alpha, RGBA8 top row first",
+  "alpha": "Cycles transparent glass; composite reflected light + (1-alpha)*background, never constant opacity",
+  "fps": 12,
+  "placement_frames": 18,
+  "idle_frames": 32,
+  "loop_crossfade_frames": 4,
+  "settle_seconds": 1.35,
+  "families": [
+    {
+      "name": "Short",
+      "length": 0.0225,
+      "pad": 0.0020833333333333346,
+      "low_y": -0.016,
+      "high_y": 0.016,
+      "width": 160,
+      "height": 192,
+      "offset": 0,
+      "frames": 50
+    },
+    {
+      "name": "Medium",
+      "length": 0.045,
+      "pad": 0.0015000000000000048,
+      "low_y": -0.016,
+      "high_y": 0.016,
+      "width": 288,
+      "height": 192,
+      "offset": 1536000,
+      "frames": 50
+    },
+    {
+      "name": "Long",
+      "length": 0.09,
+      "pad": 0.0016666666666666705,
+      "low_y": -0.016,
+      "high_y": 0.016,
+      "width": 560,
+      "height": 192,
+      "offset": 4300800,
+      "frames": 50
+    },
+    {
+      "name": "Sustained",
+      "length": 0.18,
+      "pad": 0.0020000000000000157,
+      "low_y": -0.016,
+      "high_y": 0.016,
+      "width": 1104,
+      "height": 192,
+      "offset": 9676800,
+      "frames": 50
+    }
+  ],
+  "bytes": 81100800,
+  "images_sha256": "fa50a90d7e0c76f5bfffd955946d86fd6fb49e27bfb6819bbc4de6375096433b",
+  "samples": 64,
+  "device": "GPU",
+  "policy": "Offline source-material rendering. Runtime image selection/interpolation only; no optical recapture."
+}

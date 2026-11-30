@@ -1,0 +1,672 @@
+{
+  "units": "metres",
+  "source_units_to_metres": 0.0005,
+  "assets": [
+    {
+      "name": "InputMonitor_Off",
+      "diodes_per_lamp": [
+        343,
+        343,
+        343
+      ],
+      "states": [
+        {
+          "mode": 0,
+          "lamp": "Off",
+          "only_selected_lamp_emits": true
+        },
+        {
+          "mode": 1,
+          "lamp": "Auto",
+          "only_selected_lamp_emits": true
+        },
+        {
+          "mode": 2,
+          "lamp": "In",
+          "only_selected_lamp_emits": true
+        }
+      ],
+      "components": [
+        {
+          "name": "InputMonitor_Off_Housing",
+          "vertices": 408,
+          "triangles": 812,
+          "closed_manifold": true,
+          "volume_m3": 0.00017621189630613975
+        },
+        {
+          "name": "InputMonitor_Off_Divider_119",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true,
+          "volume_m3": 2.025003859586653e-09
+        },
+        {
+          "name": "InputMonitor_Off_Divider_229",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true,
+          "volume_m3": 2.025003859586653e-09
+        },
+        {
+          "name": "InputMonitor_Off_Off_Recess",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 1.8833484575150013e-06
+        },
+        {
+          "name": "InputMonitor_Off_Off_Rim",
+          "vertices": 384,
+          "triangles": 768,
+          "closed_manifold": true,
+          "volume_m3": 3.0985379867507573e-07
+        },
+        {
+          "name": "InputMonitor_Off_Off_LensBacking",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 2.429323107417496e-06
+        },
+        {
+          "name": "InputMonitor_Off_Off_LensRidges",
+          "vertices": 3840,
+          "triangles": 7680,
+          "closed_manifold": true,
+          "volume_m3": 4.596374436468372e-09
+        },
+        {
+          "name": "InputMonitor_Off_Off_DiodeSeats",
+          "vertices": 5488,
+          "triangles": 9604,
+          "closed_manifold": true,
+          "volume_m3": 4.8734044792979975e-08
+        },
+        {
+          "name": "InputMonitor_Off_Off_IndividualLEDs",
+          "vertices": 11319,
+          "triangles": 21266,
+          "closed_manifold": true,
+          "volume_m3": 1.1332964526810363e-07
+        },
+        {
+          "name": "InputMonitor_Off_Off_OpenSunHood",
+          "vertices": 1300,
+          "triangles": 2596,
+          "closed_manifold": true,
+          "volume_m3": 3.22969027103248e-06
+        },
+        {
+          "name": "InputMonitor_Off_Off_Fasteners",
+          "vertices": 32,
+          "triangles": 56,
+          "closed_manifold": true,
+          "volume_m3": 1.6291730674720454e-09
+        },
+        {
+          "name": "InputMonitor_Off_Auto_Recess",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 1.8833484041923337e-06
+        },
+        {
+          "name": "InputMonitor_Off_Auto_Rim",
+          "vertices": 384,
+          "triangles": 768,
+          "closed_manifold": true,
+          "volume_m3": 3.0985383493673466e-07
+        },
+        {
+          "name": "InputMonitor_Off_Auto_LensBacking",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 2.429323100784766e-06
+        },
+        {
+          "name": "InputMonitor_Off_Auto_LensRidges",
+          "vertices": 3840,
+          "triangles": 7680,
+          "closed_manifold": true,
+          "volume_m3": 4.596374369229268e-09
+        },
+        {
+          "name": "InputMonitor_Off_Auto_DiodeSeats",
+          "vertices": 5488,
+          "triangles": 9604,
+          "closed_manifold": true,
+          "volume_m3": 4.873404751264004e-08
+        },
+        {
+          "name": "InputMonitor_Off_Auto_IndividualLEDs",
+          "vertices": 11319,
+          "triangles": 21266,
+          "closed_manifold": true,
+          "volume_m3": 1.1332963352364284e-07
+        },
+        {
+          "name": "InputMonitor_Off_Auto_OpenSunHood",
+          "vertices": 1300,
+          "triangles": 2596,
+          "closed_manifold": true,
+          "volume_m3": 3.2296908408920883e-06
+        },
+        {
+          "name": "InputMonitor_Off_Auto_Fasteners",
+          "vertices": 32,
+          "triangles": 56,
+          "closed_manifold": true,
+          "volume_m3": 1.6291730674720148e-09
+        },
+        {
+          "name": "InputMonitor_Off_In_Recess",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 1.8833484679761498e-06
+        },
+        {
+          "name": "InputMonitor_Off_In_Rim",
+          "vertices": 384,
+          "triangles": 768,
+          "closed_manifold": true,
+          "volume_m3": 3.0985387400706e-07
+        },
+        {
+          "name": "InputMonitor_Off_In_LensBacking",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 2.429323111768281e-06
+        },
+        {
+          "name": "InputMonitor_Off_In_LensRidges",
+          "vertices": 3840,
+          "triangles": 7680,
+          "closed_manifold": true,
+          "volume_m3": 4.596375523499347e-09
+        },
+        {
+          "name": "InputMonitor_Off_In_DiodeSeats",
+          "vertices": 5488,
+          "triangles": 9604,
+          "closed_manifold": true,
+          "volume_m3": 4.8734046902323625e-08
+        },
+        {
+          "name": "InputMonitor_Off_In_IndividualLEDs",
+          "vertices": 11319,
+          "triangles": 21266,
+          "closed_manifold": true,
+          "volume_m3": 1.1332964837863415e-07
+        },
+        {
+          "name": "InputMonitor_Off_In_OpenSunHood",
+          "vertices": 1300,
+          "triangles": 2596,
+          "closed_manifold": true,
+          "volume_m3": 3.229690524689667e-06
+        },
+        {
+          "name": "InputMonitor_Off_In_Fasteners",
+          "vertices": 32,
+          "triangles": 56,
+          "closed_manifold": true,
+          "volume_m3": 1.6291721191679064e-09
+        }
+      ],
+      "export": {
+        "file": "InputMonitor_Off.glb",
+        "static_mode": 0,
+        "meshes": 27,
+        "state_and_root_verified": true
+      }
+    },
+    {
+      "name": "InputMonitor_Auto",
+      "diodes_per_lamp": [
+        343,
+        343,
+        343
+      ],
+      "states": [
+        {
+          "mode": 0,
+          "lamp": "Off",
+          "only_selected_lamp_emits": true
+        },
+        {
+          "mode": 1,
+          "lamp": "Auto",
+          "only_selected_lamp_emits": true
+        },
+        {
+          "mode": 2,
+          "lamp": "In",
+          "only_selected_lamp_emits": true
+        }
+      ],
+      "components": [
+        {
+          "name": "InputMonitor_Auto_Housing",
+          "vertices": 408,
+          "triangles": 812,
+          "closed_manifold": true,
+          "volume_m3": 0.00017621189630613975
+        },
+        {
+          "name": "InputMonitor_Auto_Divider_119",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true,
+          "volume_m3": 2.025003859586653e-09
+        },
+        {
+          "name": "InputMonitor_Auto_Divider_229",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true,
+          "volume_m3": 2.025003859586653e-09
+        },
+        {
+          "name": "InputMonitor_Auto_Off_Recess",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 1.8833484575150013e-06
+        },
+        {
+          "name": "InputMonitor_Auto_Off_Rim",
+          "vertices": 384,
+          "triangles": 768,
+          "closed_manifold": true,
+          "volume_m3": 3.0985379867507573e-07
+        },
+        {
+          "name": "InputMonitor_Auto_Off_LensBacking",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 2.429323107417496e-06
+        },
+        {
+          "name": "InputMonitor_Auto_Off_LensRidges",
+          "vertices": 3840,
+          "triangles": 7680,
+          "closed_manifold": true,
+          "volume_m3": 4.596374436468372e-09
+        },
+        {
+          "name": "InputMonitor_Auto_Off_DiodeSeats",
+          "vertices": 5488,
+          "triangles": 9604,
+          "closed_manifold": true,
+          "volume_m3": 4.8734044792979975e-08
+        },
+        {
+          "name": "InputMonitor_Auto_Off_IndividualLEDs",
+          "vertices": 11319,
+          "triangles": 21266,
+          "closed_manifold": true,
+          "volume_m3": 1.1332964526810363e-07
+        },
+        {
+          "name": "InputMonitor_Auto_Off_OpenSunHood",
+          "vertices": 1300,
+          "triangles": 2596,
+          "closed_manifold": true,
+          "volume_m3": 3.22969027103248e-06
+        },
+        {
+          "name": "InputMonitor_Auto_Off_Fasteners",
+          "vertices": 32,
+          "triangles": 56,
+          "closed_manifold": true,
+          "volume_m3": 1.6291730674720454e-09
+        },
+        {
+          "name": "InputMonitor_Auto_Auto_Recess",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 1.8833484041923337e-06
+        },
+        {
+          "name": "InputMonitor_Auto_Auto_Rim",
+          "vertices": 384,
+          "triangles": 768,
+          "closed_manifold": true,
+          "volume_m3": 3.0985383493673466e-07
+        },
+        {
+          "name": "InputMonitor_Auto_Auto_LensBacking",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 2.429323100784766e-06
+        },
+        {
+          "name": "InputMonitor_Auto_Auto_LensRidges",
+          "vertices": 3840,
+          "triangles": 7680,
+          "closed_manifold": true,
+          "volume_m3": 4.596374369229268e-09
+        },
+        {
+          "name": "InputMonitor_Auto_Auto_DiodeSeats",
+          "vertices": 5488,
+          "triangles": 9604,
+          "closed_manifold": true,
+          "volume_m3": 4.873404751264004e-08
+        },
+        {
+          "name": "InputMonitor_Auto_Auto_IndividualLEDs",
+          "vertices": 11319,
+          "triangles": 21266,
+          "closed_manifold": true,
+          "volume_m3": 1.1332963352364284e-07
+        },
+        {
+          "name": "InputMonitor_Auto_Auto_OpenSunHood",
+          "vertices": 1300,
+          "triangles": 2596,
+          "closed_manifold": true,
+          "volume_m3": 3.2296908408920883e-06
+        },
+        {
+          "name": "InputMonitor_Auto_Auto_Fasteners",
+          "vertices": 32,
+          "triangles": 56,
+          "closed_manifold": true,
+          "volume_m3": 1.6291730674720148e-09
+        },
+        {
+          "name": "InputMonitor_Auto_In_Recess",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 1.8833484679761498e-06
+        },
+        {
+          "name": "InputMonitor_Auto_In_Rim",
+          "vertices": 384,
+          "triangles": 768,
+          "closed_manifold": true,
+          "volume_m3": 3.0985387400706e-07
+        },
+        {
+          "name": "InputMonitor_Auto_In_LensBacking",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 2.429323111768281e-06
+        },
+        {
+          "name": "InputMonitor_Auto_In_LensRidges",
+          "vertices": 3840,
+          "triangles": 7680,
+          "closed_manifold": true,
+          "volume_m3": 4.596375523499347e-09
+        },
+        {
+          "name": "InputMonitor_Auto_In_DiodeSeats",
+          "vertices": 5488,
+          "triangles": 9604,
+          "closed_manifold": true,
+          "volume_m3": 4.8734046902323625e-08
+        },
+        {
+          "name": "InputMonitor_Auto_In_IndividualLEDs",
+          "vertices": 11319,
+          "triangles": 21266,
+          "closed_manifold": true,
+          "volume_m3": 1.1332964837863415e-07
+        },
+        {
+          "name": "InputMonitor_Auto_In_OpenSunHood",
+          "vertices": 1300,
+          "triangles": 2596,
+          "closed_manifold": true,
+          "volume_m3": 3.229690524689667e-06
+        },
+        {
+          "name": "InputMonitor_Auto_In_Fasteners",
+          "vertices": 32,
+          "triangles": 56,
+          "closed_manifold": true,
+          "volume_m3": 1.6291721191679064e-09
+        }
+      ],
+      "export": {
+        "file": "InputMonitor_Auto.glb",
+        "static_mode": 1,
+        "meshes": 27,
+        "state_and_root_verified": true
+      }
+    },
+    {
+      "name": "InputMonitor_In",
+      "diodes_per_lamp": [
+        343,
+        343,
+        343
+      ],
+      "states": [
+        {
+          "mode": 0,
+          "lamp": "Off",
+          "only_selected_lamp_emits": true
+        },
+        {
+          "mode": 1,
+          "lamp": "Auto",
+          "only_selected_lamp_emits": true
+        },
+        {
+          "mode": 2,
+          "lamp": "In",
+          "only_selected_lamp_emits": true
+        }
+      ],
+      "components": [
+        {
+          "name": "InputMonitor_In_Housing",
+          "vertices": 408,
+          "triangles": 812,
+          "closed_manifold": true,
+          "volume_m3": 0.00017621189630613975
+        },
+        {
+          "name": "InputMonitor_In_Divider_119",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true,
+          "volume_m3": 2.025003859586653e-09
+        },
+        {
+          "name": "InputMonitor_In_Divider_229",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true,
+          "volume_m3": 2.025003859586653e-09
+        },
+        {
+          "name": "InputMonitor_In_Off_Recess",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 1.8833484575150013e-06
+        },
+        {
+          "name": "InputMonitor_In_Off_Rim",
+          "vertices": 384,
+          "triangles": 768,
+          "closed_manifold": true,
+          "volume_m3": 3.0985379867507573e-07
+        },
+        {
+          "name": "InputMonitor_In_Off_LensBacking",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 2.429323107417496e-06
+        },
+        {
+          "name": "InputMonitor_In_Off_LensRidges",
+          "vertices": 3840,
+          "triangles": 7680,
+          "closed_manifold": true,
+          "volume_m3": 4.596374436468372e-09
+        },
+        {
+          "name": "InputMonitor_In_Off_DiodeSeats",
+          "vertices": 5488,
+          "triangles": 9604,
+          "closed_manifold": true,
+          "volume_m3": 4.8734044792979975e-08
+        },
+        {
+          "name": "InputMonitor_In_Off_IndividualLEDs",
+          "vertices": 11319,
+          "triangles": 21266,
+          "closed_manifold": true,
+          "volume_m3": 1.1332964526810363e-07
+        },
+        {
+          "name": "InputMonitor_In_Off_OpenSunHood",
+          "vertices": 1300,
+          "triangles": 2596,
+          "closed_manifold": true,
+          "volume_m3": 3.22969027103248e-06
+        },
+        {
+          "name": "InputMonitor_In_Off_Fasteners",
+          "vertices": 32,
+          "triangles": 56,
+          "closed_manifold": true,
+          "volume_m3": 1.6291730674720454e-09
+        },
+        {
+          "name": "InputMonitor_In_Auto_Recess",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 1.8833484041923337e-06
+        },
+        {
+          "name": "InputMonitor_In_Auto_Rim",
+          "vertices": 384,
+          "triangles": 768,
+          "closed_manifold": true,
+          "volume_m3": 3.0985383493673466e-07
+        },
+        {
+          "name": "InputMonitor_In_Auto_LensBacking",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 2.429323100784766e-06
+        },
+        {
+          "name": "InputMonitor_In_Auto_LensRidges",
+          "vertices": 3840,
+          "triangles": 7680,
+          "closed_manifold": true,
+          "volume_m3": 4.596374369229268e-09
+        },
+        {
+          "name": "InputMonitor_In_Auto_DiodeSeats",
+          "vertices": 5488,
+          "triangles": 9604,
+          "closed_manifold": true,
+          "volume_m3": 4.873404751264004e-08
+        },
+        {
+          "name": "InputMonitor_In_Auto_IndividualLEDs",
+          "vertices": 11319,
+          "triangles": 21266,
+          "closed_manifold": true,
+          "volume_m3": 1.1332963352364284e-07
+        },
+        {
+          "name": "InputMonitor_In_Auto_OpenSunHood",
+          "vertices": 1300,
+          "triangles": 2596,
+          "closed_manifold": true,
+          "volume_m3": 3.2296908408920883e-06
+        },
+        {
+          "name": "InputMonitor_In_Auto_Fasteners",
+          "vertices": 32,
+          "triangles": 56,
+          "closed_manifold": true,
+          "volume_m3": 1.6291730674720148e-09
+        },
+        {
+          "name": "InputMonitor_In_In_Recess",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 1.8833484679761498e-06
+        },
+        {
+          "name": "InputMonitor_In_In_Rim",
+          "vertices": 384,
+          "triangles": 768,
+          "closed_manifold": true,
+          "volume_m3": 3.0985387400706e-07
+        },
+        {
+          "name": "InputMonitor_In_In_LensBacking",
+          "vertices": 144,
+          "triangles": 284,
+          "closed_manifold": true,
+          "volume_m3": 2.429323111768281e-06
+        },
+        {
+          "name": "InputMonitor_In_In_LensRidges",
+          "vertices": 3840,
+          "triangles": 7680,
+          "closed_manifold": true,
+          "volume_m3": 4.596375523499347e-09
+        },
+        {
+          "name": "InputMonitor_In_In_DiodeSeats",
+          "vertices": 5488,
+          "triangles": 9604,
+          "closed_manifold": true,
+          "volume_m3": 4.8734046902323625e-08
+        },
+        {
+          "name": "InputMonitor_In_In_IndividualLEDs",
+          "vertices": 11319,
+          "triangles": 21266,
+          "closed_manifold": true,
+          "volume_m3": 1.1332964837863415e-07
+        },
+        {
+          "name": "InputMonitor_In_In_OpenSunHood",
+          "vertices": 1300,
+          "triangles": 2596,
+          "closed_manifold": true,
+          "volume_m3": 3.229690524689667e-06
+        },
+        {
+          "name": "InputMonitor_In_In_Fasteners",
+          "vertices": 32,
+          "triangles": 56,
+          "closed_manifold": true,
+          "volume_m3": 1.6291721191679064e-09
+        }
+      ],
+      "export": {
+        "file": "InputMonitor_In.glb",
+        "static_mode": 2,
+        "meshes": 27,
+        "state_and_root_verified": true
+      }
+    }
+  ]
+}

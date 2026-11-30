@@ -1,0 +1,30 @@
+{
+  "BrownRock": {
+    "albedo_srgb_mean": [
+      0.2836261,
+      0.20529686,
+      0.12704249
+    ],
+    "tile": 34,
+    "repeat_metres": 2,
+    "height_range_metres": 0.024,
+    "height_min": 0.0,
+    "height_max": 0.8370475450572642,
+    "roughness_min": 0.740146310977222,
+    "roughness_max": 0.933742483731742
+  },
+  "DepthsBlue": {
+    "albedo_srgb_mean": [
+      0.09831836,
+      0.15777506,
+      0.2661084
+    ],
+    "tile": 461,
+    "repeat_metres": 2,
+    "height_range_metres": 0.024,
+    "height_min": 0.0,
+    "height_max": 0.7951279709118488,
+    "roughness_min": 0.7401218172702507,
+    "roughness_max": 0.9378890655293249
+  }
+}

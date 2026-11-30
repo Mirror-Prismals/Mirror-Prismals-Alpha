@@ -1,0 +1,10 @@
+libsndfile 1.0.10, embedded in ChucK 1.5.5.8
+Copyright (C) 1999-2004 Erik de Castro Lopo <erikd@mega-nerd.com>
+
+The libsndfile code in this build is distributed under the GNU Lesser
+General Public License, version 2.1 or any later version. See
+libsndfile-LGPL-2.1.txt for the license. The code is provided without
+warranty as described in that license.
+
+The embedded GSM 06.10 implementation has a separate copyright notice.
+See GSM-COPYRIGHT.txt.

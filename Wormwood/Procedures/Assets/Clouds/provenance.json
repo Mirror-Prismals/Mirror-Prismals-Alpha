@@ -1,0 +1,13 @@
+{
+  "source": "Salamander137/Host/CloudField.h: BuildNoiseAtlas and supporting periodic noise functions",
+  "generator": "BuildSupport/generate_cloud_noise.cpp",
+  "dimensions": [
+    528,
+    723
+  ],
+  "sha256": "7a78d67704786660081d654f6408cb53c39d05e0af2ecc2405b209e73c06aeed",
+  "noise_side": 64,
+  "mip_levels": 7,
+  "original_noise_algorithm_preserved": true,
+  "regional_weather_simulation_ported": false
+}

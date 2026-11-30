@@ -1,0 +1,35 @@
+{
+  "source": "/Users/mira/Northern_Cardinal_HighPoly.blend",
+  "source_sha256": "924d30c7f69acd7a0d36034961c0d0c51bf6bcf4cfb69c7c66a5f4f6d87d4dbc",
+  "vertices": 4164,
+  "triangles": 5354,
+  "bones": [
+    "body",
+    "head",
+    "jaw",
+    "wing.L",
+    "wing.R",
+    "tail",
+    "leg.L",
+    "leg.R"
+  ],
+  "clips": [
+    {
+      "name": "Perch",
+      "frames": 48,
+      "seconds": 2.0
+    },
+    {
+      "name": "Flight",
+      "frames": 16,
+      "seconds": 0.16
+    },
+    {
+      "name": "Call",
+      "frames": 24,
+      "seconds": 1.0
+    }
+  ],
+  "coordinate_system": "metres; +X right, +Y up, +Z forward; foot branch anchor",
+  "omitted": "display branch and dense microplumage; original file preserved"
+}

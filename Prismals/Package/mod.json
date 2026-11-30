@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "prismals",
+  "name": "Prismals",
+  "version": "0.1.3",
+  "api_version": 1,
+  "libraries": {
+    "macos-aarch64": "libprismals.dylib",
+    "macos-x86_64": "libprismals.dylib",
+    "windows-x86_64": "prismals.dll",
+    "linux-x86_64": "libprismals.so"
+  },
+  "dependencies": [],
+  "exports": [
+    "Prismals.Describe",
+    "Prismals.BuildWorld",
+    "Prismals.ParkOffset",
+    "Prismals.BuildCities",
+    "Prismals.BuildStage",
+    "Mod.Activate",
+    "Prismals.CaveProfile",
+    "Prismals.NpcSpec",
+    "Prismals.ShadeMouse",
+    "Prismals.PortalView",
+    "Prismals.IncenseGeometry",
+    "MonasteryRenderSystem.Frame",
+    "LaboratorySystem.Step",
+    "LaboratorySystem.Snapshot",
+    "LaboratorySystem.Close",
+    "MonasterySystem.Input",
+    "MonasterySystem.Snapshot",
+    "MonasterySystem.Close",
+    "NpcSystem.Step",
+    "NpcSystem.Snapshot",
+    "NpcSystem.Close",
+    "PrismalsSystem.Describe",
+    "SilverSpiderCrabSystem.Step",
+    "SilverSpiderCrabSystem.Close",
+    "Prismals.AnimateSilverSpiderCrab"
+  ],
+  "capabilities": [
+    "town",
+    "waterpark",
+    "regional_cities",
+    "nightworld",
+    "laboratory",
+    "monastery",
+    "town_npcs",
+    "silver_spider_crab"
+  ],
+  "document_hooks": {
+    "Procedures/caves.json": "Prismals.CaveProfile"
+  },
+  "systems": [
+    {
+      "contract": "Systems/PrismalsSystem.json",
+      "functions": {
+        "Describe": {
+          "input": "Unit",
+          "output": "GeometryData"
+        }
+      }
+    }
+  ]
+}

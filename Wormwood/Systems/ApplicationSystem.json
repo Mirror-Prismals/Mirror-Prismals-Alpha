@@ -1,0 +1,183 @@
+{
+  "system": "ApplicationSystem",
+  "layer": 5,
+  "functions": {
+    "Run": {
+      "calls": [
+        "CueSystem.Begin",
+        "CueSystem.Advance",
+        "CueSystem.Cancel",
+        "CueSystem.Close",
+        "CueSystem.Status",
+        "AppearanceSystem.Pump",
+        "FlightSystem.Step",
+        "FlightSystem.Stop",
+        "PlanetNavigationSystem.Step",
+        "PlanetNavigationSystem.Stop",
+        "GraphicsConnectionSystem.InputMode",
+        "GraphicsConnectionSystem.Caption",
+        "PlanetNavigationSystem.Pause",
+        "PlayerRigSystem.Prepare",
+        "PlayerRigSystem.Release",
+        "FlightSystem.Abort",
+        "PlanetNavigationSystem.Abort",
+        "EnvironmentAudioSystem.Begin",
+        "EnvironmentAudioSystem.Status",
+        "EnvironmentAudioSystem.Close",
+        "VegetationSystem.Snapshot",
+        "VegetationSystem.Restore",
+        "WaterSystem.Configure",
+        "WaterSystem.Close",
+        "TheatreSystem.Trace",
+        "GraphicsConnectionSystem.Suspend",
+        "GraphicsConnectionSystem.Resume",
+        "AudioWorkstationSystem.RunEmbedded",
+        "PhoneSystem.Input",
+        "PhoneSystem.Close",
+        "AudioWorkstationSystem.Prewarm",
+        "EnvironmentAudioSystem.RefreshMix",
+        "GlassesSystem.Input",
+        "GlassesSystem.Close",
+        "CraftingSystem.Input",
+        "CraftingSystem.Close",
+        "AudioWorkstationSystem.Background",
+        "AudioWorkstationSystem.Close",
+        "AudioWorkstationSystem.PrimeWorld",
+        "TheatreSystem.ChairInput",
+        "PhoneSystem.Configure",
+        "MonasterySystem.Input",
+        "MonasterySystem.Close",
+        "AppearanceSystem.View",
+        "AudioWorkstationSystem.SleepHost"
+      ]
+    },
+    "Title": {
+      "calls": [
+        "TheatreSystem.Configure",
+        "AudicleSystem.Create",
+        "AudicleSystem.Ready",
+        "AudicleSystem.Go",
+        "AudicleSystem.Finish",
+        "AudicleSystem.Cancel",
+        "CueProcedureSystem.Load",
+        "EntitySystem.Create",
+        "EntitySystem.Remove",
+        "AppearanceSystem.Prepare",
+        "AppearanceSystem.View",
+        "AppearanceSystem.Pump",
+        "AppearanceSystem.Release",
+        "GraphicsConnectionSystem.InputMode"
+      ]
+    }
+  },
+  "init_steps": [],
+  "entry_steps": [
+    "Run",
+    "Title"
+  ],
+  "intent": {
+    "schema_version": 1,
+    "behaviors": [
+      {
+        "id": "environment_source_lifetime",
+        "description": "The application restores vegetation state before preparing the planet scene and saves it atomically on close. Water and audio have independent explicit lifetimes; failure cleanup runs before native scene destruction. Existing invalid or legacy vegetation saves are preserved.",
+        "retention": "supported",
+        "selection": "Planet-surface application with the corresponding enabled Systems.",
+        "implements": [
+          "Run"
+        ],
+        "sources": [
+          "BaseSystem/LayerFive/ApplicationSystem.rs",
+          "BaseSystem/LayerFive/GameFrameTiming.rs",
+          "Host/TraceOutput.rs",
+          "Host/PerformanceTelemetry.rs"
+        ],
+        "checks": [
+          {
+            "id": "environment_lifetime_review",
+            "kind": "behavior",
+            "expectation": "A successful close retains plant growth and damage and releases water/audio/scene resources. A rejected save load cannot be overwritten by shutdown.",
+            "procedure": "Inspect and exercise normal and partial-startup cleanup, save write failures, stale snapshot versions and repeated open/close separately; source edits do not establish device correctness."
+          }
+        ]
+      },
+      {
+        "id": "in_world_computer_focus",
+        "description": "The title screen opens the selected instance\u2019s world catalog. A theatre-computer world prepares the theatre, seats the player at its computer, and opens the fullscreen workstation security-camera view before processing gameplay input. Initial workstation preparation failure is reported as a startup failure after restoring graphics ownership; it does not silently select bare gameplay. The player return view is prepared and drawn offscreen during initial world loading. Clicking a computer directly focuses the resident fullscreen workstation; the blocking eighteen-frame camera fly-in is retired to avoid rebuilding intermediate scenes; Escape exits the embedded workstation directly to the preserved game. Comma opens its custom-drawn in-window pause/title overlay, whose prominent Exit Computer action also returns to the game. The exit press is consumed before ordinary game pause input resumes. The overlay uses Cardinal title art and cream buttons, darkens the current image, and plays the bundled local pause theme only while visible, without an on-screen soundtrack filename or credit.",
+        "retention": "experimental",
+        "selection": "Mirror opens the title directly. The separate launcher chooses an instance before opening the same game. World creation offers the theatre computer, exploration, or a standalone DAW session. In-game DAW only mode is available from the pause menu only with cheats enabled. Explicit diagnostic launches retain their own entry conditions.",
+        "implements": [
+          "Run"
+        ],
+        "sources": [
+          "BaseSystem/LayerFive/ApplicationSystem.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "Host/Host.rs",
+          "Render/PauseMenu.m",
+          "Render/window.rs",
+          "BaseSystem/LayerOne/GraphicsConnectionSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "computer_focus_reopen",
+            "kind": "behavior",
+            "expectation": "Entering/exiting/reopening preserves game Entity, player pose, texture, document, panel motion and audio lifetime. Failed workstation preparation restores the game. Supported resident native presentations are retained across focus changes. The initial player return scene is prepared before entering the workstation, not on first exit; direct re-entry does not animate or sleep through intermediate world scenes. Normal unbounded planet startup opens the workstation before the gameplay loop. Finite verification and explicit benchmarks keep their selected entry. An initial workstation failure is returned to the launcher after graphics restoration.",
+            "procedure": "Run theatre_return_prepares_hidden_scene_through_declared_application_routes, normal_theatre_launch_opens_workstation_and_diagnostics_keep_their_entry, computer_focus_preserves_game_texture_document_and_workstation_layout and failed_computer_presentation_can_restore_and_retry_retained_game. verify native click, Escape, failed assets, window close and mobile gesture mode separately."
+          }
+        ]
+      },
+      {
+        "id": "opt_in_combined_workstation_benchmark",
+        "description": "The explicit finite benchmark locates the authored theatre computer and reuses the production game suspend, embedded workstation, and game restore transition. It selects physical computer, AR, VR or security-camera observers, validates embedded geometry and retains measured timing before cleanup.",
+        "retention": "experimental",
+        "selection": "Only --benchmark-game-workstation; ordinary gameplay and DAW-only entry are unchanged.",
+        "implements": [
+          "Run"
+        ],
+        "sources": [
+          "BaseSystem/LayerFive/ApplicationSystem.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "Host/Host.rs",
+          "Platform/Desktop.rs"
+        ],
+        "checks": [
+          {
+            "id": "combined_benchmark_native",
+            "kind": "behavior",
+            "expectation": "A completed capture has a real computer, embedded camera geometry, drawn measured frames, correct DAW GPU category and zero remaining entities. User preferences and the installed app remain untouched.",
+            "procedure": "Run explicit_bounded_combined_entry and ordinary_entries_remain_distinct, then the guarded finite combined benchmark; inspect actual mode, GPU source, frame timing and cleanup evidence."
+          },
+          {
+            "id": "five_mode_native_suite",
+            "kind": "behavior",
+            "expectation": "The serial suite distinguishes physical computer, real AR/VR pairs, standalone DAW and normal game. A finite game benchmark explicitly keeps simulation active if the runner takes focus; normal user sessions still pause on focus loss. DAW replay uses monotonic elapsed-time input, VR observer motion uses normal navigation without diagnostic rays, and reports reject wrong modes, fixed-step motion, interrupted draws and incomplete audio counters.",
+            "procedure": "Run python3 -m unittest discover -s BuildSupport/Workstation -p test_benchmark_modes.py; build a fresh app and run BuildSupport/Workstation/benchmark_modes.py --app APP. Inspect all modes, observer metadata, actual VR positions, moving-frame timing, GPU query coverage and cleanup. Game-only audio lifetime counters are not measured-window deltas."
+          }
+        ]
+      },
+      {
+        "id": "in_world_title",
+        "description": "Title selection uses the production world renderer, a fixed theatre-entry observer, alpha-masked waving Mirror artwork, and local playlist. An enabled Prismals package supplies its Nightworld camera and soundtrack and enables oscilloscope lettering. Title has no player or project/network session.",
+        "retention": "supported",
+        "selection": "Normal native desktop title entry.",
+        "implements": [
+          "Title"
+        ],
+        "sources": [
+          "BaseSystem/LayerFive/TitleScreen.rs",
+          "Worlds/mod.rs",
+          "Platform/TitleMenu.rs",
+          "Render/PauseMenu.m"
+        ],
+        "checks": [
+          {
+            "id": "title_content_and_lifetime",
+            "kind": "behavior",
+            "expectation": "Base title has no Prismals content. Enabled Prismals selects its local assets. Existing catalog selection and cancellation preserve user data; graphics and music close before entering a project.",
+            "procedure": "Run title menu/camera tests, normal build, inspect both active-mod configurations and exercise world selection."
+          }
+        ]
+      }
+    ]
+  }
+}

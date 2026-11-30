@@ -1,0 +1,50 @@
+{
+  "cursor_click": [
+    {
+      "name": "Crystal click",
+      "script": "Procedures/chuck/daw/cursor_click.ck"
+    }
+  ],
+  "keyswitch": [
+    {
+      "name": "Soft keycap",
+      "script": "Procedures/chuck/daw/keyswitch.ck"
+    }
+  ],
+  "panel_motion": [
+    {
+      "name": "Panel motion",
+      "script": "Procedures/chuck/daw/panel_motion.ck"
+    }
+  ],
+  "button_click": [
+    {
+      "name": "Button click",
+      "script": "Procedures/chuck/daw/button_click.ck"
+    }
+  ],
+  "daw_open": [
+    {
+      "name": "Workstation open",
+      "script": "Procedures/chuck/daw/daw_open.ck"
+    }
+  ],
+  "daw_close": [
+    {
+      "name": "Workstation close",
+      "script": "Procedures/chuck/daw/daw_close.ck"
+    }
+  ],
+  "daw_startup": [
+    {
+      "name": "Startup",
+      "script": "Procedures/chuck/daw/daw_startup.ck"
+    }
+  ],
+  "workspace_swoosh": [
+    {
+      "name": "Workspace swoosh",
+      "script": "Procedures/chuck/daw/workspace_swoosh.ck"
+    }
+  ]
+}

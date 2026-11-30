@@ -1,0 +1,216 @@
+{
+  "tile_size": 256,
+  "columns": 12,
+  "capacity": 24,
+  "width": 3072,
+  "height": 512,
+  "tiles": [
+    {
+      "index": 0,
+      "key": "near foliage 1",
+      "mean": [
+        0.4938537377229368,
+        0.5085226606255997,
+        0.4547366099825121,
+        0.8199999999997366
+      ],
+      "source": "offline authored veins/needle color image; silhouette unchanged",
+      "neutral_detail_multiplier": true
+    },
+    {
+      "index": 1,
+      "key": "near foliage 2",
+      "mean": [
+        0.4938537377229368,
+        0.5085226606255997,
+        0.4547366099825121,
+        0.8199999999997366
+      ],
+      "source": "offline authored veins/needle color image; silhouette unchanged",
+      "neutral_detail_multiplier": true
+    },
+    {
+      "index": 2,
+      "key": "near foliage 3",
+      "mean": [
+        0.4938537377229385,
+        0.5085226606255994,
+        0.45473660998250287,
+        0.8199999999997366
+      ],
+      "source": "offline authored veins/needle color image; silhouette unchanged",
+      "neutral_detail_multiplier": true
+    },
+    {
+      "index": 3,
+      "key": "near foliage 4",
+      "mean": [
+        0.4938537377229385,
+        0.5085226606255994,
+        0.45473660998250287,
+        0.8199999999997366
+      ],
+      "source": "offline authored veins/needle color image; silhouette unchanged",
+      "neutral_detail_multiplier": true
+    },
+    {
+      "index": 4,
+      "key": "near foliage 5",
+      "mean": [
+        0.4938537377229385,
+        0.5085226606255994,
+        0.45473660998250287,
+        0.8199999999997366
+      ],
+      "source": "offline authored veins/needle color image; silhouette unchanged",
+      "neutral_detail_multiplier": true
+    },
+    {
+      "index": 5,
+      "key": "fern green / 0.12000,0.27000,0.04500",
+      "mean": [
+        0.11904224008321762,
+        0.2677982449531555,
+        0.04432729259133339,
+        0.6509383320808411
+      ],
+      "source": "fern green | Albedo",
+      "material": "fern green"
+    },
+    {
+      "index": 6,
+      "key": "fresh tips / 0.24000,0.39000,0.07500",
+      "mean": [
+        0.22799999490380513,
+        0.37049998641014176,
+        0.07125000283122061,
+        0.4000000059604645
+      ],
+      "source": "Native albedo fresh tips",
+      "material": "fresh tips"
+    },
+    {
+      "index": 7,
+      "key": "leaf ridge / 0.19000,0.32000,0.05500",
+      "mean": [
+        0.1885489672422409,
+        0.31742385029792786,
+        0.054777707904577255,
+        0.6509383320808411
+      ],
+      "source": "leaf ridge | Albedo",
+      "material": "leaf ridge"
+    },
+    {
+      "index": 8,
+      "key": "laurel leathery green / 0.03500,0.12000,0.05500",
+      "mean": [
+        0.03525339066982269,
+        0.11904224008321762,
+        0.054777707904577255,
+        0.3810119330883026
+      ],
+      "source": "laurel leathery green | Albedo",
+      "material": "laurel leathery green"
+    },
+    {
+      "index": 9,
+      "key": "weathered stems / 0.17000,0.10500,0.05500",
+      "mean": [
+        0.1683419793844223,
+        0.10400349646806717,
+        0.054452117532491684,
+        0.6501410603523254
+      ],
+      "source": "weathered stems | Albedo",
+      "material": "weathered stems"
+    },
+    {
+      "index": 10,
+      "key": "ivory pink corolla / 0.93000,0.67000,0.71000",
+      "mean": [
+        0.8835000067949383,
+        0.6365000158548366,
+        0.6744999796152068,
+        0.4000000059604645
+      ],
+      "source": "Native albedo ivory pink corolla",
+      "material": "ivory pink corolla"
+    },
+    {
+      "index": 11,
+      "key": "deep pink markings / 0.42000,0.04500,0.10000",
+      "mean": [
+        0.39899998754263155,
+        0.04275000169873281,
+        0.0950000014156106,
+        0.4000000059604645
+      ],
+      "source": "Native albedo deep pink markings",
+      "material": "deep pink markings"
+    },
+    {
+      "index": 12,
+      "key": "mayapple green / 0.16000,0.31000,0.06500",
+      "mean": [
+        0.15872180461883545,
+        0.30750229954719543,
+        0.06438727676868439,
+        0.6509383320808411
+      ],
+      "source": "mayapple green | Albedo",
+      "material": "mayapple green"
+    },
+    {
+      "index": 13,
+      "key": "leaf litter / 0.12000,0.07500,0.03500",
+      "mean": [
+        0.11399999745190256,
+        0.07125000283122061,
+        0.033250000141560855,
+        0.4000000059604645
+      ],
+      "source": "Native albedo leaf litter",
+      "material": "leaf litter"
+    },
+    {
+      "index": 14,
+      "key": "sandstone / 0.36000,0.31000,0.25000",
+      "mean": [
+        0.36154088377952576,
+        0.31128382682800293,
+        0.2509916126728058,
+        0.9348667860031128
+      ],
+      "source": "sandstone | Albedo",
+      "material": "sandstone"
+    },
+    {
+      "index": 15,
+      "key": "shale / 0.23000,0.25000,0.28000",
+      "mean": [
+        0.23097585141658783,
+        0.25098419189453125,
+        0.2811148464679718,
+        0.9348684549331665
+      ],
+      "source": "shale | Albedo",
+      "material": "shale"
+    },
+    {
+      "index": 16,
+      "key": "streamstone / 0.48000,0.46000,0.39000",
+      "mean": [
+        0.48255690932273865,
+        0.4625158905982971,
+        0.3922266364097595,
+        0.9352710247039795
+      ],
+      "source": "streamstone | Albedo",
+      "material": "streamstone"
+    }
+  ],
+  "understory_assets": 27,
+  "geometry_sha256": "f7c6d82760555d4c2e107c9aa416f657ac153100afab586e1cc8038805c26dcc",
+  "geometry_preserved": true
+}

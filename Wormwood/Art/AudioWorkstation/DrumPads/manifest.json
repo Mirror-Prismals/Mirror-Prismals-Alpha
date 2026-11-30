@@ -1,0 +1,276 @@
+{
+  "schema": 1,
+  "width": 256,
+  "height": 256,
+  "colors": 8,
+  "states": 3,
+  "images": "images.rgba8",
+  "alpha": "straight",
+  "color_space": "display-sRGB",
+  "row_order": "top-down",
+  "model": "DrumPads.blend",
+  "offline_only": true,
+  "source": "Blender Cycles; molded silicone over an internal RGB diffuser",
+  "model_sha256": "47dd2665e773170223ed08495f29b7765bb45e6be76c2a9ebbd0049f680d8240",
+  "images_sha256": "1fd84b819be3f7b03b3df02d82d55ebb95bbecff48470c9a7cb4d9608fb06d32",
+  "palette": [
+    {
+      "name": "coral",
+      "linear_rgb": [
+        1.0,
+        0.095,
+        0.065
+      ]
+    },
+    {
+      "name": "amber",
+      "linear_rgb": [
+        1.0,
+        0.36,
+        0.035
+      ]
+    },
+    {
+      "name": "gold",
+      "linear_rgb": [
+        1.0,
+        0.72,
+        0.11
+      ]
+    },
+    {
+      "name": "lime",
+      "linear_rgb": [
+        0.4,
+        0.88,
+        0.055
+      ]
+    },
+    {
+      "name": "mint",
+      "linear_rgb": [
+        0.025,
+        0.88,
+        0.53
+      ]
+    },
+    {
+      "name": "cyan",
+      "linear_rgb": [
+        0.025,
+        0.62,
+        1.0
+      ]
+    },
+    {
+      "name": "violet",
+      "linear_rgb": [
+        0.39,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "name": "rose",
+      "linear_rgb": [
+        1.0,
+        0.065,
+        0.39
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "name": "coral_off",
+      "color": 0,
+      "state": 0,
+      "offset": 0,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "amber_off",
+      "color": 1,
+      "state": 0,
+      "offset": 0,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "gold_off",
+      "color": 2,
+      "state": 0,
+      "offset": 0,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "lime_off",
+      "color": 3,
+      "state": 0,
+      "offset": 0,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "mint_off",
+      "color": 4,
+      "state": 0,
+      "offset": 0,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "cyan_off",
+      "color": 5,
+      "state": 0,
+      "offset": 0,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "violet_off",
+      "color": 6,
+      "state": 0,
+      "offset": 0,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "rose_off",
+      "color": 7,
+      "state": 0,
+      "offset": 0,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "coral_lit",
+      "color": 0,
+      "state": 1,
+      "offset": 65536,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "amber_lit",
+      "color": 1,
+      "state": 1,
+      "offset": 131072,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "gold_lit",
+      "color": 2,
+      "state": 1,
+      "offset": 196608,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "lime_lit",
+      "color": 3,
+      "state": 1,
+      "offset": 262144,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "mint_lit",
+      "color": 4,
+      "state": 1,
+      "offset": 327680,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "cyan_lit",
+      "color": 5,
+      "state": 1,
+      "offset": 393216,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "violet_lit",
+      "color": 6,
+      "state": 1,
+      "offset": 458752,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "rose_lit",
+      "color": 7,
+      "state": 1,
+      "offset": 524288,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "coral_pressed",
+      "color": 0,
+      "state": 2,
+      "offset": 589824,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "amber_pressed",
+      "color": 1,
+      "state": 2,
+      "offset": 655360,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "gold_pressed",
+      "color": 2,
+      "state": 2,
+      "offset": 720896,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "lime_pressed",
+      "color": 3,
+      "state": 2,
+      "offset": 786432,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "mint_pressed",
+      "color": 4,
+      "state": 2,
+      "offset": 851968,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "cyan_pressed",
+      "color": 5,
+      "state": 2,
+      "offset": 917504,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "violet_pressed",
+      "color": 6,
+      "state": 2,
+      "offset": 983040,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "rose_pressed",
+      "color": 7,
+      "state": 2,
+      "offset": 1048576,
+      "width": 256,
+      "height": 256
+    }
+  ]
+}

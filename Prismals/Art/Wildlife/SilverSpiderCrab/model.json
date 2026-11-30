@@ -1,0 +1,13 @@
+{
+  "name": "Silver spider crab",
+  "triangles": 3772,
+  "frames": 16,
+  "size_metres": [
+    4.4,
+    1.8,
+    3.8
+  ],
+  "axes": "Blender Z up, faces -Y; runtime Y up, faces +Z",
+  "animations": "16-frame alternating eight-leg scuttle; two articulated claws",
+  "runtime_asset": "Assets/Wildlife/silver_spider_crab.bin"
+}

@@ -1,0 +1,38 @@
+{
+  "system": "PrismalsSystem",
+  "layer": 5,
+  "functions": {
+    "Describe": {
+      "calls": []
+    }
+  },
+  "init_steps": [],
+  "entry_steps": [
+    "Describe"
+  ],
+  "intent": {
+    "schema_version": 1,
+    "behaviors": [
+      {
+        "id": "native_package_identity",
+        "description": "Report the independently built Prismals package identity through a runtime registered System.",
+        "retention": "supported",
+        "selection": "Only present when the Prismals native package is enabled.",
+        "implements": [
+          "Describe"
+        ],
+        "sources": [
+          "ModSources/prismals/src/lib.rs"
+        ],
+        "checks": [
+          {
+            "id": "native_load",
+            "kind": "behavior",
+            "expectation": "The Host discovers and calls the native System without a compiled PrismalsSystem hook.",
+            "procedure": "Run Mirror --mod-dir PATH --mod prismals --inspect-world and check native_systems.PrismalsSystem.Describe."
+          }
+        ]
+      }
+    ]
+  }
+}

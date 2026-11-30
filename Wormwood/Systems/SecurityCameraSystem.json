@@ -1,0 +1,149 @@
+{
+  "system": "SecurityCameraSystem",
+  "layer": 5,
+  "functions": {
+    "View": {
+      "calls": [
+        "WaterSystem.Frame",
+        "WaterSystem.Configure",
+        "WaterSystem.Pause",
+        "WaterSystem.Step",
+        "WorkstationDataSystem.StageLighting",
+        "EnvironmentAudioSystem.Status"
+      ]
+    },
+    "Status": {
+      "calls": []
+    }
+  },
+  "init_steps": [],
+  "entry_steps": [
+    "View",
+    "Status"
+  ],
+  "intent": {
+    "schema_version": 1,
+    "behaviors": [
+      {
+        "id": "theatre_camera_passthrough",
+        "description": "Select the original riverbank, mountain and theatre observer poses plus ten scenic ridge, forest, northern sea, desert, coastal and polar viewpoints over the live game scene. Preserve per-page aim, the gameplay time override, terrain changes and normal native water, clouds, vegetation and theatre rendering. The DAW overlays the complete scene after water. Camera cycling buffers short physical key presses. Feed refresh bypasses paused-player image reuse. The theatre body is ceiling mounted at the same root as its observer, and outdoor bodies use the corresponding world-space site root and yaw.",
+        "retention": "experimental",
+        "selection": "Embedded DAW camera passthrough. The shared original scene builder/native materials remain authoritative. Continuously advancing full water/world rendering is retained as the explicit WORMWOOD_WORKSTATION_WORLD_CACHE=0 research alternative; normal macOS WebGPU baked composition uses paused_game_image_composition. AR/VR and computer feeds retain their image between camera changes; only the explicit WORLD_CACHE=0 alternative advances water continuously. Standalone passthrough remains disabled. Separate scenic reconstructions, empty terrain snapshots, coarse water meshes and depth remapping remain retired. Fixed theatre-camera lighting rehearsal now selects the actual venue-only pass described by fixed_stage_rehearsal_camera; the former full-scene theatre camera remains available when stage_rehearsal is absent. This author-requested choice does not change outdoor cameras.",
+        "implements": [
+          "View",
+          "Status"
+        ],
+        "sources": [
+          "Theatre/Cameras.rs",
+          "Terrain/Drainage.rs",
+          "BaseSystem/LayerFive/SecurityCameraSystem.rs",
+          "Workstation/CameraBackdrop.rs",
+          "BaseSystem/LayerFour/AppearanceSystem.rs",
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "BaseSystem/LayerOne/GraphicsConnectionSystem.rs",
+          "Render/WorldBackdropWebGPU.rs",
+          "Render/webgpu.rs",
+          "Render/opengl.rs",
+          "Render/vulkan.rs",
+          "Host/WorkstationPerformanceTests.rs",
+          "Render/ios.rs",
+          "Render/ios_gl.rs",
+          "Render/mod.rs"
+        ],
+        "checks": [
+          {
+            "id": "camera_controls",
+            "kind": "behavior",
+            "expectation": "C cycles once per press through all thirteen cameras, preserving the original first three indices and explicit theatre shortcut; WASD and per-page aim retain their existing behavior. Ten additional outdoor sites use shared terrain heights and town-relative geography. Camera and player use the same scene builder and native scene shaders. Gameplay time override, live edits, full water and vegetation are retained; the mountain site is unchanged. World depth and material tags are not remapped; DAW panels composite after water. Disabling passthrough removes the world. The theatre lighting rehearsal is the explicitly selected venue-only exception; it avoids the outdoor passes.",
+            "procedure": "Run camera state, full-tour wraparound, scenic biome/shore orientation, live-clock and shared scene packet regression checks; native macOS camera cycling, water and UI composition checks on selected backends. iOS OpenGL ES full scene overlay remains unavailable and errors explicitly."
+          }
+        ]
+      },
+      {
+        "id": "paused_game_image_composition",
+        "description": "Compose a completed image of the real paused game view under independent DAW artwork, rather than rebuilding and rendering the full scene for every UI frame.",
+        "retention": "supported",
+        "selection": "Embedded macOS WebGPU baked DAW while the game is paused; an explicit WORLD_CACHE=0 override retains continuous-world research rendering.",
+        "implements": [
+          "View",
+          "Status"
+        ],
+        "sources": [
+          "Workstation/PausedWorld.rs",
+          "Theatre/Cameras.rs",
+          "BaseSystem/LayerFive/SecurityCameraSystem.rs",
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "BaseSystem/LayerOne/GraphicsConnectionSystem.rs",
+          "Host/Host.rs",
+          "Host/WorkstationPerformanceTests.rs",
+          "Render/WorkstationWorldImage.rs",
+          "Render/WorldBackdropWebGPU.rs",
+          "Render/webgpu.rs",
+          "Render/mod.rs"
+        ],
+        "checks": [
+          {
+            "id": "retained_real_game_background",
+            "kind": "behavior",
+            "expectation": "Capture the complete original world color image after native vegetation/water/reflections and before the DAW overlay. Retain it between camera/world changes. Water animation is held with the paused visual background in computer, AR and VR modes, while DAW input, audio playback and audio processing continue. Observer changes refresh the real background. Camera changes, game time/resume, vegetation revision and resizing invalidate or replace the image. Normal gameplay rendering remains unchanged; no fake world or DAW-only benchmark may stand in for embedded validation.",
+            "procedure": "Run paused_world key/shader and embedded_daw_reuses_prepared_world tests. Enter via the real theatre computer transition; verify retained world captures/draws, zero runtime gem optics, active game audio and cleanup. Measure panel motion/fader dragging without image readbacks; separately capture camera navigation and resume for visual review."
+          }
+        ]
+      },
+      {
+        "id": "fixed_stage_rehearsal_camera",
+        "description": "The theatre camera previews the actual venue under song-driven stage lighting, independently of the retained outdoor world.",
+        "retention": "supported",
+        "selection": "Fixed theatre lighting rehearsal requested by the author. All evaluation and visual preparation stay outside audio callbacks.",
+        "implements": [
+          "View"
+        ],
+        "sources": [
+          "BaseSystem/LayerFive/SecurityCameraSystem.rs",
+          "BaseSystem/LayerFour/AppearanceSystem.rs",
+          "BaseSystem/LayerFour/TheatreAppearance.rs",
+          "Theatre/Lighting.rs",
+          "Render/TheatreExteriorCheck.rs"
+        ],
+        "checks": [
+          {
+            "id": "fixed_stage_rehearsal_camera_review",
+            "kind": "behavior",
+            "expectation": "A theatre-camera lighting change refreshes only the real venue geometry and shared native material pass. Terrain, water, vegetation and reflection passes are absent from rehearsal. Outdoor cameras preserve the paused world policy. Ordinary DAW edits leave identical lighting/view packets and reuse the completed theatre image. Gem panel artwork stays fixed.",
+            "procedure": "Run finite native red/blue/blackout captures with WORMWOOD_CHECK_STAGE_LIGHTING=1 and --check-theatre-exterior WebGPU; verify the real theatre-computer embedded transition and CC playback. Native render evidence and callback isolation must be checked separately."
+          }
+        ]
+      },
+      {
+        "id": "physical_computer_security_feed",
+        "description": "The theatre computer can show a selected security camera inside its physical display while preserving the surrounding frozen player view.",
+        "retention": "supported",
+        "selection": "C enables/cycles the existing per-page security cameras in computer mode; camera-off retains the opaque plain monitor background.",
+        "implements": [
+          "View"
+        ],
+        "sources": [
+          "Theatre/Cameras.rs",
+          "BaseSystem/LayerFive/SecurityCameraSystem.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "BaseSystem/LayerOne/GraphicsConnectionSystem.rs",
+          "Render/mod.rs",
+          "Render/webgpu.rs",
+          "Render/WorkstationBaked.rs",
+          "Render/WorkstationBaked.wgsl",
+          "Workstation/ComputerScreen.rs",
+          "Host/WorkstationPerformanceTests.rs"
+        ],
+        "checks": [
+          {
+            "id": "physical_security_feed_composition",
+            "kind": "behavior",
+            "expectation": "Camera changes capture the selected native scene offscreen without DAW overlays. Reuse the resulting unlit image behind the physical monitor UI until the camera changes. Keep surrounding player projection and pointer mapping unchanged. AR/VR and ordinary computer UI changes do not render an unchanged camera scene again.",
+            "procedure": "Run the registered security-camera composition regression and the shader no-live-optics traversal. Run a finite WebGPU computer benchmark with WORMWOOD_COMPUTER_SCREEN_VERIFY=1 and WORMWOOD_COMPUTER_CAMERA_VERIFY=1; inspect the capture, player/camera identities, capture counts and zero remaining Entities."
+          }
+        ]
+      }
+    ]
+  }
+}

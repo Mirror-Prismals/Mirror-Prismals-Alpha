@@ -1,0 +1,69 @@
+Virtual microphone listening checks
+November 14, 2026
+
+Run from the Wormwood directory:
+  python3 BuildSupport/Workstation/render_microphone_auditions.py
+
+The default destination is output/microphone-auditions-20261114. --output accepts
+another directory. The runner uses the locked offline release build and two
+explicitly ignored Rust integration checks. It writes WAVs, gain/pose manifests,
+the test log, source hashes and a run report. It does not launch or install an
+application, open a physical input/output device, or alter a saved DAW project.
+
+Plate and reamping
+-----------------
+plate-dry-front-turned-reamp-comparison.wav contains four eight-second sections,
+each followed by half a second of silence:
+  1. Dry, deterministic percussion/chirp phrase.
+  2. The phrase sent to PLATE, heard by VM1 in the basement plate room.
+  3. The same capsule position with its axis reversed.
+  4. The committed plate recording played through the authored flown PA and
+     recorded by VM1 placed in the auditorium for this acoustic fixture.
+
+plate-vm1-front-listen.wav and plate-vm1-turned-listen.wav use ONE common gain,
+so their relative levels preserve the directional pickup difference. The dry
+and reamp sections are separately peak matched for listening. Their loudness
+does not represent an absolute acoustic level comparison. The manifest gives
+every gain and the exact listener positions. The reamp source track uses gain
+16 before the PA. Files ending raw-f32.wav retain the original captured level.
+plate-room-player-listen.wav is the independent stereo receiver near the plate.
+
+This is the existing physical plate model: 4096 bending modes, two approximate
+radiators, with the current ray estimator supplying the surrounding air paths.
+The driver is synthesized for the audition; it is not a recording of a real
+bird, instrument or commercial plate. The room microphone and PA returns pass
+through the production transport consumer, timestamped capture queue and normal
+DAW CaptureInput/take writer. Both recorded takes must replay sample-exactly.
+The PA fixture moves its receiver to the auditorium; it does not establish that
+the fixed basement microphone can hear the PA through the intervening floor.
+
+Outdoor check
+-------------
+The outdoor harness compiles Wormwood's authored bird and ambience ChucK
+programs, computes local acoustic routes, and records VM1 through the native
+capture consumer and normal DAW take writer. Consult outdoor-manifest.json for
+the included emitters, geometry, positions, axes, gains and checks. This is a
+controlled outdoor acoustic fixture using real engine sources, rather than a
+recording made by operating the running game's controls.
+
+Current game workflow and remaining limits
+-----------------------------------------
+On an audio track select VM1, arm audio recording and use the normal transport.
+Route a source track or Channel to PLATE to excite the basement device. PLATE
+is a dedicated destination; keep a separate dry route for parallel dry sound.
+World mode and physical speakers must be enabled. Stored takes can be routed
+back through the physical outputs. The existing routing guard prevents a live
+VM1 monitoring branch from automatically driving the plate.
+
+The current visible microphone remains fixed in the basement. These acoustic
+fixtures exercise alternate poses directly; they do not add game controls for
+moving or aiming the stand. VM1 is mono cardioid, not the player's stereo ears.
+It receives world ambience, birds, cabinets and plate sound, while browser/UI
+feedback is kept outside the spatial capture. Bird spawning currently follows
+the player's vicinity, not a separate unattended field microphone. Ambient
+propagation includes distance, obstruction, coloration and estimated echo;
+only the physical cabinet and plate paths currently add direct travel time.
+
+These checks establish captured PCM and routing behavior. They do not establish
+native UI interaction, live OS input, calibrated acoustics or sustained game
+performance. No Cardinal or Martin source is used or modified by the auditions.

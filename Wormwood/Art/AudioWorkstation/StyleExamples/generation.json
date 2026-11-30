@@ -1,0 +1,30 @@
+{
+  "format": "mirror.style-example-generation",
+  "version": 1,
+  "examples": {
+    "carved-metal": {
+      "triangles": 1736,
+      "bytes": 188620,
+      "sha256": "1bf14cf02afeafa5967c66211bdbc665ad27e42835d1d187bffbe3866803089a",
+      "resize": "stretch",
+      "unlit": false,
+      "manifest": "/Users/mira/Documents/Code/Languages/_cpp/Projects/SALAMANDER/WORKSPACE_OCT_21/Wormwood/Art/AudioWorkstation/StyleExamples/carved-metal/style.json"
+    },
+    "wood": {
+      "triangles": 96,
+      "bytes": 11464,
+      "sha256": "96c7958ef9446b40594702dd0d95d30eb2214e93e4b64f6599cf0e810b491e38",
+      "resize": "stretch",
+      "unlit": false,
+      "manifest": "/Users/mira/Documents/Code/Languages/_cpp/Projects/SALAMANDER/WORKSPACE_OCT_21/Wormwood/Art/AudioWorkstation/StyleExamples/wood/style.json"
+    },
+    "flat-ui": {
+      "triangles": 2,
+      "bytes": 1368,
+      "sha256": "074156b5ef491718b0db3cf970ccfcf4e21e0d1b7632409480455b42af73b2b3",
+      "resize": "snap",
+      "unlit": true,
+      "manifest": "/Users/mira/Documents/Code/Languages/_cpp/Projects/SALAMANDER/WORKSPACE_OCT_21/Wormwood/Art/AudioWorkstation/StyleExamples/flat-ui/style.json"
+    }
+  }
+}

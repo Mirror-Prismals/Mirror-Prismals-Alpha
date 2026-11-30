@@ -1,0 +1,51 @@
+{
+  "glyph_count": 95,
+  "binary_bytes": 218880,
+  "density_bytes": 16602960,
+  "A_occupied_cells": 304,
+  "space_occupied_cells": 0,
+  "embedding_checks": [
+    {
+      "panel": "GemPanel_Tall",
+      "width_m": 0.3,
+      "height_m": 0.66,
+      "max_halfspace_excess_local": -0.07942048013210296,
+      "all_fracture_vertices_inside": true
+    },
+    {
+      "panel": "GemPanel_Tall",
+      "width_m": 0.18,
+      "height_m": 1.8,
+      "max_halfspace_excess_local": -0.07933755517005919,
+      "all_fracture_vertices_inside": true
+    },
+    {
+      "panel": "GemPanel_Tall",
+      "width_m": 1.8,
+      "height_m": 0.18,
+      "max_halfspace_excess_local": -0.07971357107162474,
+      "all_fracture_vertices_inside": true
+    },
+    {
+      "panel": "GemPanel_Compact",
+      "width_m": 0.4,
+      "height_m": 0.3,
+      "max_halfspace_excess_local": -0.07969026565551757,
+      "all_fracture_vertices_inside": true
+    },
+    {
+      "panel": "GemPanel_Compact",
+      "width_m": 0.18,
+      "height_m": 1.8,
+      "max_halfspace_excess_local": -0.07917855978012084,
+      "all_fracture_vertices_inside": true
+    },
+    {
+      "panel": "GemPanel_Compact",
+      "width_m": 1.8,
+      "height_m": 0.18,
+      "max_halfspace_excess_local": -0.07969051897525786,
+      "all_fracture_vertices_inside": true
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "api_version": 1,
+  "kind": "mirror-stock",
+  "id": "starried",
+  "name": "Starried",
+  "version": "1.5.0",
+  "dependencies": [],
+  "exports": [],
+  "capabilities": [
+    "stock-dsp"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "authoring_tool": "Blender 5.0.1",
+  "coordinate_system": "metres, engine X/Y-up/Z; Blender X/-Z/Y",
+  "datum": 15.910799923352897,
+  "parkour_platforms": 222,
+  "render_triangles": {
+    "night": 24422,
+    "overworld": 2946
+  },
+  "collision_triangles": {
+    "collision_night": 23204,
+    "collision_overworld": 1728
+  },
+  "sha256": {
+    "BuildSupport/Nightworld/build_nightworld.py": "c8092a8a889975d5b03cf7eb94bd7bc3d98d54c79ed589d64a3712b4c2693c27",
+    "Art/Nightworld/Nightworld.blend": "aa2d9f8c6190a41a574cef608b991cf02110e2110b6fd7395584bb1f119dc391",
+    "Art/Nightworld/Nightworld.glb": "9268eacf2a87f0583b46d1144d074826aaf958217140dd88ad8315a009e08786",
+    "Art/Nightworld/sand_albedo.png": "9954da720339aa7933a38967f4796f315297a5b06e9ec48b1fedd60712888f03",
+    "Procedures/Assets/Nightworld/site.json": "8c06da119f4d93955e5eb9f01ef44ddc94899a797d09425de262e0d2a1ffe1ea"
+  },
+  "preview": "landing_preview.png is a Blender cutaway; native captures live in output/checks/nightworld/native",
+  "runtime_sand": "world-space FineSand field; packed procedural authoring material and baked 2K albedo are retained in Art/Nightworld"
+}

@@ -1,0 +1,40 @@
+[
+  {
+    "asset": "Phone/phone_mesh.json",
+    "textured_triangles": 3800,
+    "geometry_sha256": "3a9352894976d5815630ef682fda67affb0edd65407db198324d6465b1910766"
+  },
+  {
+    "asset": "VirtualMicrophone/microphone_mesh.json",
+    "textured_triangles": 2560,
+    "geometry_sha256": "b3a7308257f13f3674881dc572e4d66599e85b737f549fe7fc1cb59ee18018f7"
+  },
+  {
+    "asset": "glasses/vr",
+    "textured_triangles": 2856
+  },
+  {
+    "asset": "glasses/ar",
+    "textured_triangles": 3624
+  },
+  {
+    "asset": "crafting/jar",
+    "textured_triangles": 684
+  },
+  {
+    "asset": "crafting/blueprint",
+    "textured_triangles": 108
+  },
+  {
+    "asset": "crafting/plank",
+    "textured_triangles": 168
+  },
+  {
+    "asset": "shovel",
+    "textured_triangles": 336
+  },
+  {
+    "asset": "omni_speaker",
+    "textured_triangles": 1320
+  }
+]

@@ -1,0 +1,9 @@
+{
+  "authoring": "Original mesh created in the open Blender application for Mirror through its Python console",
+  "source": "Art/Tools/Shovel.blend",
+  "geometry": "Procedures/Assets/shovel.json",
+  "sha256": "45ccce5fe487ac7659efa93bbc9bf519aa572bda4810ae60e7b67410013ff71a",
+  "license": "Apache-2.0",
+  "triangles": 628,
+  "collision_triangles": 320
+}

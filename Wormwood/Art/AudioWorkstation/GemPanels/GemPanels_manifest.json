@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "reference": "Salamander137/Procedures/Shaders/DawGem.frag.wgsl:13-34",
+  "blender_version": "5.0.1",
+  "material": "RubyDaw RGB FF0000, IOR 1.766, split pavilion",
+  "assets": [
+    {
+      "name": "GemPanel_Broad",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 0.06644781948222049,
+      "nominal_dimensions_m": [
+        0.96,
+        0.45,
+        0.25875
+      ],
+      "table_safe_rectangle_m": [
+        0.8205,
+        0.3105
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres"
+    },
+    {
+      "name": "GemPanel_Tall",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 0.020347295398136726,
+      "nominal_dimensions_m": [
+        0.3,
+        0.66,
+        0.1725
+      ],
+      "table_safe_rectangle_m": [
+        0.207,
+        0.5670000000000001
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres"
+    },
+    {
+      "name": "GemPanel_Compact",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 0.011884601978437319,
+      "nominal_dimensions_m": [
+        0.4,
+        0.3,
+        0.1725
+      ],
+      "table_safe_rectangle_m": [
+        0.30700000000000005,
+        0.207
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres"
+    },
+    {
+      "name": "GemPanel_Strip",
+      "vertices": 40,
+      "faces": 26,
+      "triangles": 76,
+      "manifold": true,
+      "outward_normals": true,
+      "source_halfspaces_verified": true,
+      "volume_m3": 0.005089362693500696,
+      "nominal_dimensions_m": [
+        0.96,
+        0.12,
+        0.06899999999999999
+      ],
+      "table_safe_rectangle_m": [
+        0.9228,
+        0.0828
+      ],
+      "origin": "center of flat table",
+      "face_axis": "+Z",
+      "units": "metres"
+    }
+  ],
+  "scope": "Blender panel assets; not integrated into Wormwood rendering or interaction"
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "api_version": 1,
+  "kind": "mirror-stock",
+  "id": "hyacinth",
+  "name": "Hyacinth",
+  "version": "0.12.0",
+  "dependencies": [],
+  "exports": [],
+  "capabilities": [
+    "stock-dsp"
+  ]
+}

@@ -1,0 +1,142 @@
+Mastering refinement — November 14, 2026
+
+Controls and v2 sessions are preserved. The matched magnitude target is unchanged.
+Conjugate roots are solved once, section matching uses an exact fast path with
+Hungarian fallback, and stereo shares coefficient loads using two double lanes.
+A portable scalar-lane fallback remains available for compiler verification.
+
+Plugin CC targets now follow absolute timeline ticks and exact clip boundaries.
+Authored stock settings are independent of transient automation; save/clone and
+inactive CC ranges use authored values. Stock processing faults propagate to the
+render host instead of silently accepting repaired audio.
+
+Direct four-stem export now supports isolated stock EQ chains on unfrozen tracks
+and channel buses. Partial exports prepare prior timeline audio incrementally.
+The pre-mix export tap is retained; downstream mix/master effects are excluded.
+Third-party chains at the export tap still require freezing.
+
+Verification recorded in output/stock-eq-mastering-20261114:
+- Native quality checks: allocation-free DSP, headroom, channel isolation,
+  independent paths, authored-save integrity and explicit fault propagation.
+- Original 4,410-curve regression and ASan/UBSan pass; maximum audible error
+  remains 0.0153681 dB. Portable stereo quality checks pass.
+- Five paired CPU measurements at 48 kHz: settled 2.745% -> 1.823%; moving
+  14.438% -> 8.741%. At 192 kHz: settled 11.505% -> 7.090%; moving
+  25.360% -> 16.436%. Concurrent compilation affected wall time; these are
+  process-CPU microbenchmarks, not guaranteed DAW capacity.
+- Full export regression, final integrated authored-gap checks and packaged
+  application validation are pending completion of the shared Cargo build.
+
+Reproduce benchmark: python3 BuildSupport/Workstation/benchmark_stock_eq.py
+  --baseline output/stock-eq-mastering-20261114/baseline --differential
+Quality test: compile test_stock_eq_quality.cpp with StockEq.cpp as documented
+in the test header; define STOCK_EQ_PORTABLE_STEREO to exercise the fallback.
+
+The historical audit below describes the pre-refinement implementation and its
+measurements. Its old CPU figures and export limitation are superseded above.
+
+Wormwood stock U Shaping EQ — DSP audit and replacement, November 14, 2026
+
+Scope
+Only Wormwood is changed. Cardinal (Salamander137) was read as the historical
+reference. Martin is unrelated and was not changed. Graph gestures, slope
+choices, frequency/gain limits, parameter IDs and version-2 session data remain
+unchanged. Existing sessions now use the corrected response, so high-frequency
+settings intentionally sound different. Existing packaged applications must be
+rebuilt to contain this source change.
+
+Original DSP
+The Cardinal and Wormwood algorithm bodies and state were identical, apart from
+the host includes and Cardinal's no-op wrapper. The old engine used two
+midpoint-prewarped bilinear Butterworth shelves, double precision, 18 ms control
+smoothing in host-dependent sub-blocks, and 20 ms cold-start slope crossfades.
+It was a competent clean minimum-phase EQ, rated about 6/10 for the requested
+mastering role, rather than a defective or inherently distorting EQ.
+
+The bilinear transform forced the combined response to 0 dB at Nyquist.
+Example: 44.1 kHz, edges 180/16000 Hz, +6 dB, 12/12 dB/oct:
+                        Original       Analog target       Replacement
+18 kHz                   0.92922          2.33111              2.33148 dB
+20 kHz                   0.06706          1.78327              1.78404 dB
+At the ordinary 180/6000 setting, +6 dB and 12 dB/oct, the old 20 kHz error was
+only about -0.052 dB. Cramping was strongly dependent on the settings.
+
+Native signal tests also exposed cold order-change transients. At 48 kHz,
+20/6000 Hz, +24 dB, changing the low slope from 6 to 48 dB/oct after warmup
+produced a full-scale DC peak of 2.831 instead of 1.0. On a 20 Hz sine it
+produced 6.025 instead of approximately 3.981. Control smoothing depended on
+host block subdivision, and its tiny-gain shortcut could discard filter history.
+
+Replacement
+StockEqDesign.h synthesizes minimum-phase filters using a fixed, positive,
+monotonic rational approximation to normalized frequency squared. In terms of
+x=sin^2(pi*f/Fs), u=1-x, the mapping is x*R(u)/Q(u). R and Q have positive
+coefficients, and the map is normalized at each selected transition. Spectral
+factorization maps its roots into stable digital poles and zeros. This is an
+original higher-order approximation to the same Butterworth magnitude target,
+not a claim to implement Orfanidis's or Meyer's algorithm.
+
+StockEqDsp.h keeps all seven slopes warm independently at each edge, so order
+changes crossfade real running filters. It uses double-precision histories,
+coefficient interpolation on a persistent approximately 2.7 ms clock, and
+independent pole/zero section matching to preserve state meaning when roots
+change ordering. Small moves retain 18 ms smoothing; extreme moves are limited
+to 80 octaves/second and 480 dB/second to avoid energy pumping. Bypass fades over
+10 ms. No oversampling, audio buffering delay, saturation or new controls are
+introduced. Nonfinite/float-overrange recovery is counted, not silently accepted
+as successful DSP. Separate realtime/offline API state is retained; no new
+export route is claimed.
+
+The old bilinear implementation is deliberately retired in Wormwood. Its
+historical source remains in Cardinal; no synchronization was performed.
+
+Verification
+Run from Wormwood:
+  clang++ -O3 -std=c++17 -IAudio/Plugins/vendor \
+    BuildSupport/Workstation/test_stock_eq_dsp.cpp \
+    Audio/Plugins/native/StockEq.cpp -o /tmp/test_stock_eq_dsp
+  /tmp/test_stock_eq_dsp
+Use -fsanitize=address,undefined -fno-omit-frame-pointer -O1 for sanitizer checks.
+
+The standalone regression checks 4,410 curve cases across all slope pairs,
+8–384 kHz rates, multiple gains and edge placements against an independent
+analytic target. Audible-band error at rates >=44.1 kHz is below 0.016 dB in
+that grid. PCM sine response agrees with the plotted response within 0.003 dB;
+the measured result is substantially below that bound. A +6/-6 dB PCM cascade
+nulls to approximately 1.5e-8 full scale. Neutral and settled bypass are exact.
+The former DC slope overshoot is absent. Equal event schedules produce identical
+samples for host blocks 1, 7, 16, 32, 511 and 2048. Tests also cover extreme
+parameter modulation, session roundtrip, invalid samples, and the polynomial
+degree-reduction corner. An independent 218,526-step coefficient audit covered
+section continuity; coefficient matching eliminated the discovered permutation
+jump. An independent four-seed, six-rate stress pass processed 614,400 frames with
+zero synthesis failures, recoveries or nonfinite outputs; peak was 0.373261.
+These finite tests are evidence, not a proof for every possible signal.
+
+The initial stock-filtered Cargo suite produced 7 passes, 1 ignored artwork
+export and 3 failures. The failures stop at GraphicsConnectionSystem.PluginSurface
+input validation, before an EQ is inserted, in existing GUI integration fixtures.
+The native automation-to-processor and independent track-freeze tests passed.
+The GUI failures were not changed as part of this DSP work. After the final
+smoothing/solver changes, the native automation test and independent freeze
+test were run again and passed. The final regression also passed AddressSanitizer
+and UndefinedBehaviorSanitizer. Intent inspection reported zero structural
+mismatches; its pending behavioral checks are not counted as passes.
+
+Practical limits
+The continuously warm banks are substantially more expensive: the
+final native benchmark measured about 2.7% of one CPU core per stereo instance
+at 48 kHz when settled and 13.4% during deliberately aggressive automation.
+At 192 kHz these figures were about 11.0% and 24.2%. These are bounded, noisy
+shared-machine microbenchmarks, not measured DAW capacity.
+High instance counts and high sample rates need a real-session CPU check.
+Listening through the audio device, packaged-app playback and export were not
+verified. Current judgement is about 8.5/10 for this mastering control scheme,
+with a strong measured static response; it is not a claim of a proven perfect
+or universally best EQ.
+
+Background on bilinear warping and minimum-phase magnitude fitting:
+Martin Vicanek, Matched Second Order Digital Filters (2016),
+https://vicanek.de/articles/BiquadFits.pdf
+Sophocles J. Orfanidis, Digital Parametric Equalizer Design With Prescribed
+Nyquist-Frequency Gain (1997), https://aes.org/publications/elibrary-page/?id=7854

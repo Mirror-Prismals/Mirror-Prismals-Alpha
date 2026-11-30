@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "base": 2615808,
+  "capacity": 32768,
+  "rows": 19976,
+  "root": 2615808,
+  "end": 2623996,
+  "node_count": 2047,
+  "vertex_base": 2623996,
+  "vertex_count": 1474,
+  "vertex_stride": 6,
+  "triangle_base": 2632840,
+  "triangle_count": 2944,
+  "node_stride": 4,
+  "source": "BubbleNotes.blend",
+  "source_object": "BubbleNote_Short",
+  "source_sha256": "e7e43e43ecf160599fc43ee2ed8e1ae47b80a8f52eb6b69249196623a1f59fae",
+  "source_dimensions_m": [
+    0.0225,
+    0.018,
+    0.0108
+  ],
+  "source_rest_max_error_m": 1.0266104429749033e-09,
+  "source_shape_max_error_m": 5.63528684444043e-10,
+  "coordinate_system": "metres; onset origin; +X time, +Y pitch, +Z outward",
+  "geometry": {
+    "rings": 24,
+    "boundary_samples": 64,
+    "shoulder_radius": "min(length*.46,height*.28)",
+    "duration_remap": "x=cL*length+cr*radius; y=cH*height+cr*radius; z=cH*height",
+    "fixed_topology": true,
+    "normals": "Analytic authored surface tangents transformed by the exact placement Jacobian; source Blender normals also retained",
+    "limitation": "Long durations keep Short topology; no automatic longitudinal subdivision"
+  },
+  "placement": {
+    "settle_seconds": 1.35,
+    "drop_seconds": 0.125,
+    "drop_height_ratio": 0.5,
+    "squash": "exp(-6*tau)*cos(20*tau)",
+    "wave": "exp(-4.9*tau)*sin(25*tau)",
+    "tau": "age-.125",
+    "source_shape_keys": [
+      "Plop_Squash_Stretch",
+      "Settling_Surface_Wave"
+    ]
+  },
+  "material": {
+    "kind": "native_air_film_air",
+    "air_ior": 1.0,
+    "film_ior": 1.333,
+    "roughness": 0.012,
+    "thickness_nm": 450.0,
+    "bulk_absorption": 0.0,
+    "procedural_textures": false,
+    "textures": [],
+    "limitation": "Uniform native 450nm film deliberately replaces Blender's noise-driven thickness; not Cycles parity"
+  },
+  "format": "little-endian float32 vec4 rows; node stride4; vertex stride6; indexed triangle stride1"
+}

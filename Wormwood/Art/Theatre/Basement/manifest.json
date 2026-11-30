@@ -1,0 +1,7 @@
+{
+  "triangles": 8608,
+  "objects": 260,
+  "runtime_sha256": "790ec13b7bdb77a8c488f48c560cbb64b0ab8d09415c84b7de09268565ba7993",
+  "source_contract": "Theatre/Basement.rs; visuals only, native contact/acoustic geometry preserved",
+  "runtime": "Authored UVs sample object_surfaces.rgba in the native shader; no vertex-color substitute."
+}

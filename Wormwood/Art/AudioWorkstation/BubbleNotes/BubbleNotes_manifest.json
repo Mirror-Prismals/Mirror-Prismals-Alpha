@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "blender_version": "5.0.1",
+  "fps": 24,
+  "assets": [
+    {
+      "name": "BubbleNote_Short",
+      "length_m": 0.0225,
+      "pitch_height_m": 0.018,
+      "depth_m": 0.0108,
+      "vertices": 1474,
+      "triangles": 2944,
+      "closed_manifold": true,
+      "positive_volume": true,
+      "onset_and_end_fixed_during_wiggle": true,
+      "origin": "note onset / pitch center / underside; +X time, +Y pitch, +Z outward",
+      "placement_frame": 1,
+      "settle_seconds": 1.35
+    },
+    {
+      "name": "BubbleNote_Medium",
+      "length_m": 0.045,
+      "pitch_height_m": 0.018,
+      "depth_m": 0.0108,
+      "vertices": 1796,
+      "triangles": 3588,
+      "closed_manifold": true,
+      "positive_volume": true,
+      "onset_and_end_fixed_during_wiggle": true,
+      "origin": "note onset / pitch center / underside; +X time, +Y pitch, +Z outward",
+      "placement_frame": 15,
+      "settle_seconds": 1.35
+    },
+    {
+      "name": "BubbleNote_Long",
+      "length_m": 0.09,
+      "pitch_height_m": 0.018,
+      "depth_m": 0.0108,
+      "vertices": 2486,
+      "triangles": 4968,
+      "closed_manifold": true,
+      "positive_volume": true,
+      "onset_and_end_fixed_during_wiggle": true,
+      "origin": "note onset / pitch center / underside; +X time, +Y pitch, +Z outward",
+      "placement_frame": 29,
+      "settle_seconds": 1.35
+    },
+    {
+      "name": "BubbleNote_Sustained",
+      "length_m": 0.18,
+      "pitch_height_m": 0.018,
+      "depth_m": 0.0108,
+      "vertices": 3866,
+      "triangles": 7728,
+      "closed_manifold": true,
+      "positive_volume": true,
+      "onset_and_end_fixed_during_wiggle": true,
+      "origin": "note onset / pitch center / underside; +X time, +Y pitch, +Z outward",
+      "placement_frame": 43,
+      "settle_seconds": 1.35
+    }
+  ],
+  "animation_checks": [
+    {
+      "frame": 10,
+      "film_time_seconds": 0.4166666567325592,
+      "max_deformation_m": 0.00022318683633721435
+    },
+    {
+      "frame": 120,
+      "film_time_seconds": 5.0,
+      "max_deformation_m": 0.0
+    },
+    {
+      "frame": 240,
+      "film_time_seconds": 10.0,
+      "max_deformation_m": 0.0
+    }
+  ],
+  "idle_film_continues_indefinitely": true,
+  "optics": {
+    "air_ior": 1.0,
+    "film_ior": 1.333,
+    "thickness_nm": [
+      260,
+      780
+    ]
+  },
+  "scope": "Blender asset/animation study, no runtime piano-roll integration"
+}

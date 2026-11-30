@@ -1,0 +1,89 @@
+{
+  "system": "WaterRenderSystem",
+  "layer": 4,
+  "functions": {
+    "Prepare": {
+      "calls": []
+    },
+    "Update": {
+      "calls": [
+        "TerrainSurfaceHydrologySystem.SurfaceMesh",
+        "WaterSlideSystem.CollisionMesh",
+        "EntitySystem.Create",
+        "EntitySystem.Update",
+        "EntitySystem.Remove"
+      ]
+    },
+    "Frame": {
+      "calls": []
+    },
+    "Close": {
+      "calls": [
+        "EntitySystem.Remove"
+      ]
+    }
+  },
+  "init_steps": [],
+  "intent": {
+    "schema_version": 1,
+    "behaviors": [
+      {
+        "id": "native_water_optics",
+        "description": "Tracked continuous water appearances retain refraction chromatic IOR, depth absorption, micro waves/ripples, Fresnel sky and actual reflected-scene optics, river streaks and trough presentation. The surface mesh retains 1.5-metre central sampling and adds six-metre outer sampling to 240 metres per chart axis. Beyond 48 metres, generated river/lake presentation may use the analytic drainage bed when accepted triangle coverage is absent; this display-only approximation never establishes physics occupancy. Native helpers borrow existing devices and immutable opaque/reflection inputs, with a private depth/layer and composite; they never create a new window/device/swapchain. Clear presentation retains neutral reflection fallback colors and actual sky colors, with zero murkiness by default. The water layer contains a complete transmitted-scene/Fresnel-reflection result and composites at full coverage; historical Cardinal91 low material alpha is not applied again to that already-composed result. Sky reflections use the actual sky palette without a fixed blue wash. Time-of-day brightness dims the neutral fallback, never the sky blend weight, so darkness cannot select a white reflection. Distant ocean appearance extends to an altitude-derived spherical horizon with eight percent angular overscan. The original detailed rings end at 15,360 metres; at most twelve 128-segment outer rings use mean-height geometry with existing optical ripples, sharing a watertight transition with the inner rings. View culling precedes distant terrain/wave sampling. A bounded exact-position cache reuses immutable geographic height/shore samples; changing wave time, tide, normals and clipping still evaluate normally. WORMWOOD_OCEAN_GEOGRAPHY_CACHE=0 retains the uncached diagnostic reference. This replaces the fixed-distance ocean edge, not water collision or local simulation coverage. The retired 15.36-kilometre rim remains selectable only as the WORMWOOD_OCEAN_FIXED_REFERENCE=1 diagnostic reference for matched captures and timings; production uses the altitude-aware extension. Fine optical ripples and river streaks are anchored to the fixed world chart and do not advance with camera travel. Fine-wave normals are evaluated per fragment with pixel-footprint filtering. The previous sub-metre optical displacement on the moving coarse vertex grid is retired to remove spatial aliasing; physical surface geometry and simulated ocean waves remain supplied by the mesh. Generated inland lakes continue beyond the 240-metre local grid using six bounded coarse rings, shared drainage basin identities and spill heights, and analytic ground clipping. This is display-only and does not expand collision or water simulation. The November 14 wave study replaces three uniform optical wave trains with nine crossing gravity-capillary components. Integer combinations of the original wave vectors preserve wrapped chart-origin compensation; independent dispersive frequencies create travelling interference groups. This is an optical deep-water approximation, not a wind/fetch or shallow-water simulation. Original shaders are retained in output/water-wave-study-20261114/reference for comparison. Night illumination now explicitly supplies night_factor, packed in chart_origin.z without changing uniform size. The night study attenuates the analytic sky fallback to 22 percent at full night and substitutes a localized cool primary-direction glint; daytime optics and actual planar reflection colors remain unchanged. Smooth advected value-noise patches modulate optical slope magnitude and direction. These gusts are authored visual variation, not simulated meteorological wind or a fully integrable displacement field. Moon phase and cloud occlusion of the glint are not modeled.",
+        "retention": "experimental",
+        "selection": "The configured water application is active; pause retains frozen persistent appearance and resumes under a new tracked water event.",
+        "implements": [
+          "Prepare",
+          "Update",
+          "Frame",
+          "Close"
+        ],
+        "sources": [
+          "BaseSystem/LayerFour/WaterRenderSystem.rs",
+          "Water/surface_mesh.rs",
+          "Water/visibility.rs",
+          "Water/optics.rs",
+          "Render/Water/data.rs",
+          "Render/Water/mod.rs",
+          "Render/Water/reflection.rs",
+          "Render/Water/opengl.rs",
+          "Procedures/Water/Shaders/water.wgsl",
+          "Procedures/Water/Shaders/composite.wgsl",
+          "Render/Scene.rs",
+          "Render/Water/vulkan.rs",
+          "Render/Water/webgpu.rs",
+          "Render/opengl.rs",
+          "Render/vulkan.rs",
+          "Render/webgpu.rs",
+          "Render/ios_gl.rs",
+          "BaseSystem/LayerFour/AppearanceSystem.rs",
+          "Water/presentation.rs",
+          "Water/horizon.rs",
+          "Water/horizon_tests.rs",
+          "Water/hydrology.rs",
+          "Water/lake_horizon.rs"
+        ],
+        "checks": [
+          {
+            "id": "native_water_optics_routes",
+            "kind": "declared_calls",
+            "expectation": "Required cross-System routes are explicit.",
+            "targets": [
+              "EntitySystem.Create",
+              "EntitySystem.Remove",
+              "EntitySystem.Update",
+              "TerrainSurfaceHydrologySystem.SurfaceMesh",
+              "WaterSlideSystem.CollisionMesh"
+            ]
+          },
+          {
+            "id": "native_water_optics_behavior",
+            "kind": "behavior",
+            "expectation": "Tracked continuous water appearances retain refraction chromatic IOR, depth absorption, micro waves/ripples, Fresnel sky and actual reflected-scene optics, river streaks and trough presentation. The surface mesh retains 1.5-metre central sampling and adds six-metre outer sampling to 240 metres per chart axis. Beyond 48 metres, generated river/lake presentation may use the analytic drainage bed when accepted triangle coverage is absent; this display-only approximation never establishes physics occupancy. Native helpers borrow existing devices and immutable opaque/reflection inputs, with a private depth/layer and composite; they never create a new window/device/swapchain. Clear presentation retains neutral reflection fallback colors and actual sky colors, with zero murkiness by default. The water layer contains a complete transmitted-scene/Fresnel-reflection result and composites at full coverage; historical Cardinal91 low material alpha is not applied again to that already-composed result. Sky reflections use the actual sky palette without a fixed blue wash. Time-of-day brightness dims the neutral fallback, never the sky blend weight, so darkness cannot select a white reflection. Distant ocean appearance extends to an altitude-derived spherical horizon with eight percent angular overscan. The original detailed rings end at 15,360 metres; at most twelve 128-segment outer rings use mean-height geometry with existing optical ripples, sharing a watertight transition with the inner rings. View culling precedes distant terrain/wave sampling. A bounded exact-position cache reuses immutable geographic height/shore samples; changing wave time, tide, normals and clipping still evaluate normally. WORMWOOD_OCEAN_GEOGRAPHY_CACHE=0 retains the uncached diagnostic reference. This replaces the fixed-distance ocean edge, not water collision or local simulation coverage. The retired 15.36-kilometre rim remains selectable only as the WORMWOOD_OCEAN_FIXED_REFERENCE=1 diagnostic reference for matched captures and timings; production uses the altitude-aware extension. Fine optical ripples and river streaks are anchored to the fixed world chart and do not advance with camera travel. Fine-wave normals are evaluated per fragment with pixel-footprint filtering. The previous sub-metre optical displacement on the moving coarse vertex grid is retired to remove spatial aliasing; physical surface geometry and simulated ocean waves remain supplied by the mesh. Generated inland lakes continue beyond the 240-metre local grid using six bounded coarse rings, shared drainage basin identities and spill heights, and analytic ground clipping. This is display-only and does not expand collision or water simulation.",
+            "procedure": "Verify shader attribute/uniform layout on GL/ES, Vulkan and WebGPU independently. Render actual opaque refraction and reflected-camera clipped scene, with stable geometric depth vs optical normal; inspect occlusion, overlapping water, ripple wakes, submerged/dry views, river streaks, cover handling, resizing and native cleanup. Readback/rendered proof is required; CPU optics/reference or compilation alone is not presentation verification. Preserve upstream global grading/Panini/audio responsibilities. Check ocean flight views at 100, 500 and 2000 metres, inland ocean visibility, coastline occlusion, the fixed distant geometry budget and frustum coverage against the unculled mesh. Compare native flight captures and bounded CPU extraction timings. At frozen animation time, compare a fixed water patch under translated frame origins and shifted 1.5-metre tessellation for pools, authored sheets and rivers; verify stable optical output and uniform layout on all backends. Advancing time must still animate ripples. Review actual walking/running footage and frame cost separately from offscreen shader readback."
+          }
+        ]
+      }
+    ]
+  }
+}

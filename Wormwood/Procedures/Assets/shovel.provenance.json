@@ -1,0 +1,241 @@
+{
+  "authoring": "Original procedural metric straight-spade geometry; editable OBJ with deterministic Python source.",
+  "source": "Art/Tools/StraightSpade.obj",
+  "generator": "Art/Tools/make_spade.py",
+  "geometry": "Procedures/Assets/shovel.json",
+  "sha256": "022fb9a8e6c09b2b2968b5ece2bba9e38dfac4c56ecf8bf8b56d9d3829cca16f",
+  "license": "Apache-2.0",
+  "triangles": 336,
+  "collision_triangles": 28,
+  "preserved_previous_source": "Art/Tools/Shovel.blend",
+  "blade_profile": {
+    "edge_thickness_m": 0.0012,
+    "body_thickness_m": 0.006,
+    "bevel_height_m": 0.035,
+    "outline_preserved": true
+  },
+  "preserved_shipped_release": "output/releases/2490.4.1",
+  "rigid_body_approximation": {
+    "classification": "coarse analytic engineering approximation; not measured or calibrated",
+    "axes": "model x-right/y-up/z-forward; inertia kg*m^2 about full-body center of mass",
+    "method": "closed blade mesh integration, equivalent shaft/socket cylinder, authored handle cylinders, parallel-axis sum",
+    "assumptions": "component masses 1.8/1.2/0.5 kg; handle split 0.25 kg crossbar + 0.125 kg per fork; force/torque caps are uncalibrated control limits",
+    "components": [
+      {
+        "name": "existing beveled steel blade",
+        "mass_kg": 1.8,
+        "center": [
+          -1.0355709479445303e-18,
+          0.1548397304589174,
+          -4.070481509254623e-20
+        ],
+        "inertia_about_component_com": [
+          [
+            0.011630096856563854,
+            4.941204618700403e-19,
+            7.587490311233086e-38
+          ],
+          [
+            4.941204618700403e-19,
+            0.008800051323626457,
+            5.0452660386400985e-21
+          ],
+          [
+            7.587490311233086e-38,
+            5.0452660386400985e-21,
+            0.020419718430508084
+          ]
+        ],
+        "method": "closed-mesh volume integrals normalized to assumed mass",
+        "mesh_volume_m3": 0.00040896905660377366
+      },
+      {
+        "name": "shaft and socket",
+        "mass_kg": 1.2,
+        "center": [
+          0.0,
+          0.775,
+          0.0
+        ],
+        "inertia_about_component_com": [
+          [
+            0.1324375,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.00037499999999998646,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.1324375
+          ]
+        ],
+        "method": "coarse uniform equivalent cylinder; actual axial bounds; assumed 25 mm effective radius",
+        "equivalent_radius_m": 0.025,
+        "axis_endpoints": [
+          [
+            0.0,
+            0.2,
+            0.0
+          ],
+          [
+            0.0,
+            1.35,
+            0.0
+          ]
+        ]
+      },
+      {
+        "name": "Left D grip fork",
+        "mass_kg": 0.125,
+        "center": [
+          -0.041,
+          1.375,
+          -1.5308084989341912e-19
+        ],
+        "inertia_about_component_com": [
+          [
+            0.000243024034184232,
+            0.00012516563868738016,
+            0.0
+          ],
+          [
+            0.00012516563868738016,
+            8.248638248243464e-05,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0003114479166666665
+          ]
+        ],
+        "method": "analytic cylinder using authored axis and radius; assumed handle mass split",
+        "equivalent_radius_m": 0.01500000000000005,
+        "axis_endpoints": [
+          [
+            -5.680013672669143e-19,
+            1.3,
+            -1.5308084989341912e-19
+          ],
+          [
+            -0.082,
+            1.45,
+            -1.5308084989341912e-19
+          ]
+        ]
+      },
+      {
+        "name": "Right D grip fork",
+        "mass_kg": 0.125,
+        "center": [
+          0.041,
+          1.375,
+          -1.5308084989341912e-19
+        ],
+        "inertia_about_component_com": [
+          [
+            0.000243024034184232,
+            -0.00012516563868738016,
+            0.0
+          ],
+          [
+            -0.00012516563868738016,
+            8.248638248243464e-05,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0003114479166666665
+          ]
+        ],
+        "method": "analytic cylinder using authored axis and radius; assumed handle mass split",
+        "equivalent_radius_m": 0.01500000000000005,
+        "axis_endpoints": [
+          [
+            -5.680013672669143e-19,
+            1.3,
+            -1.5308084989341912e-19
+          ],
+          [
+            0.082,
+            1.45,
+            -1.5308084989341912e-19
+          ]
+        ]
+      },
+      {
+        "name": "D grip crossbar",
+        "mass_kg": 0.25,
+        "center": [
+          0.0,
+          1.45,
+          -7.527680262355252e-20
+        ],
+        "inertia_about_component_com": [
+          [
+            7.200000000000012e-05,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0007109999999999999,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0007109999999999999
+          ]
+        ],
+        "method": "analytic cylinder using authored axis and radius; assumed handle mass split",
+        "equivalent_radius_m": 0.02400000000000002,
+        "axis_endpoints": [
+          [
+            -0.09,
+            1.45,
+            -7.527680262355252e-20
+          ],
+          [
+            0.09,
+            1.45,
+            -7.527680262355252e-20
+          ]
+        ]
+      }
+    ],
+    "body": {
+      "mass_kg": 3.5,
+      "center": [
+        0.0,
+        0.5471318613788718,
+        0.0
+      ],
+      "inertia": [
+        [
+          0.8590760526807132,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.010471274088591323,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.8690617720196223
+        ]
+      ],
+      "max_hand_force_n": 600.0,
+      "max_hand_torque_nm": 90.0
+    }
+  }
+}

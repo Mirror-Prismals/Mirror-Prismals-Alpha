@@ -1,0 +1,44 @@
+OBJECT IMAGE SURFACES — November 14, 2026
+
+The native main-scene and theatre-camera shaders sample the same immutable
+image atlas. Tags [300,316) select one of sixteen 256-square tiles. The atlas
+is Procedures/Assets/Materials/object_surfaces.rgba: sixteen consecutive
+256x256 RGBA8 images, exactly 4,194,304 bytes, no header. Tile order belongs to
+its authoring manifest. U/V wrap; sampling is bilinear. Alpha is reserved.
+
+Per-vertex projected payload: U, V, ordinary geometry-lighting brightness, tag.
+The integer part of tag is 300 + tile. A fractional value q/32768 optionally
+encodes RGB555 chromaticity (red in bits 10..14, green 5..9, blue 0..4).
+q=0 means white tint. Use identical tags on all three triangle vertices. A flat material varying
+preserves its fractional bits through rasterization. This
+retains coloured stage cues without reducing an image to a flat RGB material.
+
+The existing scene material bytes stay at their previous forward offsets.
+The atlas appends at byte 18,175,376 of TABLE, before the five legacy finish
+images in the storage-buffer path. Tags [316,324) select eight runtime mod
+slots. Each slot contains a complete 512x512 through 1x1 mip pyramid in
+descending order, RGBA8 top-down, no header. Slots are consecutive, so each
+occupies 349,525 texels / 1,398,100 bytes and the bank is 11,184,800 bytes.
+The base product reserves zeroed bytes; only the selected mod supplies pixels.
+These slots use wrapped bilinear filtering within each mip and trilinear
+filtering between mips, selected from UV derivatives before material branches.
+
+Total TABLE is 33,554,480 bytes. Reverse offsets are 8,388,620 words (main
+storage) / 2,097,155 vec4 rows (workstation storage). OpenGL's forward byte
+offsets remain unchanged, with linear data repacked into 4096-wide rows.
+Clouds retain their original virtual 528x723 addressing through the shared
+texture's current width. The complete backing texture fits within 4096x4096.
+
+Run python3 BuildSupport/Materials/update_object_shaders.py after editing
+Procedures/Shaders/object_surface.glsl or object_surface.wgsl. It updates all
+main GL/GLES/Vulkan/WGSL fragments, theatre camera includes, generated workstation
+frontends, camera-only and retained-camera paths. The generator is idempotent.
+Procedures/Shaders/generate_workstation.py also reproduces the current results.
+
+This is image albedo modulated by the existing geometry lighting and optional
+RGB tint. It does not claim normal-map/PBR metalness or exact Blender lighting.
+No atlas generation, file I/O, tracing or texture upload runs in audio callbacks.
+The production DAW still uses its existing independently baked artwork.
+
+Verification evidence: output/checks/object-surfaces/ contains GLSL compilation,
+WGSL validation, generator parity and SceneAssets storage-layout tests.

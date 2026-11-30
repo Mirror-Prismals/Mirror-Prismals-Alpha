@@ -1,0 +1,7 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createRemotePluginQueue} from './RemotePluginQueue.mjs';
+const config={sessionId:'test',revision:0,track:'a',sampleRate:48000};
+const reply=p=>({ok:true,track:p.track,generation:p.generation,sequence:p.sequence,sample_rate:p.sample_rate,audio:p.audio,plugin_latency_frames:null});
+const tick=()=>new Promise(r=>setImmediate(r));
+test('remote blocks stay ordered and producer reuse cannot alter queued audio',async()=>{const seen=[];let done;const q=createRemotePluginQueue({...config,send:(_,p)=>new Promise(r=>{seen.push(p);done=()=>r(reply(p));})});const audio=[[.2,.3]];q.submit({audio});audio[0][0]=9;q.submit({audio:[[.4,.5]]});assert.equal(q.take(),null);done();await tick();done();await tick();assert.equal(q.take().audio[0][0],.2);assert.equal(q.take().audio[0][0],.4);assert.deepEqual(seen.map(p=>p.sequence),[0,1]);});
+test('backpressure disconnects instead of dropping a block and corrupting plugin state',async()=>{let done;const q=createRemotePluginQueue({...config,maxBlocks:1,send:(_,p)=>new Promise(r=>done=()=>r(reply(p)))});q.submit({audio:[[0,0]]});assert.equal(q.submit({audio:[[0,0]]}),false);assert.equal(q.state,'overloaded');done();await tick();assert.equal(q.take(),null);});
+test('transport failure discards remote output and does not emit dry audio',async()=>{const q=createRemotePluginQueue({...config,send:async()=>{throw Error('offline');}});q.submit({audio:[[1,1]]});await tick();assert.equal(q.state,'disconnected');assert.equal(q.take(),null);});

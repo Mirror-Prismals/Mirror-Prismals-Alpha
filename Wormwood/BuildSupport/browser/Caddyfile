@@ -1,0 +1,25 @@
+# Appended alongside the existing commerce host, never replacing it.
+mirror.prismals.net {
+ root * /var/www/mirror
+ encode gzip
+ header {
+  Cross-Origin-Opener-Policy same-origin
+  Cross-Origin-Embedder-Policy require-corp
+  Cross-Origin-Resource-Policy same-origin
+  X-Content-Type-Options nosniff
+  Referrer-Policy no-referrer
+  Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://api.prismals.net http://127.0.0.1:18749; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+ }
+ @immutable path /releases/*
+ header @immutable Cache-Control "public, max-age=31536000, immutable, no-transform"
+ @entry not path /releases/*
+ header @entry Cache-Control "no-store, no-transform"
+ @binary path *.wasm
+ header @binary Content-Type application/wasm
+ @scripts path *.mjs
+ header @scripts Content-Type text/javascript
+ file_server {
+  precompressed gzip
+ }
+}

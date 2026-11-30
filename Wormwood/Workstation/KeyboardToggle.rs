@@ -1,0 +1,432 @@
+//! Right-page keyboard and timeline options. PanelPages owns page selection.
+//! Layout: PanelSystem.cpp:updateTransportOffsets + DawSidePanelLayout::PackOptions.
+//! Activation: ButtonSystem.cpp:updateButtonState; state: DawTransportSystem.cpp.
+use super::panel_layout::{Rect, Viewport};
+use serde_json::{Value, json};
+
+pub(crate) const HEADER: usize = super::track_io_scene::END;
+pub(crate) const POSE_BASE: usize = HEADER + 4;
+pub(crate) const STRIDE: usize = 5;
+pub(crate) const MAX_CONTROLS: usize = 7;
+pub(crate) const END: usize = POSE_BASE + MAX_CONTROLS * STRIDE;
+const SCALE: f64 = 1.2;
+pub(crate) const POPOUT_SLOT: usize = 19;
+/// Shared page-two grid for both independently handled control groups.
+/// Slots read left-to-right, then top-to-bottom, like Cardinal's option rows.
+pub(crate) fn option_rect(panel: Rect, slot: usize) -> Rect {
+    let columns = if panel.width >= 120. { 2 } else { 1 };
+    let width = (78. * SCALE).min(((panel.width - 24. - (columns - 1) as f64 * 24.) / columns as f64).max(1.));
+    let grid_width = columns as f64 * width + (columns - 1) as f64 * 24.;
+    Rect {
+        x: panel.x + (panel.width - grid_width) * 0.5 + (slot % columns) as f64 * (width + 24.),
+        y: panel.y + 34. + (slot / columns) as f64 * option_spacing(panel, columns),
+        width,
+        height: (option_spacing(panel, columns) - 4.).clamp(1., 36. * SCALE),
+    }
+}
+fn scaled_layout(panel: Rect, page: usize, scroll: f64, scale: f64) -> (Vec<(Action,Rect)>,f64) {
+    let (targets,limit)=layout(Rect{x:panel.x/scale,y:panel.y/scale,width:panel.width/scale,height:panel.height/scale},page,scroll/scale);
+    (targets.into_iter().map(|(a,r)|(a,Rect{x:r.x*scale,y:r.y*scale,width:r.width*scale,height:r.height*scale})).collect(),limit*scale)
+}
+fn option_spacing(panel: Rect, columns: usize) -> f64 {
+    let footer = if panel.width < 276. { 138. } else { 81.6 };
+    ((panel.height - footer - 34. + 4.) / (20 / columns) as f64).clamp(5., 60.)
+}
+/// Shared geometry for the controls formerly on right page three.
+pub(crate) fn settings_rect(panel: Rect, text: &str) -> Option<Rect> {
+    let slot = match text { "SETTINGS" => 12, "LOAD" => 13, "SAVE" => 14, "ORIGAMI" => 15, _ => return None };
+    let rect = option_rect(panel, slot);
+    let footer = if panel.width < 276. { 138. } else { 81.6 };
+    (rect.y + rect.height <= panel.y + panel.height - footer + 0.001).then_some(rect)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    // Slots 0 and 1 belonged to the retired footer page selectors.
+    // Keep the remaining pressure indices and renderer packet stable.
+    FitPanels = 2,
+    // Preserve existing pressure indices and renderer packet layout.
+    Keyboard = 3,
+    Meters,
+    Faders,
+    Arming,
+}
+#[derive(Default)]
+pub(crate) struct Ui {
+    pub chord_mode: bool,
+    pub ui_scale: f64,
+    page: usize,
+    scroll: f64,
+    previous_down: bool,
+    captured: Option<Action>,
+    pending: Option<Action>,
+    pub timeline: [bool; 3],
+    pub timeline_unfitted: bool,
+    pressure: [f32; 7],
+    hold: [bool; 7],
+    panel: Option<Rect>,
+    targets: Vec<(Action, Rect)>,
+}
+fn contains(rect: Rect, p: [f64; 2]) -> bool {
+    p.iter().all(|n| n.is_finite())
+        && p[0] >= rect.x
+        && p[0] <= rect.x + rect.width
+        && p[1] >= rect.y
+        && p[1] <= rect.y + rect.height
+}
+fn layout(panel: Rect, page: usize, _scroll: f64) -> (Vec<(Action, Rect)>, f64) {
+    let mut targets = vec![];
+    if page == 1 {
+        for (action, slot) in [(Action::Keyboard, 5), (Action::Meters, 7),
+            (Action::Faders, 8), (Action::Arming, 9), (Action::FitPanels, 16)] {
+            let rect = option_rect(panel, slot);
+            if rect.y + rect.height <= panel.y + panel.height - if panel.width < 276. { 138. } else { 81.6 } {
+                targets.push((action, rect));
+            }
+        }
+    }
+    let max_scroll = 0.;
+    (targets, max_scroll)
+}
+impl Ui {
+    pub fn owns_pointer(&self) -> bool {
+        self.captured.is_some() || self.pending.is_some()
+    }
+    pub fn cancel(&mut self) {
+        self.captured = None;
+        self.pending = None;
+        self.previous_down = false;
+        self.hold = [false; 7];
+    }
+    fn pointer(&mut self, down: bool, p: Option<[f64; 2]>) {
+        let hit = p.and_then(|p| {
+            self.targets
+                .iter()
+                .find(|(_, r)| contains(*r, p))
+                .map(|(a, _)| *a)
+        });
+        if down && !self.previous_down {
+            self.captured = hit;
+        }
+        if !down && self.previous_down {
+            if self.captured.is_some() && self.captured == hit {
+                self.pending = hit;
+                if let Some(action) = hit {
+                    self.hold[action as usize] = true;
+                }
+            }
+            self.captured = None;
+        }
+        self.previous_down = down;
+    }
+    /// Return a keyboard toggle; the compact PanelPages row selects pages.
+    pub fn update(
+        &mut self,
+        input: &Value,
+        panel: Rect,
+        page: &mut usize,
+        enabled: bool,
+        blocked: bool,
+        dt: f64,
+    ) -> bool {
+        *page = (*page).min(1);
+        if self.page != *page {
+            self.scroll = 0.;
+            self.pending = None;
+            self.captured = None;
+        }
+        self.page = *page;
+        self.panel = Some(panel);
+        let point = serde_json::from_value::<[f64; 2]>(input["pointer"].clone()).ok();
+        let wheel = input["wheel"][1]
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.);
+        let (_, max_scroll) = scaled_layout(panel, *page, self.scroll, if self.ui_scale>0. {self.ui_scale} else {1.});
+        if *page == 1 && !blocked && point.is_some_and(|p| contains(panel, p)) {
+            self.scroll = (self.scroll - wheel * 30. * SCALE).clamp(0., max_scroll);
+        }
+        self.targets = scaled_layout(panel, *page, self.scroll, if self.ui_scale>0. {self.ui_scale} else {1.}).0;
+        let activate = self
+            .pending
+            .take()
+            .filter(|action| !blocked && self.targets.iter().any(|(a, _)| a == action));
+        let toggle = activate == Some(Action::Keyboard);
+        if activate == Some(Action::FitPanels) { self.timeline_unfitted ^= true; }
+        if let Some(action @ (Action::Meters | Action::Faders | Action::Arming)) = activate {
+            self.timeline[action as usize - 4] ^= true;
+        }
+        let down = input["left"] == true;
+        if blocked {
+            self.captured = None;
+            self.previous_down = down;
+        } else {
+            for e in input["transport_pointer_events"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(16)
+            {
+                if let Some(left) = e["left"].as_bool() {
+                    self.pointer(left, serde_json::from_value(e["pointer"].clone()).ok());
+                }
+            }
+            self.pointer(down, point);
+        }
+        let step = (0.5 / 0.15 * dt.clamp(0., 1.)) as f32;
+        for i in 0..7 {
+            let target = if (i == 2 && !self.timeline_unfitted) || (i == 3 && (enabled ^ toggle)) || (i >= 4 && self.timeline[i-4])
+                || self.hold[i]
+                || (down && self.captured.is_some_and(|a| a as usize == i))
+            {
+                0.5
+            } else {
+                0.
+            };
+            self.pressure[i] = if self.pressure[i] < target {
+                (self.pressure[i] + step).min(target)
+            } else {
+                (self.pressure[i] - step).max(target)
+            };
+            self.hold[i] = false;
+        }
+        toggle
+    }
+    pub fn presentation(&self, enabled: bool) -> Value {
+        let Some(panel) = self.panel else {
+            return Value::Null;
+        };
+        json!({"panel":[panel.x,panel.y,panel.width,panel.height],"enabled":enabled,
+            "pressure":self.pressure,"page":self.page,
+            "controls":self.targets.iter().map(|(action,rect)|json!({"rect":[rect.x,rect.y,rect.width,rect.height],
+                "text":match action{Action::FitPanels=>"FIT PANELS",Action::Keyboard=>if self.chord_mode {"CHORDS"} else if enabled {"PIANO"} else {"KEYBOARD"},Action::Meters=>"LANE METERS",Action::Faders=>"LANE FADERS",Action::Arming=>"LANE ARMING"},
+                "active":if *action==Action::FitPanels{!self.timeline_unfitted}else if *action as usize>=4{self.timeline[*action as usize-4]}else{false},
+                "pressure":self.pressure[*action as usize]})).collect::<Vec<_>>()})
+    }
+}
+/// Reuse immutable GemButton_Mini geometry and the existing SSLE glyph atlas.
+pub(crate) fn append(
+    rows: &mut [[f32; 4]],
+    view: Viewport,
+    value: &Value,
+    mini: ([usize; 3], [[f64; 3]; 2]),
+) -> Result<(), String> {
+    if rows.len() < END {
+        return Err("keyboard control requires complete frame storage".into());
+    }
+    let mut packet = [[0.; 4]; END - HEADER];
+    if value.is_null() {
+        rows[HEADER..END].copy_from_slice(&packet);
+        return Ok(());
+    }
+    let panel: [f64; 4] =
+        serde_json::from_value(value["panel"].clone()).map_err(|e| e.to_string())?;
+    if panel.iter().any(|n| !n.is_finite() || n.abs() > 1e6) {
+        return Err("invalid keyboard panel".into());
+    }
+    let controls = value["controls"]
+        .as_array()
+        .filter(|v| v.len() <= MAX_CONTROLS)
+        .ok_or("invalid keyboard controls")?;
+    let mpp = 1.3 / view.height;
+    let world = |x: f64, y: f64| [(x - view.width * 0.5) * mpp, (view.height * 0.5 - y) * mpp];
+    let low = world(panel[0], panel[1] + panel[3]);
+    let high = world(panel[0] + panel[2], panel[1]);
+    packet[3] = [low[0] as f32, low[1] as f32, high[0] as f32, high[1] as f32];
+    let (tree, [min, max]) = mini;
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let mut pressure_key = 0.;
+    for (index, control) in controls.iter().enumerate() {
+        let rect: [f64; 4] =
+            serde_json::from_value(control["rect"].clone()).map_err(|e| e.to_string())?;
+        if rect.iter().any(|n| !n.is_finite() || n.abs() > 1e6) || rect[2] <= 0. || rect[3] <= 0. {
+            return Err("invalid keyboard control rect".into());
+        }
+        let press = control["pressure"]
+            .as_f64()
+            .filter(|p| p.is_finite())
+            .unwrap_or(0.)
+            .clamp(0., 0.5);
+        pressure_key += press * (1 + index * 4) as f64;
+        let scale = (rect[2] * mpp / (max[0] - min[0])).min(rect[3] * mpp / (max[1] - min[1]));
+        let center = world(
+            rect[0] + rect[2] * 0.5 - 10. * press,
+            rect[1] + rect[3] * 0.5,
+        );
+        let label = control["text"].as_str().unwrap_or("");
+        let font = 13f64.min((rect[2] - 4.) / (0.55 * label.len().max(1) as f64));
+        let at = 4 + index * STRIDE;
+        packet[at] = [
+            center[0] as f32,
+            center[1] as f32,
+            (-min[2] * scale + 0.0005) as f32,
+            scale as f32,
+        ];
+        packet[at + 1] = [
+            tree[0] as f32,
+            tree[1] as f32,
+            (font * mpp / scale) as f32,
+            if control["active"] == true {12704.} else {tree[2] as f32},
+        ];
+        for (i, c) in label.bytes().take(12).enumerate() {
+            packet[at + 2 + i / 4][i % 4] = c as f32;
+        }
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(packet[at][axis] as f64 + min[axis] * scale);
+            hi[axis] = hi[axis].max(packet[at][axis] as f64 + max[axis] * scale);
+        }
+    }
+    if !controls.is_empty() {
+        for axis in 0..3 {
+            packet[1][axis] = ((lo[axis] + hi[axis]) * 0.5) as f32;
+            packet[2][axis] = ((hi[axis] - lo[axis]) * 0.5 + 1e-6) as f32;
+        }
+    }
+    packet[0] = [
+        POSE_BASE as f32,
+        controls.len() as f32,
+        if value["enabled"] == true { 1. } else { 0. },
+        pressure_key as f32,
+    ];
+    rows[HEADER..END].copy_from_slice(&packet);
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fit_panels_starts_enabled_and_toggles_on_complete_click() {
+        let mut ui=Ui::default(); let mut page=1;
+        assert!(!ui.timeline_unfitted);
+        click(&mut ui,&mut page,Action::FitPanels);
+        assert!(ui.timeline_unfitted);
+        click(&mut ui,&mut page,Action::FitPanels);
+        assert!(!ui.timeline_unfitted);
+    }
+    fn panel() -> Rect {
+        Rect {
+            x: 1200.,
+            y: 18.,
+            width: 320.,
+            height: 900.,
+        }
+    }
+    fn click(ui: &mut Ui, page: &mut usize, action: Action) -> bool {
+        ui.update(&json!({}), panel(), page, false, false, 0.);
+        let p = ui
+            .targets
+            .iter()
+            .find(|(a, _)| *a == action)
+            .unwrap()
+            .1
+            .center();
+        assert!(!ui.update(
+            &json!({"left":true,"pointer":p}),
+            panel(),
+            page,
+            false,
+            false,
+            0.075
+        ));
+        assert!(!ui.update(
+            &json!({"left":false,"pointer":p}),
+            panel(),
+            page,
+            false,
+            false,
+            0.075
+        ));
+        ui.update(
+            &json!({"left":false,"pointer":p}),
+            panel(),
+            page,
+            false,
+            false,
+            0.,
+        )
+    }
+    #[test]
+    fn keyboard_keeps_its_option_grid_without_footer_page_selectors() {
+        let (cells, _) = layout(panel(), 1, 0.);
+        let r = cells.iter().find(|(action,_)|*action==Action::Keyboard).unwrap().1;
+        assert_eq!(r.width, 78. * 1.2);
+        assert_eq!(r, option_rect(panel(), 5));
+        assert!(layout(panel(), 0, 0.).0.is_empty());
+        assert_eq!(cells.len(),5);
+        assert!(layout(panel(), 2, 0.).0.is_empty());
+    }
+    #[test]
+    fn retired_footer_targets_neither_draw_nor_switch_pages() {
+        let mut ui = Ui::default();
+        for initial_page in 0..2 {
+            let mut page=initial_page;
+            for x in [panel().x+12.+21.6,panel().x+60.+21.6] {
+                let point=[x,panel().y+panel().height-40.8];
+                for down in [true,false,false] {
+                    assert!(!ui.update(&json!({"left":down,"pointer":point}),panel(),&mut page,false,false,0.1));
+                    assert!(!ui.owns_pointer());
+                    assert_eq!(page,initial_page);
+                }
+            }
+            assert!(ui.presentation(false)["controls"].as_array().unwrap().iter().all(|c|!c["text"].as_str().unwrap().is_empty()));
+        }
+        let mut page=1;
+        assert!(click(&mut ui, &mut page, Action::Keyboard));
+    }
+    #[test]
+    fn retired_third_page_redirects_to_second() {
+        let mut ui=Ui::default();let mut page=2;
+        ui.update(&json!({}),panel(),&mut page,false,false,0.);
+        assert_eq!(page,1);
+        assert!(ui.presentation(false)["controls"].as_array().unwrap().iter().all(|c|c["text"]!="3"));
+    }
+    #[test]
+    fn page_two_settings_buttons_fit_without_overlapping_switches() {
+        for (width,height) in [(256.,680.),(320.,900.),(384.,1100.)] {
+            let panel=Rect{x:0.,y:0.,width,height};
+            let mut rects:Vec<_>=(0..12).map(|i|option_rect(panel,i)).collect();
+            for text in ["LOAD","SAVE","ORIGAMI"] {
+                let rect=settings_rect(panel,text).expect("visible settings button");
+                for other in &rects {
+                    assert!(rect.x+rect.width<=other.x || other.x+other.width<=rect.x || rect.y+rect.height<=other.y || other.y+other.height<=rect.y);
+                }
+                rects.push(rect);
+            }
+        }
+    }
+    #[test]
+    fn callback_clicks_preserve_short_press_and_focus_cancels() {
+        let mut ui = Ui::default();
+        let mut page = 1;
+        ui.update(&json!({}), panel(), &mut page, false, false, 0.);
+        let p = ui.targets.iter().find(|(action,_)|*action==Action::Keyboard).unwrap().1.center();
+        let input = json!({"transport_pointer_events":[{"left":true,"pointer":p},{"left":false,"pointer":p}]});
+        assert!(!ui.update(&input, panel(), &mut page, false, false, 0.1));
+        assert!(ui.owns_pointer());
+        assert!(!ui.update(&json!({}), panel(), &mut page, false, true, 0.1));
+        assert!(!ui.update(&json!({}), panel(), &mut page, false, false, 0.1));
+    }
+    #[test]
+    fn enabled_state_is_part_of_retained_packet_identity() {
+        let mut ui = Ui::default();
+        let mut page = 1;
+        ui.update(&json!({}), panel(), &mut page, true, false, 0.15);
+        let mut rows = vec![[99.; 4]; END + 1];
+        append(
+            &mut rows,
+            Viewport {
+                width: 1600.,
+                height: 1000.,
+                canvas_scale: 1.,
+            },
+            &ui.presentation(true),
+            ([10, 20, 30], [[-0.02, -0.02, -0.01], [0.02, 0.02, 0.01]]),
+        )
+        .unwrap();
+        assert_eq!(rows[HEADER][1], ui.targets.len() as f32);
+        assert_eq!(rows[HEADER][2], 1.);
+        assert!(rows[HEADER][3] > 0.);
+        assert_eq!(rows[HEADER - 1], [99.; 4]);
+        assert_eq!(rows[END], [99.; 4]);
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "triangles": 10416,
+  "parts": 46,
+  "textures": "packed 512px base color, height and roughness for four materials",
+  "runtime": "Authored UVs sample object_surfaces.rgba in the native shader; no vertex-color substitute.",
+  "sha256": "11bf7aef4bf3f5dc1d3b729243593f8f31ed665d7c1a521c1d53ac4abe5e0aea",
+  "runtime_sha256": "62afc56e60d61a56edd537ae99e9f24ad62f25d6d0032a926aa7a2d30fca49e4"
+}

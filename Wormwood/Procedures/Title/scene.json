@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "space": "theatre",
+  "position": [
+    17,
+    3.5,
+    -91
+  ],
+  "target": [
+    0,
+    5.5,
+    -75
+  ],
+  "day_fraction": 0.5,
+  "music": [
+    "Procedures/Title/so-youve-come-back.opus",
+    "Procedures/Title/ten-cents.opus"
+  ]
+}

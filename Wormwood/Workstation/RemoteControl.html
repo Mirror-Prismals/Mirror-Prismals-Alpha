@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mirror Remote</title>
+<style>:root{color-scheme:dark;font:18px system-ui;background:#14191b;color:#f7f0dd}body{max-width:540px;margin:40px auto;padding:20px}h1{font-size:28px}#clock{font:52px ui-monospace,monospace;margin:26px 0}.controls{display:grid;grid-template-columns:1fr 1fr;gap:16px}button{min-height:100px;font:600 22px system-ui;border:1px solid #78847e;border-radius:18px;background:#303c37;color:inherit}button:disabled{opacity:.35}#record{background:#6f2733}#state{color:#bbcfbf}#error{color:#ffb6b6;min-height:3em}input{width:100%;box-sizing:border-box;padding:12px;font:16px system-ui}small{color:#b3bdb8;overflow-wrap:anywhere}a{color:#c5ead0}</style>
+<h1>Mirror Remote</h1><p id="state">Connecting…</p><div id="clock">00:00.0</div><div class="controls"><button data-action="rewind">↤ Return</button><button data-action="stop">■ Stop</button><button data-action="play">▶ Play</button><button data-action="record" id="record">● Record</button></div><button id="listen" type="button">Listen to host</button><p id="error" role="alert"></p><details><summary>Pair another phone</summary><p>On the same Wi-Fi, open this private link on your phone:</p><small id="link"></small><p>Anyone with this link on your network can control transport. Restart the remote to revoke it.</p></details>
+<script>
+let token=location.hash.slice(1),busy=false,available=false;
+const buttons=[...document.querySelectorAll('button[data-action]')],state=document.querySelector('#state'),error=document.querySelector('#error');
+document.querySelector('#link').textContent=location.href;
+function enable(){buttons.forEach(b=>b.disabled=busy||!available)}
+async function api(path,body){let r=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(2500)});let v=await r.json();if(!r.ok)throw Error(v.error||'Connection failed');return v}
+async function poll(){try{let v=await api('/status');available=v.available;let t=v.transport||{};state.textContent=!available?(v.error||'Open the desktop workstation'):t.recording?'● Recording':t.playing?'Playing':'Stopped';state.style.color=t.recording?'#ff7185':'#bbcfbf';let s=(t.position_frame||0)/(t.sample_rate||48000);document.querySelector('#clock').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+(s%60).toFixed(1).padStart(4,'0')}catch(e){available=false;state.textContent='Disconnected';}enable();setTimeout(poll,300)}
+buttons.forEach(b=>b.onclick=async()=>{busy=true;enable();error.textContent='';try{let v=await api('/command',{action:b.dataset.action});if(!v.ok)error.textContent=v.error||'Command failed'}catch(e){error.textContent='Connection lost. Check transport status before trying again.'}finally{busy=false;enable()}});enable();poll();
+let listening=false;
+document.querySelector('#listen').onclick=async()=>{
+ if(listening)return;listening=true;
+ const info=await api('/status');const rate=info.transport?.sample_rate||48000;const context=new AudioContext({sampleRate:rate});await context.resume();let next=context.currentTime+.15;
+ document.querySelector('#listen').textContent='Listening';
+ async function receive(){if(!listening)return;try{
+  const response=await fetch('/audio',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(2500)});
+  if(!response.ok)throw Error('Audio connection rejected');const bytes=await response.arrayBuffer();
+  if(bytes.byteLength%8)throw Error('Invalid audio packet');
+  const frames=bytes.byteLength/8;if(frames){const buffer=context.createBuffer(2,frames,rate),data=new DataView(bytes);for(let c=0;c<2;c++){const out=buffer.getChannelData(c);for(let i=0;i<frames;i++)out[i]=data.getFloat32((i*2+c)*4,true);}
+   const source=context.createBufferSource();source.buffer=buffer;source.connect(context.destination);next=Math.max(next,context.currentTime+.05);source.start(next);next+=frames/rate;
+  }
+ }catch(e){error.textContent=e.message;listening=false;context.close();document.querySelector('#listen').textContent='Listen to host';}
+ if(listening)setTimeout(receive,40);
+ }receive();
+};
+</script></html>

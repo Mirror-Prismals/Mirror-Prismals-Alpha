@@ -1,0 +1,136 @@
+{
+  "units": "metres",
+  "source_color": "8A5733",
+  "assets": [
+    {
+      "name": "TapeClip_Short_Tape",
+      "vertices": 2400,
+      "triangles": 4836,
+      "closed_manifold": true,
+      "volume_m3": 8.226812161316429e-07,
+      "euler_characteristic": -18,
+      "min_face_area_m2": 4.357461058646095e-10,
+      "length_m": 0.055,
+      "height_m": 0.036,
+      "thickness_m": 0.00045,
+      "rail_height_m": 0.00684,
+      "hole_dimensions_m": [
+        0.004959,
+        0.00342
+      ],
+      "hole_pitch_m": 0.011157750000000001,
+      "holes": 10,
+      "ray_checked_through_holes": true,
+      "content_bounds_m": [
+        0.0,
+        0.055,
+        -0.010159999999999999,
+        0.010159999999999999
+      ],
+      "export": {
+        "file": "TapeClip_Short.glb",
+        "mesh_count": 1,
+        "flat_default": true,
+        "morph_target": "Lift_Right_End"
+      }
+    },
+    {
+      "name": "TapeClip_Medium_Tape",
+      "vertices": 4416,
+      "triangles": 8900,
+      "closed_manifold": true,
+      "volume_m3": 1.6590553307692968e-06,
+      "euler_characteristic": -34,
+      "min_face_area_m2": 4.2686881807085797e-10,
+      "length_m": 0.11,
+      "height_m": 0.036,
+      "thickness_m": 0.00045,
+      "rail_height_m": 0.00684,
+      "hole_dimensions_m": [
+        0.004959,
+        0.00342
+      ],
+      "hole_pitch_m": 0.011157750000000001,
+      "holes": 18,
+      "ray_checked_through_holes": true,
+      "content_bounds_m": [
+        0.0,
+        0.11,
+        -0.010159999999999999,
+        0.010159999999999999
+      ],
+      "export": {
+        "file": "TapeClip_Medium.glb",
+        "mesh_count": 1,
+        "flat_default": true,
+        "morph_target": "Lift_Right_End"
+      }
+    },
+    {
+      "name": "TapeClip_Long_Tape",
+      "vertices": 9088,
+      "triangles": 18324,
+      "closed_manifold": true,
+      "volume_m3": 3.3045420838552303e-06,
+      "euler_characteristic": -74,
+      "min_face_area_m2": 4.162118427686323e-10,
+      "length_m": 0.22,
+      "height_m": 0.036,
+      "thickness_m": 0.00045,
+      "rail_height_m": 0.00684,
+      "hole_dimensions_m": [
+        0.004959,
+        0.00342
+      ],
+      "hole_pitch_m": 0.011157750000000001,
+      "holes": 38,
+      "ray_checked_through_holes": true,
+      "content_bounds_m": [
+        0.0,
+        0.22,
+        -0.010159999999999999,
+        0.010159999999999999
+      ],
+      "export": {
+        "file": "TapeClip_Long.glb",
+        "mesh_count": 1,
+        "flat_default": true,
+        "morph_target": "Lift_Right_End"
+      }
+    },
+    {
+      "name": "TapeClip_Audio_Tape",
+      "vertices": 6752,
+      "triangles": 13612,
+      "closed_manifold": true,
+      "volume_m3": 2.4817989252727848e-06,
+      "euler_characteristic": -54,
+      "min_face_area_m2": 4.227254934985325e-10,
+      "length_m": 0.165,
+      "height_m": 0.036,
+      "thickness_m": 0.00045,
+      "rail_height_m": 0.00684,
+      "hole_dimensions_m": [
+        0.004959,
+        0.00342
+      ],
+      "hole_pitch_m": 0.011157750000000001,
+      "holes": 28,
+      "ray_checked_through_holes": true,
+      "content_bounds_m": [
+        0.0,
+        0.165,
+        -0.010159999999999999,
+        0.010159999999999999
+      ],
+      "export": {
+        "file": "TapeClip_Audio.glb",
+        "mesh_count": 2,
+        "flat_default": true,
+        "morph_target": "Lift_Right_End"
+      },
+      "lifted_waveform_min_clearance_m": 1.5710596926510334e-05,
+      "presentation_curl": 0.65
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "views": [
+    {
+      "scene": "View / 00 Compare in the DAW",
+      "surround_max_channel_error": 1,
+      "render": "00-daw-comparison.png"
+    },
+    {
+      "scene": "View / 01 Liquid Ink / three zoom levels",
+      "surround_max_channel_error": 1,
+      "render": "01-liquid-ink-in-daw.png"
+    },
+    {
+      "scene": "View / 02 Woven Signal / three zoom levels",
+      "surround_max_channel_error": 1,
+      "render": "02-woven-signal-in-daw.png"
+    },
+    {
+      "scene": "View / 03 Ember Cut / three zoom levels",
+      "surround_max_channel_error": 1,
+      "render": "03-ember-cut-in-daw.png"
+    },
+    {
+      "scene": "View / 04 Paper Current / three zoom levels",
+      "surround_max_channel_error": 1,
+      "render": "04-paper-current-in-daw.png"
+    }
+  ],
+  "runtime_source_changed": false
+}

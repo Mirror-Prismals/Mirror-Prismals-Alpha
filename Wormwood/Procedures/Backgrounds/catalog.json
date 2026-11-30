@@ -1,0 +1,54 @@
+[
+  {
+    "id": "aurora",
+    "name": "Aurora"
+  },
+  {
+    "id": "rainbow",
+    "name": "Rainbow"
+  },
+  {
+    "id": "pinwheel",
+    "name": "Pinwheel"
+  },
+  {
+    "id": "pinwheel-classic",
+    "name": "Pinwheel Classic"
+  },
+  {
+    "id": "true-color",
+    "name": "True Color"
+  },
+  {
+    "id": "mira-clone",
+    "name": "Mira"
+  },
+  {
+    "id": "oscilloscope",
+    "name": "Oscilloscope"
+  },
+  {
+    "id": "reuben",
+    "name": "Reuben"
+  },
+  {
+    "id": "water",
+    "name": "Water"
+  },
+  {
+    "id": "layered-glass",
+    "name": "Layered glass"
+  },
+  {
+    "id": "video",
+    "name": "Video"
+  },
+  {
+    "id": "red-wave",
+    "name": "Red wave"
+  },
+  {
+    "id": "gem",
+    "name": "Gem"
+  }
+]

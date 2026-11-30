@@ -1,0 +1,20 @@
+[package]
+name = "mirror-vst2-worker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+libloading = "=0.8.9"
+serde_json = "=1.0.145"
+sha2 = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[workspace]
+
+[profile.release]
+# The parent discards this isolated process after a fatal worker failure.
+panic = "abort"

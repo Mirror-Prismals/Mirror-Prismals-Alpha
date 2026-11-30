@@ -1,0 +1,8 @@
+{
+  "source_npz_sha256": "35b246b8f1c6a03b83f782d01a1cf44b2198cf014567dfc3b29b548d211901af",
+  "binary_sha256": "87c828340819c3ae64d2685202ff5711344e6b43ef0d06bfc876959314d85446",
+  "mode_count": 3687,
+  "residues": 76,
+  "source": "Provided Ubiquitin_Source.zip / v2.0",
+  "thermal_seed": 14273
+}

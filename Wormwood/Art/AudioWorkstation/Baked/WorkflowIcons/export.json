@@ -1,0 +1,172 @@
+[
+  {
+    "name": "loop",
+    "atlas": "workflow-concepts-atlas.png",
+    "bounds": [
+      0.18421052396297455,
+      0.24154412746429443,
+      0.4035087525844574,
+      0.3921721577644348
+    ]
+  },
+  {
+    "name": "learn",
+    "atlas": "workflow-concepts-atlas.png",
+    "bounds": [
+      0.5833333134651184,
+      0.23670828342437744,
+      0.8412280678749084,
+      0.4057541489601135
+    ]
+  },
+  {
+    "name": "drum_rack",
+    "atlas": "workflow-concepts-atlas.png",
+    "bounds": [
+      0.17105261981487274,
+      0.5619713962078094,
+      0.4166666567325592,
+      0.762506514787674
+    ]
+  },
+  {
+    "name": "faders",
+    "atlas": "workflow-concepts-atlas.png",
+    "bounds": [
+      0.5877192616462708,
+      0.5591555237770081,
+      0.8245614171028137,
+      0.7647159099578857
+    ]
+  },
+  {
+    "name": "follow",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.11323530226945877,
+      0.19596517086029053,
+      0.24264705181121826,
+      0.2686866521835327
+    ]
+  },
+  {
+    "name": "audio_rays",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.33705881237983704,
+      0.17855894565582275,
+      0.453529417514801,
+      0.28480225801467896
+    ]
+  },
+  {
+    "name": "keyboard",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.5323529243469238,
+      0.18772190809249878,
+      0.6823529601097107,
+      0.279511034488678
+    ]
+  },
+  {
+    "name": "input_monitoring",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.7735294103622437,
+      0.18243074417114258,
+      0.8705882430076599,
+      0.2838343381881714
+    ]
+  },
+  {
+    "name": "meters",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.10499998927116394,
+      0.3820763826370239,
+      0.2508823871612549,
+      0.47257286310195923
+    ]
+  },
+  {
+    "name": "arming",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.34617647528648376,
+      0.3813452124595642,
+      0.4391176402568817,
+      0.47717583179473877
+    ]
+  },
+  {
+    "name": "theatre",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.570588231086731,
+      0.3737189769744873,
+      0.6441176533699036,
+      0.4799623489379883
+    ]
+  },
+  {
+    "name": "headset_view",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.7661764621734619,
+      0.3803112506866455,
+      0.8779411315917969,
+      0.4809742569923401
+    ]
+  },
+  {
+    "name": "settings",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.1155882477760315,
+      0.5581297874450684,
+      0.24029411375522614,
+      0.6832904517650604
+    ]
+  },
+  {
+    "name": "load",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.3279411792755127,
+      0.5632892847061157,
+      0.4573529362678528,
+      0.6650037169456482
+    ]
+  },
+  {
+    "name": "save",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.550000011920929,
+      0.5640236139297485,
+      0.6647058725357056,
+      0.6812683939933777
+    ]
+  },
+  {
+    "name": "origami",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.7514705657958984,
+      0.5719169676303864,
+      0.895588219165802,
+      0.667577862739563
+    ]
+  },
+  {
+    "name": "noise_canceling",
+    "atlas": "remaining-concepts-atlas.png",
+    "bounds": [
+      0.10764705389738083,
+      0.7494954168796539,
+      0.248235285282135,
+      0.8607129752635956
+    ]
+  }
+]

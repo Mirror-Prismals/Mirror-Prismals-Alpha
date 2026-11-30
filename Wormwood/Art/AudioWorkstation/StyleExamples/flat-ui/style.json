@@ -1,0 +1,42 @@
+{
+  "format": "mirror.workstation.style",
+  "version": 1,
+  "id": "example.flat-ui",
+  "name": "Flat mint interface",
+  "models": {
+    "frame": {
+      "file": "panel.glb",
+      "axes": "blender-gltf",
+      "resize": "snap",
+      "content_rect_m": [
+        -0.43,
+        -0.08,
+        0.43,
+        0.08
+      ],
+      "content_z_m": 0.0,
+      "shader": true
+    }
+  },
+  "panels": {
+    "top": {
+      "model": "frame"
+    },
+    "bottom": {
+      "model": "frame"
+    },
+    "left": {
+      "model": "frame"
+    },
+    "right": {
+      "model": "frame"
+    }
+  },
+  "shader": {
+    "file": "style.wgsl",
+    "api": 1,
+    "animated": false,
+    "panel": true,
+    "background": true
+  }
+}

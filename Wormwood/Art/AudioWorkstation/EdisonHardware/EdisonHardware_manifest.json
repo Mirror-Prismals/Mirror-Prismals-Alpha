@@ -1,0 +1,135 @@
+{
+  "units": "metres",
+  "source": "Salamander137/Host/UiOutlet.h",
+  "housing_dimensions_m": [
+    0.056,
+    0.056,
+    0.056
+  ],
+  "edge_rounding_m": 0.007,
+  "plug_front_depth_m": 0.034,
+  "plug_cord_center_z_m": 0.0187,
+  "contact_minimum_floor_clearance_m": 0.0007999986410140991,
+  "assets": [
+    {
+      "name": "EdisonSocket",
+      "components": [
+        {
+          "name": "EdisonSocket_Housing",
+          "vertices": 875,
+          "triangles": 1746,
+          "closed_manifold": true,
+          "volume_m3": 0.00016801268307883808
+        },
+        {
+          "name": "EdisonSocket_Neutral_Lip",
+          "vertices": 144,
+          "triangles": 288,
+          "closed_manifold": true,
+          "volume_m3": 9.887996753877486e-09
+        },
+        {
+          "name": "EdisonSocket_Live_Lip",
+          "vertices": 144,
+          "triangles": 288,
+          "closed_manifold": true,
+          "volume_m3": 8.107347344467742e-09
+        },
+        {
+          "name": "EdisonSocket_Ground_Lip",
+          "vertices": 164,
+          "triangles": 328,
+          "closed_manifold": true,
+          "volume_m3": 6.3811189870536185e-09
+        }
+      ],
+      "export": {
+        "file": "EdisonSocket.glb",
+        "nodes": 5,
+        "meshes": 4,
+        "root_at_mating_origin": true
+      }
+    },
+    {
+      "name": "EdisonPlug",
+      "components": [
+        {
+          "name": "EdisonPlug_Backing",
+          "vertices": 288,
+          "triangles": 572,
+          "closed_manifold": true,
+          "volume_m3": 2.5502938904504475e-06
+        },
+        {
+          "name": "EdisonPlug_RubberBody",
+          "vertices": 507,
+          "triangles": 1010,
+          "closed_manifold": true,
+          "volume_m3": 6.384353814558882e-05
+        },
+        {
+          "name": "EdisonPlug_Left_GripFloor",
+          "vertices": 72,
+          "triangles": 140,
+          "closed_manifold": true,
+          "volume_m3": 2.0183903482736615e-09
+        },
+        {
+          "name": "EdisonPlug_Right_GripFloor",
+          "vertices": 72,
+          "triangles": 140,
+          "closed_manifold": true,
+          "volume_m3": 2.018390348273501e-09
+        },
+        {
+          "name": "EdisonPlug_FaceInsert",
+          "vertices": 72,
+          "triangles": 140,
+          "closed_manifold": true,
+          "volume_m3": 6.96234915496168e-08
+        },
+        {
+          "name": "EdisonPlug_FlatStrainRelief",
+          "vertices": 592,
+          "triangles": 1180,
+          "closed_manifold": true,
+          "volume_m3": 2.310079639525976e-06
+        },
+        {
+          "name": "EdisonPlug_Cable",
+          "vertices": 910,
+          "triangles": 1816,
+          "closed_manifold": true,
+          "volume_m3": 4.85793071067033e-06
+        },
+        {
+          "name": "EdisonPlug_Neutral_Blade",
+          "vertices": 216,
+          "triangles": 428,
+          "closed_manifold": true,
+          "volume_m3": 1.50786904650032e-07
+        },
+        {
+          "name": "EdisonPlug_Live_Blade",
+          "vertices": 216,
+          "triangles": 428,
+          "closed_manifold": true,
+          "volume_m3": 9.953018225920523e-08
+        },
+        {
+          "name": "EdisonPlug_GroundPin",
+          "vertices": 192,
+          "triangles": 380,
+          "closed_manifold": true,
+          "volume_m3": 1.0194733124593002e-07
+        }
+      ],
+      "export": {
+        "file": "EdisonPlug.glb",
+        "nodes": 11,
+        "meshes": 10,
+        "root_at_mating_origin": true
+      }
+    }
+  ]
+}

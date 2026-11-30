@@ -1,0 +1,36 @@
+{
+  "schema": 2,
+  "source_sha256": "7e1cf229dc22fbb81a3ba0dc2200810b80c031a71cbadbbe1c48a48777f7ced2",
+  "appearance": "Approved brushed silver and black aluminum, top perforations only",
+  "color": "straight display RGBA8, top row first; filled RGB behind holes; offline Blender AgX",
+  "perforation": [
+    0.10818181818181817,
+    0.05272727272727273,
+    0.011578947368421053,
+    0.16
+  ],
+  "min": [
+    0.0,
+    -0.018,
+    0.0
+  ],
+  "max": [
+    0.22,
+    0.018,
+    0.00045
+  ],
+  "entries": [
+    {
+      "name": "aluminum",
+      "offset": 0,
+      "width": 1536,
+      "height": 288
+    },
+    {
+      "name": "black-aluminum",
+      "offset": 442368,
+      "width": 1536,
+      "height": 288
+    }
+  ]
+}

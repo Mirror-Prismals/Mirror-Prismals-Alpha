@@ -1,0 +1,343 @@
+Vegetation integration contract — November 22, 2026
+
+The author requested a graphics redesign while preserving Pennsylvania landform
+and terrain generation, clouds, bird/deer models, existing world interactions,
+and the normal Mirror application. This document describes the current source
+interfaces; it is not evidence of visual quality, frame rate or device execution.
+Historical integration notes are superseded where explicitly identified below.
+
+Ownership and named routes
+
+VegetationSystem is layer two. Host owns vegetation::State. Its existing
+QueryPlants, QueryPerches, QueryGeometry, AdvanceGrowth, ApplyDamage, Snapshot,
+Restore, QueryWood and MaterialTree hooks retain their named contracts.
+AppearanceSystem.View prepares the rendered scene; helper functions are not new
+System calls or Audicles. Only layer five originates application Audicles.
+No work belongs on a real-time audio callback. Mirror and Martin stay separate.
+
+QueryGeometry and bounded transport
+
+Input includes world position [f64;3], time seconds, camera basis, aspect,
+calendar and max_distance in 1..6000 metres. max_triangles is clamped to
+packet::LIVE_TRIANGLES = 196608, replacing the old default16384/max32768 policy.
+The complete packet bound is 393216 triangles and 1179648 vertices/indices,
+reserving capacity for water-plane reflection clipping. These are hard safety
+bounds, not a claim that every scene should spend the budget or run quickly.
+Numeric adapters keep live arrays out of serde; JSON diagnostics retain origin,
+revision, indices, vertices and cache/forest/ground-cover metadata.
+
+Every indexed vertex has 16 floats /64bytes:
+  xyz position, xyz normal, uv, rgb albedo, material,
+  transmission, roughness, occlusion, surface parameter.
+GL locations0..5 have widths3/3/2/3/4/1 and offsets0/12/24/32/44/60.
+Positions are camera-relative metres, normals world-space, triangle winding CCW.
+Canonical projection depth is0..1; GL/GLES convert Z and Vulkan reverses Y.
+The material parameter packs bark tile*1000+ridge scale for bark; atlas view for
+whole trees; image-surface tile for authored understory; stable seed for tuft
+cards. Material codes are:
+  0 bark; 1 true leaf mesh; 2 broadleaf spray; 3 pine needles; 4 hemlock needles;
+  5 legacy tapered foliage card; 6 whole-tree atlas; 7 authored image surface;
+  8 solid curved grass blade; 9 cutout grass tuft; 10 solid curled fallen leaf.
+Actual leaf outlines and material8 blades are solid geometry. Only aggregate
+sprays, needle cards and distant tuft cards use analytic fragment cutouts.
+
+Native scene lighting ABI
+
+packet::Scene is208bytes, replacing the old192byte layout:
+  view_projection mat4:0; sun_view_projection mat4:64;
+  sun_direction vec4:128; sun_color vec4:144; ambient_color vec4:160;
+  atmosphere vec4:176; options u32[4]:192.
+The w components of sun_direction/sun_color/ambient_color carry spherical up
+x/y/z. atmosphere contains the shared display-space horizon RGB and positive
+extinction distance, currently15000metres. options[0] enables sunlight shadows;
+other option words remain reserved zero. Reject nonfinite values and invalid
+bounds before upload. Color, shadow and reflected packets share their origin.
+
+WGSL/Vulkan bind Scene at0 and shadow depth at1, plus the existing material
+storage resources. GL/GLES use corresponding standalone uniforms: viewProjection,
+sunViewProjection, sunDirection, sunColor, ambientColor, worldUp, atmosphere,
+shadowsEnabled and shadowDepth. GLES.h defines a standalone C argument struct,
+not the packed208byte UBO. Its caller must fill world_up and atmosphere.
+
+BuildSupport/generate_vegetation_lighting.py owns shared lighting, coverage and
+adjacent-atlas-view functions in every native shader family. The surface and
+woodland generators retain their separate atlas-sampler blocks. Color and depth
+must use identical plantCoverage/treeSurface equations. Native color passes use
+linear albedo/light conversion, roughness-controlled GGX plus diffuse reflection,
+leaf back transmission, hemisphere sky/ground ambient and authored occlusion.
+A shoulder above linear0.8 precedes display encoding; horizon haze follows it.
+This replaces the old display-space diffuse/Phong-style response. It does not
+implement dynamic global illumination, ray tracing or a new HDR scene pipeline.
+
+Use a separate sunlight depth target and its matching silhouette pass.
+Ordinary camera depth testing is not sunlight shadowing. WGSL uses
+texture_depth_2d with integer textureLoad PCF. GL/GLES shadow depth uses
+NEAREST/clamp-to-edge/compareNONE and texture unit4. Shadow disablement is an
+explicit diagnostic alternative, not evidence of the complete renderer.
+
+Trees and distant representation
+
+Existing habitat membership, exact root lookup, site IDs, structural branch IDs,
+age and damage remain authoritative. Near geometry now builds leaf-bearing
+shoots attached to structural branches, short petioles and curved leaf outlines;
+secondary visible boughs and compact oriented foliage groups fill the crown.
+These visual details do not silently create new physical wood identities.
+Near is preferred below24metres, Middle below112metres, subject to the budget;
+the former32metre Near boundary is superseded. Cached local meshes still use
+CPU tree sway with root-fixed deformation. Independent leaf flutter remains at
+its cached rest pose: a full dynamic branch/leaf simulation is not established.
+
+Desktop distant trees use16-view wood/foliage atlases baked from the current
+production geometry, with continuous within-species adjacent-angle blending.
+Root, scale, season, orientation and damage remain explicit. Damaged/moving trees
+must not resurrect missing branches through a healthy atlas. Geometric Far is
+retained for iOS and applicable non-atlas cases. The earlier generic solid cones,
+whole-crown ellipses and hierarchical geometric desktop envelopes are retired;
+they are not the selected desktop representation. This remains atlas-based LOD,
+not a cluster/mesh-shader or voxel far-forest implementation.
+
+Grass, understory and physical turf
+
+Understory::append reserves one half of the live triangle budget for all
+low vegetation; GroundCover initially receives three quarters of that share.
+GroundCover caches deterministic four-metre world tiles. Soil, moisture,
+woodland, region and water determine occupancy, crown height and color.
+Within44metres it emits actual curved tapered blades nearby, then bounded tuft
+cards at farther distances. Roots and seeds stay stable across representations.
+The old12metre static EnvironmentGeometry lawn is retired from presentation.
+Physics/matter/turf.rs retains its actual root-mat, lifted-sod and disturbed-soil
+crowns; this visual redesign does not replace that simulation or its contacts.
+
+Optional ground_cover_surface carries the accepted matter Field. Refined or
+removed supporting ground suppresses cached decorative crowns. Authored tree
+clearings, water and ground_cover_exclusions also suppress them; exclusions are
+world position/radius records. Clearing display foliage is not physical transfer.
+
+Only explicit ground_contact_position adds trampling, and only if finite and
+within4metres of the view. PlanetNavigation.Step supplies physical feet while
+grounded, not flying and not noclip. A spectator/security camera never creates
+contact solely by looking at grass. Up to32 samples expire after4seconds, giving
+bounded visual deflection and recovery. This is not per-blade collision physics.
+
+The existing27 authored understory assets keep three LODs and their40metre limit.
+Living flora receives root-fixed deformation from the same traveling wind field
+as grass; decorative stone assets remain fixed. This explicitly supersedes the
+old no-wind understory selection. Existing seasonal windows remain. Ground flora
+does not create tree, perch, wood or gathering identities.
+
+Terrain reception and preserved landscape
+
+AppearanceSystem.View describes nearby living canopy through Canopy helpers;
+EnvironmentGeometry uses SurfaceIllumination for outdoor light. No undeclared
+cross-System call is introduced by those presentation helpers. Up to256 trees
+within200metres supply broad projected crown transmission and sky-occlusion
+estimates to terrain. This approximation complements actual native plant shadow
+maps; it is not per-leaf shadow mapping onto terrain. Geometry, landform,
+collision, clouds, bird/deer models and authored material provenance remain.
+Accepted near-ground organic matter also receives the same light and metric
+material tags; it no longer bypasses those shaders as a plain vertex color.
+Green ground under surviving crowns receives a bounded world-anchored litter
+color blend; open glades and non-green materials retain their input albedo.
+Grass material uses trilinear mips and two metric orientations; chromatic-ratio
+selection keeps shaded/night turf from turning into the dirt material merely
+because it is dark. Ground surface detail modulates existing lighting in linear
+space without changing the soil simulation.
+
+Stable identity, damage and persistence
+
+Schema2 site IDs encode cube face and signed20bit coordinates in disjoint u64
+fields. The former XOR-folded value is only a placement noise seed. Legacy
+schema1 is ambiguous and must fail before state mutation; no automatic overwrite
+or retargeting is authorized. Snapshot/Restore are value operations; actual
+atomic disk persistence remains the application's responsibility.
+
+QueryPerches uses world coordinates, caller annulus, >=7m candidate separation
+and limit<=12. Empty habitat stays empty. Targeted refresh keys contain site_id,
+branch_id and last-known position, at most12 unique keys with48m root proximity.
+Removed and unresolved keys remain distinct; lookup misses do not prove removal.
+Bird caller relocation separation remains separate from vegetation rendering.
+
+AdvanceGrowth takes explicit ecological years<=1 per bounded call. Calendar
+season changes foliage color/cover, not ecological age. Recruitment, competition
+and a calibrated ecosystem are not implied. ApplyDamage prepare:true returns an
+exact proposed detached structural subtree and revision without mutation.
+Commit requires the caller's accepted physical transfer and expected_revision;
+stale plans fail. Full authored branch graphs, including high branch IDs and
+88branch conifers, must remain valid for damage, perches and physical wood.
+The render list is not the source of truth for QueryWood or habitat discovery.
+
+Validation obligations
+
+Run stable identity, snapshot/damage, perch refresh, atlas/root bounds, indexed
+packet, tree attachment, wind and budget tests. New focused tests include:
+  leaf_shoots_and_petioles_share_exact_structural_attachment;
+  indexed_canopies_are_bounded_without_expanding_every_triangle_vertex;
+  grass_root_stays_fixed_while_tips_follow_wind;
+  distant_cover_keeps_crown_identity_and_real_budget;
+  spectator_does_not_trample_and_explicit_steps_recover;
+  complete_cover_respects_every_small_packet_budget_and_clearings;
+  projected_shadows_follow_light_and_leave_other_ground_unchanged;
+  canopy_is_deterministic_finite_and_disabled_direct_light_is_unshadowed;
+  sun_facing_slopes_and_canopy_shadows_have_distinct_irradiance.
+Validate every selected shader family and generator idempotence. Existing
+BuildSupport/validate_grass_material.py has an outdated isolated SceneAssets
+harness; its failure is not a completed current application test.
+
+Use comparable leaf, whole-tree, forest-floor, forest-edge, forest-ridge and
+meadow native captures under front/back light, night and season changes. Review
+coverage, attachment, ground support, shadows, haze, angle/LOD transitions,
+cutting, grass recovery and coexistence with wildlife. PlayerVegetationReview
+provides bounded verified-session poses only; it is not a second application or
+saved settings profile. Numeric output and shader compile success do not prove
+realistic imagery or faster rendering. Measure complete CPU/GPU frame cost and
+memory separately; no performance result is established by the raised budget.
+Use ./Build.command and output/macOS/Mirror.app for the normal product. Preserve
+the theatre/computer startup, baked DAW artwork, paused-world retention and
+user-owned library/settings. Device runtime and visual claims require actual
+observation; do not convert unrun obligations into successful checks.
+
+Material-routing audit: WORMWOOD_TERRAIN_MATERIAL_AUDIT=1 logs at most six
+projected packet summaries with nearest clip/color/tag samples. It is opt-in
+diagnostic work, never a runtime default. Actual accepted matter must be
+reviewed as well as the underlying landform. Rounded grass illumination uses
+an upward diffuse normal lobe and bounded weaker ambient self-occlusion to
+represent blade bundles; it is not emissive lighting.
+
+Coarse accepted ground retains metric material sampling through an adaptive UV
+word. After subtracting4096, low22bits hold two11bit coordinates; scale code in
+bits22..23 is0/1/2 for128/32/8 units per metre. The triangle minimum selects a
+shared four-metre world origin. Codes above2 are not emitted, so all packed
+integers remain below2^24 and exact in f32. This expands the old fixed16metre
+span to256metres without altering positions or topology. The main scene vertex
+decoders are maintained by BuildSupport/generate_terrain_uv_shaders.py. The
+secondary grass texture's1.25 scale preserves phase at four-metre origin shifts.
+Native review must inspect both complete ground and final composed pixel owners;
+the startup theatre's geometry is not evidence for the forest review camera.
+
+Second visual refinement — November22
+
+Material kind now travels in its own flat location7 varying. The remaining
+properties interpolate normally, so root/tip occlusion and surface roughness
+are not frozen to one value for an entire triangle. Input vertex stride64 and
+Scene size208 remain unchanged. For material2 only, properties.y is seasonal
+cell cover and properties.z is a stable layout seed; shading uses fixed physical
+transmission0.42 and roughness0.56. Its seven-by-six leaf-cell distribution and
+cover test are shared with offline atlas baking and every color/depth shader.
+
+Material9 now resolves thirteen irregular arched grass blades by evaluating
+each independently rooted blade. The evenly spaced thirty-nine-ribbon mask
+looked like rectangular combs in native review and is retired. No screen-noise alpha dither or emission is
+introduced. Material10 is actual curled litter geometry with its supplied
+albedo/roughness/transmission, filtered dry-leaf mottling and shallow metric
+midrib/vein relief. Physical curl remains in geometry. It is solid in
+both color and shadow passes.
+
+Lighting now decodes albedo with power2.2, uses power2.2*1.6 for the directional
+sun, and power1.4*1.25 for hemispherical ambient irradiance. Terrain and plants
+share these calibrations. Bark uses analytic metric furrows of2.5mm nominal
+height with bounded slopes and roughness0.74..0.98, retaining profile colors.
+Leaf cuticle roughness is moderated rather than forcing every leaf to the
+atlas alpha's matte value. Ground mip reads are skipped after their detail
+contribution is zero; sky/cloud source sections remain byte-identical.
+
+The terrain canopy query supplies direct transmission, sky visibility and
+persistent litter influence together. Bare winter branches therefore do not
+erase the forest-floor litter region. CPU display/linear transfer lookup and
+reused point lighting are performance implementation choices, not permission
+to change the appearance or skip native review.
+
+Conifer materials3/4 also carry their stable needle-cluster layout phase in
+properties.z; physical roughness is0.60. Their existing12x10/24x20 cell grids
+use the same polynomial phase hash in native masks and the offline bake.
+Properties.y retains physical transmission for these evergreen materials.
+
+Typed canopy transport and bounded color transfer
+
+Appearance preparation builds one immutable Arc<Canopy> from its accepted view
+and vegetation snapshot. The same object travels through TerrainProjectionWorker
+and all ProjectionInput spans. The normal view does not retain a large canopy
+JSON member; describe/from_description and from_view remain diagnostic/fallback
+interfaces. This is a presentation-helper change, not a new System call.
+
+Every projection call advances its camera and canopy cache epoch. Only exact
+camera plus immutable-geometry fog/sky-exposure values may persist; final lit
+colors are re-evaluated for the current sun and foliage state. Geometry changes
+reset point records. Model sky-exposure reuse clears for each instance call and
+keys the posed camera-relative position, preserving UV/normal seam duplicates.
+
+The shared CPU transfer table has16385samples per curve. Display samples are
+spaced in sqrt(linear) coordinates to retain precision near black. Tests bound
+the error to2e-8 for linearization and8e-6 for display conversion. It is a bounded
+numerical approximation of the existing response, not mathematical identity.
+No throughput claim follows until the final native render is measured.
+
+Native minification and forest-floor refinement
+
+The immutable tree upload appends nine tile-isolated normal/coverage mips after
+the original3072x4096 tree/surface prefix. Mip tile dimensions are192x256,96x128,
+48x64,24x32,12x16,6x8,3x4,1x2,1x1. Pixel offsets are0,12582912,15335424,
+16023552,16195584,16238592,16249344,16252032,16252480. A per-level, per-view
+17-bin leaf-cover cutoff table begins at16253952; nonseasonal wood cutoffs
+begin at16271088. The padded upload is3072x5297 RGBA8 pixels. Base and authored
+surface offsets are unchanged. SurfaceMaterials owns this packed payload.
+
+The shared shader generator computes LOD from UV derivatives in both color and
+sunlight-depth passes. Sampling clamps every bilinear tap inside its own view
+tile, interpolates adjacent mip levels, and retains within-species view-angle
+interpolation. RGB remains coverage-premultiplied until the chosen leaf or wood
+surface is normalized. Magnified leaf masks retain stable base-texel seasonal
+thinning; minified masks use calibrated filtered coverage without the former
+unfiltered192x256 seasonal hash. This supersedes base-only atlas filtering.
+The cutoff table targets base silhouette area, not brighter or thicker crowns.
+Actual camera-motion review remains required; static checks do not prove image
+stability or throughput.
+
+Grass cards now carry13 independently rooted elliptical-arc blades with large
+height variation and modest per-blade color variation. This supersedes the
+39-ribbon three-neighbor mask after its native comb-like appearance was rejected.
+The complete13-blade evaluation prioritizes silhouette shape; CPU/GPU costs and
+actual density still require native review. Fallen leaves have smaller irregular physical outlines
+and folds, plus shallow0.45mm midrib/0.12mm vein relief and filtered mottle. These
+checks establish equations and bounds only, not realism in the delivered scene.
+
+Canopy litter influence uses a separate continuous bilinear six-metre field that
+extends beyond vertical crowns; the sunlight/sky equations are preserved. Gray-
+brown ground pigment follows that footprint. The geometry cache reserves recent
+output capacities and records rejected oversized mesh counts under their mesh
+keys, so unchanged camera packets do not rebuild every rejected detailed crown.
+Each change still requires native appearance and CPU/GPU cost review.
+
+Final close-ground geometry selection
+
+Near grass now emits15 individually curved, tapered physical blades per crown,
+three triangles each, with individual olive/tan colors and varied tip droop.
+The close crown has no material9 card. Cards begin only beyond the seeded
+7--8.5metre transition; the temporary near-card layer is explicitly retired.
+
+Christmas fern now selects three cached procedural rosettes from Vegetation/Fern.rs.
+Each has eight arching rachises with attached paired pinnae. LOD budgets are
+672/204/80triangles at the existing10/23metre thresholds. The original Blender
+Christmas-fern mesh in Art/Understory/runtime.json is retained as a reference
+alternative; its live rendering path is retired. The existing fern placement,
+evergreen season, colony identity, shared wind and packet budget still apply.
+Other authored understory assets keep their existing selection except the
+explicit mountain-laurel replacement described below. Run
+arching_fern_rosettes_have_grounded_paired_pinnae_and_bounded_lods for the local
+attachment, tip-droop, bounds and LOD checks; native appearance remains a separate
+review of the normal scene.
+
+Mountain-laurel selection
+
+Species1 now selects three cached branching shrubs from Vegetation/Laurel.rs,
+with continuous primary/secondary/tip branches, attached broad oval leaves and
+bark. The 960/296/102-triangle LODs retain the existing10/23metre distances,
+colony roots, evergreen scheduling, wind and packet budget. The former upright
+ladder-like authored laurel mesh is explicitly retired from live selection;
+its asset and fixed flowering artwork remain preserved as references in
+Art/Understory/runtime.json. The replacement live shrub currently has leaves
+and bark only. Other species' asset selections remain unchanged.
+
+Run laurel_is_a_branched_shrub_with_connected_waxy_leaves_and_bounded_lods for
+attachment, finite bounds and exact LOD counts. Review the new shrub silhouette,
+leaf material and distance transitions in the normal scene. Source/numeric
+checks do not establish visual acceptance.

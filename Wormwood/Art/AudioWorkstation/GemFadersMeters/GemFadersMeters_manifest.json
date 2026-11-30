@@ -1,0 +1,183 @@
+{
+  "units": "metres",
+  "assets": [
+    {
+      "asset": "GemFader_Ruby",
+      "components": [
+        {
+          "name": "GemFader_Ruby_Housing",
+          "vertices": 56,
+          "triangles": 108,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemFader_Ruby_Housing_WellLiner",
+          "vertices": 16,
+          "triangles": 28,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemFader_Ruby_Cap",
+          "vertices": 40,
+          "triangles": 76,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemFader_Ruby_Stem",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemFader_Ruby_Index",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true
+        }
+      ],
+      "export": {
+        "file": "GemFader_Ruby.glb",
+        "nodes": 7,
+        "meshes": 5,
+        "static_snapshot": true
+      },
+      "controls": {
+        "value": 0.72
+      }
+    },
+    {
+      "asset": "GemMeter_Ruby",
+      "components": [
+        {
+          "name": "GemMeter_Ruby_Housing",
+          "vertices": 56,
+          "triangles": 108,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemMeter_Ruby_Housing_WellLiner",
+          "vertices": 16,
+          "triangles": 28,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemMeter_Ruby_L_Spectrum",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemMeter_Ruby_R_Spectrum",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemMeter_Ruby_Window",
+          "vertices": 16,
+          "triangles": 28,
+          "closed_manifold": true
+        }
+      ],
+      "export": {
+        "file": "GemMeter_Ruby.glb",
+        "nodes": 6,
+        "meshes": 5,
+        "static_snapshot": true
+      },
+      "controls": {
+        "level_L_db": -12.4,
+        "level_R_db": -20.2
+      }
+    },
+    {
+      "asset": "GemFader_Ivory",
+      "components": [
+        {
+          "name": "GemFader_Ivory_Housing",
+          "vertices": 56,
+          "triangles": 108,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemFader_Ivory_Housing_WellLiner",
+          "vertices": 16,
+          "triangles": 28,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemFader_Ivory_Cap",
+          "vertices": 40,
+          "triangles": 76,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemFader_Ivory_Stem",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemFader_Ivory_Index",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true
+        }
+      ],
+      "export": {
+        "file": "GemFader_Ivory.glb",
+        "nodes": 7,
+        "meshes": 5,
+        "static_snapshot": true
+      },
+      "controls": {
+        "value": 0.44
+      }
+    },
+    {
+      "asset": "GemMeter_Ivory",
+      "components": [
+        {
+          "name": "GemMeter_Ivory_Housing",
+          "vertices": 56,
+          "triangles": 108,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemMeter_Ivory_Housing_WellLiner",
+          "vertices": 16,
+          "triangles": 28,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemMeter_Ivory_L_Spectrum",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemMeter_Ivory_R_Spectrum",
+          "vertices": 8,
+          "triangles": 12,
+          "closed_manifold": true
+        },
+        {
+          "name": "GemMeter_Ivory_Window",
+          "vertices": 16,
+          "triangles": 28,
+          "closed_manifold": true
+        }
+      ],
+      "export": {
+        "file": "GemMeter_Ivory.glb",
+        "nodes": 6,
+        "meshes": 5,
+        "static_snapshot": true
+      },
+      "controls": {
+        "level_L_db": -5.6,
+        "level_R_db": -9.3
+      }
+    }
+  ]
+}

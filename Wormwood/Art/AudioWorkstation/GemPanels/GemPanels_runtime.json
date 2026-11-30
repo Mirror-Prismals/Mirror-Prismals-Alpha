@@ -1,0 +1,1197 @@
+{
+  "schema_version": 2,
+  "source_blend": "GemPanels.blend",
+  "source_sha256": "c126a70ce86b9fe19a0fd3fafdf8dc38a82a5b7c1db7486e20cb04923179fd0b",
+  "parametric_blend": "GemPanels_parametric.blend",
+  "blender_version": "5.0.1",
+  "coordinate_system": "Blender right-handed: X right, Y along table, Z outward; metres; table centre Z=0",
+  "runtime_gltf_transform": "(x,y,z)_blender => (x,z,-y)_gltf",
+  "cut": {
+    "halfspaces": 26,
+    "depth": 0.85,
+    "crown_inset": 0.31,
+    "table_z": 0.3,
+    "girdle_clip": 0.18,
+    "pavilion_rotation_radians": 0.39269908169872414,
+    "pavilion_slope_fraction": 0.86,
+    "pavilion_shoulder_z": -0.07,
+    "source_unit_m_rule": "0.5 * min(width_m,height_m)",
+    "deformation": "Re-intersect the 26 planes; never nonuniformly stretch a finished cut.",
+    "plane_function_source": "make_gem_panels.py:planes",
+    "vertex_constraints": [
+      "source_plane_a",
+      "source_plane_b",
+      "source_plane_c"
+    ]
+  },
+  "materials": [
+    {
+      "asset": "GemPanel_Broad",
+      "material": "GemPanel_Broad_Ruby",
+      "node_graph": {
+        "nodes": [
+          {
+            "name": "Material Output",
+            "type": "ShaderNodeOutputMaterial",
+            "inputs": {
+              "Displacement": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Thickness": 0.0
+            }
+          },
+          {
+            "name": "Principled BSDF",
+            "type": "ShaderNodeBsdfPrincipled",
+            "inputs": {
+              "Base Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Metallic": 0.0,
+              "Roughness": 0.017999999225139618,
+              "IOR": 1.7660000324249268,
+              "Alpha": 1.0,
+              "Normal": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Weight": 0.0,
+              "Diffuse Roughness": 0.0,
+              "Subsurface Weight": 0.0,
+              "Subsurface Radius": [
+                1.0,
+                0.20000000298023224,
+                0.10000000149011612
+              ],
+              "Subsurface Scale": 0.05000000074505806,
+              "Subsurface IOR": 1.399999976158142,
+              "Subsurface Anisotropy": 0.0,
+              "Specular IOR Level": 0.5,
+              "Specular Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Anisotropic": 0.0,
+              "Anisotropic Rotation": 0.0,
+              "Tangent": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Transmission Weight": 1.0,
+              "Coat Weight": 0.0,
+              "Coat Roughness": 0.029999999329447746,
+              "Coat IOR": 1.5,
+              "Coat Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Coat Normal": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Sheen Weight": 0.0,
+              "Sheen Roughness": 0.5,
+              "Sheen Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Emission Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Emission Strength": 0.0,
+              "Thin Film Thickness": 0.0,
+              "Thin Film IOR": 1.3300000429153442
+            }
+          },
+          {
+            "name": "Volume Absorption",
+            "type": "ShaderNodeVolumeAbsorption",
+            "inputs": {
+              "Color": [
+                0.9910252094268799,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "Density": 36.64410400390625,
+              "Weight": 0.0
+            }
+          }
+        ],
+        "links": [
+          [
+            "Principled BSDF",
+            "BSDF",
+            "Material Output",
+            "Surface"
+          ],
+          [
+            "Volume Absorption",
+            "Volume",
+            "Material Output",
+            "Volume"
+          ]
+        ]
+      },
+      "ior": 1.7660000324249268,
+      "base_color_linear_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "roughness": 0.017999999225139618,
+      "transmission": 1.0,
+      "ggx_multiscatter": {
+        "source": "https://raw.githubusercontent.com/blender/blender/v5.0.1/intern/cycles/scene/shader.tables",
+        "source_sha256": "fbde5fea5750eb32e2a638b74b97ef6a39eed29283b2f46eb139893ca3af5175",
+        "copyright": "2011-2022 Blender Foundation",
+        "license": "Apache-2.0",
+        "modification": "Bilinearly sliced the original 16-cube at authored roughness and IOR; retained 16 original mu stations.",
+        "roughness": 0.017999999225139618,
+        "ior": 1.7660000324249268,
+        "mu": [
+          0.0,
+          0.06666666666666667,
+          0.13333333333333333,
+          0.2,
+          0.26666666666666666,
+          0.3333333333333333,
+          0.4,
+          0.4666666666666667,
+          0.5333333333333333,
+          0.6,
+          0.6666666666666666,
+          0.7333333333333333,
+          0.8,
+          0.8666666666666667,
+          0.9333333333333333,
+          1.0
+        ],
+        "interpolation": "Clamp mu to[0,1], linearly interpolate adjacent values at mu*15; energy_scale=1/E.",
+        "ggx_glass_E": [
+          0.9987404500542209,
+          0.9994722532029853,
+          0.9998986522414091,
+          0.9999628548262965,
+          0.9999822374131133,
+          0.9999900387066032,
+          0.9999935487064522,
+          0.9999954387063708,
+          0.9999967887063126,
+          0.9999975987062777,
+          0.9999981387062544,
+          0.9999984087062428,
+          0.9999989487062196,
+          0.9999989200000465,
+          0.9999989487062196,
+          0.9999992187062079
+        ],
+        "ggx_glass_inv_E": [
+          0.9987263813486521,
+          0.9993282687350908,
+          0.9998393787130888,
+          0.9999289900030568,
+          0.9999597700017318,
+          0.9999735687073121,
+          0.9999813700008019,
+          0.9999857187067891,
+          0.9999884187066729,
+          0.9999903087065916,
+          0.9999916300003603,
+          0.9999923251756329,
+          0.9999918371706895,
+          0.9999900557683462,
+          0.9999935774126252,
+          0.9999946000002324
+        ]
+      },
+      "sigma_per_source_unit": [
+        0.07399629280575055,
+        8.244923427255257,
+        8.244923427255257
+      ],
+      "authored_density_per_m": 36.64410400390625,
+      "absorption_color": [
+        0.9910252094268799,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.96,
+      "height_m": 0.45,
+      "sigma_per_m_rule": "sigma_per_source_unit / (0.5 * min(width_m,height_m))"
+    },
+    {
+      "asset": "GemPanel_Tall",
+      "material": "GemPanel_Tall_Ruby",
+      "node_graph": {
+        "nodes": [
+          {
+            "name": "Material Output",
+            "type": "ShaderNodeOutputMaterial",
+            "inputs": {
+              "Displacement": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Thickness": 0.0
+            }
+          },
+          {
+            "name": "Principled BSDF",
+            "type": "ShaderNodeBsdfPrincipled",
+            "inputs": {
+              "Base Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Metallic": 0.0,
+              "Roughness": 0.017999999225139618,
+              "IOR": 1.7660000324249268,
+              "Alpha": 1.0,
+              "Normal": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Weight": 0.0,
+              "Diffuse Roughness": 0.0,
+              "Subsurface Weight": 0.0,
+              "Subsurface Radius": [
+                1.0,
+                0.20000000298023224,
+                0.10000000149011612
+              ],
+              "Subsurface Scale": 0.05000000074505806,
+              "Subsurface IOR": 1.399999976158142,
+              "Subsurface Anisotropy": 0.0,
+              "Specular IOR Level": 0.5,
+              "Specular Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Anisotropic": 0.0,
+              "Anisotropic Rotation": 0.0,
+              "Tangent": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Transmission Weight": 1.0,
+              "Coat Weight": 0.0,
+              "Coat Roughness": 0.029999999329447746,
+              "Coat IOR": 1.5,
+              "Coat Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Coat Normal": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Sheen Weight": 0.0,
+              "Sheen Roughness": 0.5,
+              "Sheen Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Emission Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Emission Strength": 0.0,
+              "Thin Film Thickness": 0.0,
+              "Thin Film IOR": 1.3300000429153442
+            }
+          },
+          {
+            "name": "Volume Absorption",
+            "type": "ShaderNodeVolumeAbsorption",
+            "inputs": {
+              "Color": [
+                0.9910252094268799,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "Density": 54.96615219116211,
+              "Weight": 0.0
+            }
+          }
+        ],
+        "links": [
+          [
+            "Principled BSDF",
+            "BSDF",
+            "Material Output",
+            "Surface"
+          ],
+          [
+            "Volume Absorption",
+            "Volume",
+            "Material Output",
+            "Volume"
+          ]
+        ]
+      },
+      "ior": 1.7660000324249268,
+      "base_color_linear_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "roughness": 0.017999999225139618,
+      "transmission": 1.0,
+      "ggx_multiscatter": {
+        "source": "https://raw.githubusercontent.com/blender/blender/v5.0.1/intern/cycles/scene/shader.tables",
+        "source_sha256": "fbde5fea5750eb32e2a638b74b97ef6a39eed29283b2f46eb139893ca3af5175",
+        "copyright": "2011-2022 Blender Foundation",
+        "license": "Apache-2.0",
+        "modification": "Bilinearly sliced the original 16-cube at authored roughness and IOR; retained 16 original mu stations.",
+        "roughness": 0.017999999225139618,
+        "ior": 1.7660000324249268,
+        "mu": [
+          0.0,
+          0.06666666666666667,
+          0.13333333333333333,
+          0.2,
+          0.26666666666666666,
+          0.3333333333333333,
+          0.4,
+          0.4666666666666667,
+          0.5333333333333333,
+          0.6,
+          0.6666666666666666,
+          0.7333333333333333,
+          0.8,
+          0.8666666666666667,
+          0.9333333333333333,
+          1.0
+        ],
+        "interpolation": "Clamp mu to[0,1], linearly interpolate adjacent values at mu*15; energy_scale=1/E.",
+        "ggx_glass_E": [
+          0.9987404500542209,
+          0.9994722532029853,
+          0.9998986522414091,
+          0.9999628548262965,
+          0.9999822374131133,
+          0.9999900387066032,
+          0.9999935487064522,
+          0.9999954387063708,
+          0.9999967887063126,
+          0.9999975987062777,
+          0.9999981387062544,
+          0.9999984087062428,
+          0.9999989487062196,
+          0.9999989200000465,
+          0.9999989487062196,
+          0.9999992187062079
+        ],
+        "ggx_glass_inv_E": [
+          0.9987263813486521,
+          0.9993282687350908,
+          0.9998393787130888,
+          0.9999289900030568,
+          0.9999597700017318,
+          0.9999735687073121,
+          0.9999813700008019,
+          0.9999857187067891,
+          0.9999884187066729,
+          0.9999903087065916,
+          0.9999916300003603,
+          0.9999923251756329,
+          0.9999918371706895,
+          0.9999900557683462,
+          0.9999935774126252,
+          0.9999946000002324
+        ]
+      },
+      "sigma_per_source_unit": [
+        0.07399629280575055,
+        8.244923427255257,
+        8.244923427255257
+      ],
+      "authored_density_per_m": 54.96615219116211,
+      "absorption_color": [
+        0.9910252094268799,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.3,
+      "height_m": 0.66,
+      "sigma_per_m_rule": "sigma_per_source_unit / (0.5 * min(width_m,height_m))"
+    },
+    {
+      "asset": "GemPanel_Compact",
+      "material": "GemPanel_Compact_Ruby",
+      "node_graph": {
+        "nodes": [
+          {
+            "name": "Material Output",
+            "type": "ShaderNodeOutputMaterial",
+            "inputs": {
+              "Displacement": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Thickness": 0.0
+            }
+          },
+          {
+            "name": "Principled BSDF",
+            "type": "ShaderNodeBsdfPrincipled",
+            "inputs": {
+              "Base Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Metallic": 0.0,
+              "Roughness": 0.017999999225139618,
+              "IOR": 1.7660000324249268,
+              "Alpha": 1.0,
+              "Normal": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Weight": 0.0,
+              "Diffuse Roughness": 0.0,
+              "Subsurface Weight": 0.0,
+              "Subsurface Radius": [
+                1.0,
+                0.20000000298023224,
+                0.10000000149011612
+              ],
+              "Subsurface Scale": 0.05000000074505806,
+              "Subsurface IOR": 1.399999976158142,
+              "Subsurface Anisotropy": 0.0,
+              "Specular IOR Level": 0.5,
+              "Specular Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Anisotropic": 0.0,
+              "Anisotropic Rotation": 0.0,
+              "Tangent": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Transmission Weight": 1.0,
+              "Coat Weight": 0.0,
+              "Coat Roughness": 0.029999999329447746,
+              "Coat IOR": 1.5,
+              "Coat Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Coat Normal": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Sheen Weight": 0.0,
+              "Sheen Roughness": 0.5,
+              "Sheen Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Emission Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Emission Strength": 0.0,
+              "Thin Film Thickness": 0.0,
+              "Thin Film IOR": 1.3300000429153442
+            }
+          },
+          {
+            "name": "Volume Absorption",
+            "type": "ShaderNodeVolumeAbsorption",
+            "inputs": {
+              "Color": [
+                0.9910252094268799,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "Density": 54.96615219116211,
+              "Weight": 0.0
+            }
+          }
+        ],
+        "links": [
+          [
+            "Principled BSDF",
+            "BSDF",
+            "Material Output",
+            "Surface"
+          ],
+          [
+            "Volume Absorption",
+            "Volume",
+            "Material Output",
+            "Volume"
+          ]
+        ]
+      },
+      "ior": 1.7660000324249268,
+      "base_color_linear_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "roughness": 0.017999999225139618,
+      "transmission": 1.0,
+      "ggx_multiscatter": {
+        "source": "https://raw.githubusercontent.com/blender/blender/v5.0.1/intern/cycles/scene/shader.tables",
+        "source_sha256": "fbde5fea5750eb32e2a638b74b97ef6a39eed29283b2f46eb139893ca3af5175",
+        "copyright": "2011-2022 Blender Foundation",
+        "license": "Apache-2.0",
+        "modification": "Bilinearly sliced the original 16-cube at authored roughness and IOR; retained 16 original mu stations.",
+        "roughness": 0.017999999225139618,
+        "ior": 1.7660000324249268,
+        "mu": [
+          0.0,
+          0.06666666666666667,
+          0.13333333333333333,
+          0.2,
+          0.26666666666666666,
+          0.3333333333333333,
+          0.4,
+          0.4666666666666667,
+          0.5333333333333333,
+          0.6,
+          0.6666666666666666,
+          0.7333333333333333,
+          0.8,
+          0.8666666666666667,
+          0.9333333333333333,
+          1.0
+        ],
+        "interpolation": "Clamp mu to[0,1], linearly interpolate adjacent values at mu*15; energy_scale=1/E.",
+        "ggx_glass_E": [
+          0.9987404500542209,
+          0.9994722532029853,
+          0.9998986522414091,
+          0.9999628548262965,
+          0.9999822374131133,
+          0.9999900387066032,
+          0.9999935487064522,
+          0.9999954387063708,
+          0.9999967887063126,
+          0.9999975987062777,
+          0.9999981387062544,
+          0.9999984087062428,
+          0.9999989487062196,
+          0.9999989200000465,
+          0.9999989487062196,
+          0.9999992187062079
+        ],
+        "ggx_glass_inv_E": [
+          0.9987263813486521,
+          0.9993282687350908,
+          0.9998393787130888,
+          0.9999289900030568,
+          0.9999597700017318,
+          0.9999735687073121,
+          0.9999813700008019,
+          0.9999857187067891,
+          0.9999884187066729,
+          0.9999903087065916,
+          0.9999916300003603,
+          0.9999923251756329,
+          0.9999918371706895,
+          0.9999900557683462,
+          0.9999935774126252,
+          0.9999946000002324
+        ]
+      },
+      "sigma_per_source_unit": [
+        0.07399629280575055,
+        8.244923427255257,
+        8.244923427255257
+      ],
+      "authored_density_per_m": 54.96615219116211,
+      "absorption_color": [
+        0.9910252094268799,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.4,
+      "height_m": 0.3,
+      "sigma_per_m_rule": "sigma_per_source_unit / (0.5 * min(width_m,height_m))"
+    },
+    {
+      "asset": "GemPanel_Strip",
+      "material": "GemPanel_Strip_Ruby",
+      "node_graph": {
+        "nodes": [
+          {
+            "name": "Material Output",
+            "type": "ShaderNodeOutputMaterial",
+            "inputs": {
+              "Displacement": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Thickness": 0.0
+            }
+          },
+          {
+            "name": "Principled BSDF",
+            "type": "ShaderNodeBsdfPrincipled",
+            "inputs": {
+              "Base Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Metallic": 0.0,
+              "Roughness": 0.017999999225139618,
+              "IOR": 1.7660000324249268,
+              "Alpha": 1.0,
+              "Normal": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Weight": 0.0,
+              "Diffuse Roughness": 0.0,
+              "Subsurface Weight": 0.0,
+              "Subsurface Radius": [
+                1.0,
+                0.20000000298023224,
+                0.10000000149011612
+              ],
+              "Subsurface Scale": 0.05000000074505806,
+              "Subsurface IOR": 1.399999976158142,
+              "Subsurface Anisotropy": 0.0,
+              "Specular IOR Level": 0.5,
+              "Specular Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Anisotropic": 0.0,
+              "Anisotropic Rotation": 0.0,
+              "Tangent": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Transmission Weight": 1.0,
+              "Coat Weight": 0.0,
+              "Coat Roughness": 0.029999999329447746,
+              "Coat IOR": 1.5,
+              "Coat Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Coat Normal": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "Sheen Weight": 0.0,
+              "Sheen Roughness": 0.5,
+              "Sheen Tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Emission Color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+              "Emission Strength": 0.0,
+              "Thin Film Thickness": 0.0,
+              "Thin Film IOR": 1.3300000429153442
+            }
+          },
+          {
+            "name": "Volume Absorption",
+            "type": "ShaderNodeVolumeAbsorption",
+            "inputs": {
+              "Color": [
+                0.9910252094268799,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "Density": 137.41539001464844,
+              "Weight": 0.0
+            }
+          }
+        ],
+        "links": [
+          [
+            "Principled BSDF",
+            "BSDF",
+            "Material Output",
+            "Surface"
+          ],
+          [
+            "Volume Absorption",
+            "Volume",
+            "Material Output",
+            "Volume"
+          ]
+        ]
+      },
+      "ior": 1.7660000324249268,
+      "base_color_linear_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "roughness": 0.017999999225139618,
+      "transmission": 1.0,
+      "ggx_multiscatter": {
+        "source": "https://raw.githubusercontent.com/blender/blender/v5.0.1/intern/cycles/scene/shader.tables",
+        "source_sha256": "fbde5fea5750eb32e2a638b74b97ef6a39eed29283b2f46eb139893ca3af5175",
+        "copyright": "2011-2022 Blender Foundation",
+        "license": "Apache-2.0",
+        "modification": "Bilinearly sliced the original 16-cube at authored roughness and IOR; retained 16 original mu stations.",
+        "roughness": 0.017999999225139618,
+        "ior": 1.7660000324249268,
+        "mu": [
+          0.0,
+          0.06666666666666667,
+          0.13333333333333333,
+          0.2,
+          0.26666666666666666,
+          0.3333333333333333,
+          0.4,
+          0.4666666666666667,
+          0.5333333333333333,
+          0.6,
+          0.6666666666666666,
+          0.7333333333333333,
+          0.8,
+          0.8666666666666667,
+          0.9333333333333333,
+          1.0
+        ],
+        "interpolation": "Clamp mu to[0,1], linearly interpolate adjacent values at mu*15; energy_scale=1/E.",
+        "ggx_glass_E": [
+          0.9987404500542209,
+          0.9994722532029853,
+          0.9998986522414091,
+          0.9999628548262965,
+          0.9999822374131133,
+          0.9999900387066032,
+          0.9999935487064522,
+          0.9999954387063708,
+          0.9999967887063126,
+          0.9999975987062777,
+          0.9999981387062544,
+          0.9999984087062428,
+          0.9999989487062196,
+          0.9999989200000465,
+          0.9999989487062196,
+          0.9999992187062079
+        ],
+        "ggx_glass_inv_E": [
+          0.9987263813486521,
+          0.9993282687350908,
+          0.9998393787130888,
+          0.9999289900030568,
+          0.9999597700017318,
+          0.9999735687073121,
+          0.9999813700008019,
+          0.9999857187067891,
+          0.9999884187066729,
+          0.9999903087065916,
+          0.9999916300003603,
+          0.9999923251756329,
+          0.9999918371706895,
+          0.9999900557683462,
+          0.9999935774126252,
+          0.9999946000002324
+        ]
+      },
+      "sigma_per_source_unit": [
+        0.07399629280575055,
+        8.244923427255257,
+        8.244923427255257
+      ],
+      "authored_density_per_m": 137.41539001464844,
+      "absorption_color": [
+        0.9910252094268799,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "width_m": 0.96,
+      "height_m": 0.12,
+      "sigma_per_m_rule": "sigma_per_source_unit / (0.5 * min(width_m,height_m))"
+    }
+  ],
+  "lights": [
+    {
+      "name": "Key_Warm_Strip",
+      "type": "AREA",
+      "shape": "RECTANGLE",
+      "position_m": [
+        -1.0,
+        -0.800000011920929,
+        2.200000047683716
+      ],
+      "axis_u": [
+        0.6246949434280396,
+        -0.7808688879013062,
+        9.701866332534337e-08
+      ],
+      "axis_v": [
+        0.6666834950447083,
+        0.5333467125892639,
+        0.5206480622291565
+      ],
+      "emission_normal": [
+        0.40655794739723206,
+        0.3252461552619934,
+        -0.8537713885307312
+      ],
+      "size_m": [
+        2.799999952316284,
+        0.30000001192092896
+      ],
+      "power_watts": 210.0,
+      "color_linear_rgb": [
+        1.0,
+        0.9399999976158142,
+        0.8600000143051147
+      ],
+      "radiance_watts_per_sr_m2_rgb": [
+        79.5774697390194,
+        74.80282136495077,
+        68.43662511392152
+      ],
+      "normalize": true,
+      "spread_radians": 3.1415927410125732
+    },
+    {
+      "name": "Fill_Cool_Card",
+      "type": "AREA",
+      "shape": "RECTANGLE",
+      "position_m": [
+        1.399999976158142,
+        0.30000001192092896,
+        1.7999999523162842
+      ],
+      "axis_u": [
+        -0.2095291018486023,
+        0.9778023958206177,
+        -3.792856517748078e-08
+      ],
+      "axis_v": [
+        -0.7478879690170288,
+        -0.16026169061660767,
+        0.6441892385482788
+      ],
+      "emission_normal": [
+        -0.6298897862434387,
+        -0.13497641682624817,
+        -0.7648661732673645
+      ],
+      "size_m": [
+        0.44999998807907104,
+        2.0
+      ],
+      "power_watts": 130.0,
+      "color_linear_rgb": [
+        0.800000011920929,
+        0.8899999856948853,
+        1.0
+      ],
+      "radiance_watts_per_sr_m2_rgb": [
+        36.782477259298076,
+        40.920504683484126,
+        45.978095888995576
+      ],
+      "normalize": true,
+      "spread_radians": 3.1415927410125732
+    },
+    {
+      "name": "Rim_White_Strip",
+      "type": "AREA",
+      "shape": "RECTANGLE",
+      "position_m": [
+        -0.10000000149011612,
+        1.399999976158142,
+        1.2999999523162842
+      ],
+      "axis_u": [
+        -0.9974586963653564,
+        -0.0712471529841423,
+        8.24976709168368e-08
+      ],
+      "axis_v": [
+        0.046299055218696594,
+        -0.6481848955154419,
+        0.7600741386413574
+      ],
+      "emission_normal": [
+        0.054153069853782654,
+        -0.7581425905227661,
+        -0.6498363614082336
+      ],
+      "size_m": [
+        2.200000047683716,
+        0.11999999731779099
+      ],
+      "power_watts": 180.0,
+      "color_linear_rgb": [
+        1.0,
+        0.9800000190734863,
+        0.9399999976158142
+      ],
+      "radiance_watts_per_sr_m2_rgb": [
+        217.02946799958426,
+        212.68888277910116,
+        204.00769940217063
+      ],
+      "normalize": true,
+      "spread_radians": 3.1415927410125732
+    }
+  ],
+  "world": {
+    "color_linear_rgb": [
+      0.14000000059604645,
+      0.17000000178813934,
+      0.2199999988079071
+    ],
+    "strength": 0.3199999928474426
+  },
+  "camera": {
+    "name": "Camera_GemPanels",
+    "type": "ORTHO",
+    "position_m": [
+      1.2000000476837158,
+      -2.25,
+      2.75
+    ],
+    "axis_right": [
+      0.877154529094696,
+      0.48020824790000916,
+      -5.984918338697298e-09
+    ],
+    "axis_up": [
+      -0.34455910325050354,
+      0.6293760538101196,
+      0.6965377330780029
+    ],
+    "view_direction": [
+      -0.33448317646980286,
+      0.610971212387085,
+      -0.7175201773643494
+    ],
+    "ortho_scale_m": 2.200000047683716,
+    "lens_mm": 52.0,
+    "resolution": [
+      1400,
+      1100
+    ]
+  },
+  "ground": {
+    "point_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "normal": [
+      0,
+      0,
+      1
+    ],
+    "base_color_linear_rgb": [
+      0.04500000178813934,
+      0.054999999701976776,
+      0.07000000029802322
+    ],
+    "roughness": 0.3799999952316284
+  },
+  "view": {
+    "transform": "AgX",
+    "look": "None",
+    "exposure_stops": 0.0,
+    "gamma": 1.0,
+    "display": "sRGB",
+    "lut": {
+      "file": "GemPanels_AgX.bin",
+      "edge": 57,
+      "channels": 4,
+      "format": "little-endian float32 RGBA",
+      "order": "RGBA vec4; red/x fastest, green/y next, blue/z slowest; index=(blue*edge+green)*edge+red; alpha=1",
+      "input": "Apply the input matrix to scene-linear Rec.709, then log2 and scale/offset before tetrahedral interpolation.",
+      "domain_log2": [
+        -12.473930301824879,
+        12.526067948175244
+      ],
+      "input_matrix_columns": [
+        [
+          0.5593711333100773,
+          0.07622070548350629,
+          0.06552671177877017
+        ],
+        [
+          0.3047833466230091,
+          0.7879717701028462,
+          0.1645467546037241
+        ],
+        [
+          0.13584556048047705,
+          0.13580746617472153,
+          0.7699265016503745
+        ]
+      ],
+      "log_minimum": 1.17549435e-38,
+      "log_scale": 0.0400000028,
+      "log_offset": 0.498957247,
+      "interpolation": "tetrahedral",
+      "post_lut_power": 2.4,
+      "display_conversion": {
+        "breakpoint": 0.00303993467,
+        "slope": 12.9232101,
+        "scale": 1.05499995,
+        "offset": 0.0549999997,
+        "power": 0.416666657
+      },
+      "output": "LUT values require post_lut_power and display_conversion to obtain display-encoded sRGB.",
+      "sample": "Use the complete exported OCIO operation chain; this is Blender's original LUT, not a sampled copy of the whole display transform.",
+      "reference_shader": "GemPanels_AgX_reference.glsl",
+      "source_config_sha256": "6a3ebdc460f052419c87c3ecba049c2ee578e19494995ac20fd4c99286c63998",
+      "sha256": "b780d1edd724ede4098c6c0ead6d171c6c10cbea8e07062b4801d48352761c29",
+      "black_display_rgb": [
+        1.0810547039326259e-15,
+        0.0,
+        2.1087148140922635e-13
+      ],
+      "reference_samples": [
+        {
+          "linear": [
+            0.18,
+            0.18,
+            0.18
+          ],
+          "display": [
+            0.4613202214241028,
+            0.46131837368011475,
+            0.4613545536994934
+          ]
+        },
+        {
+          "linear": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "display": [
+            0.770958423614502,
+            0.7709575295448303,
+            0.7709797024726868
+          ]
+        },
+        {
+          "linear": [
+            10.0,
+            0.01,
+            0.01
+          ],
+          "display": [
+            1.0000174045562744,
+            0.7448593378067017,
+            0.7103371024131775
+          ]
+        },
+        {
+          "linear": [
+            0.01,
+            10.0,
+            0.01
+          ],
+          "display": [
+            0.8381621241569519,
+            0.9791019558906555,
+            0.7995181083679199
+          ]
+        },
+        {
+          "linear": [
+            0.01,
+            0.01,
+            10.0
+          ],
+          "display": [
+            0.7026638388633728,
+            0.7669942378997803,
+            1.0000174045562744
+          ]
+        }
+      ]
+    }
+  },
+  "cycles": {
+    "max_bounces": 16,
+    "transmission_bounces": 12,
+    "glossy_bounces": 12,
+    "samples": 48,
+    "use_denoising": true
+  },
+  "limitations": "A real-time renderer must implement the dielectric/volume transport, studio and view transform. This export does not establish Cycles pixel parity."
+}

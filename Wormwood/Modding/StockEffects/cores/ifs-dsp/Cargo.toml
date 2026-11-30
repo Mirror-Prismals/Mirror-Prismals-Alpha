@@ -1,0 +1,12 @@
+[package]
+license = "Apache-2.0"
+authors = ["Mirror-Prismals"]
+name = "ifs-dsp"
+version = "0.1.0"
+edition = "2021"
+description = "Sample-by-sample interference feedback synthesis DSP"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

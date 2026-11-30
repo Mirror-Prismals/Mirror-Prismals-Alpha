@@ -1,0 +1,639 @@
+{
+  "system": "WorkstationPanelSystem",
+  "layer": 4,
+  "functions": {
+    "Load": {
+      "calls": []
+    },
+    "View": {
+      "calls": [
+        "GraphicsConnectionSystem.SetView",
+        "TheatreSystem.Mesh",
+        "AppearanceSystem.View",
+        "AudioRayVisualizerSystem.Frame"
+      ]
+    },
+    "Release": {
+      "calls": []
+    },
+    "Suspend": {
+      "calls": []
+    }
+  },
+  "init_steps": [],
+  "intent": {
+    "schema_version": 1,
+    "behaviors": [
+      {
+        "id": "blank_gem_panel_appearance",
+        "description": "Present four resizable 3D Origami gem panels with authored decorative transport buttons on top and three fader/stereo-meter pairs below. Keep GLB component geometry and materials; controls have no input or audio functionality. Embedded SSLE-style decorative browser/settings text uses the original font with three internal microfracture layers.",
+        "retention": "experimental",
+        "selection": "Explicit workstation scene. The requested replacement retires the fixed model composition and CPU vertex-color studio approximation; Origami controls the physical cut and dedicated native optical shaders render it. Author revision November 14, 2026: retire the third right-panel page and its numbered selector. Move SETTINGS, LOAD, SAVE and ORIGAMI to buttons in the second page option grid. Preserve Settings and Origami actions; Load and Save remain existing placeholders. Redirect legacy page index 2 to index 1. Retain persistent baked artwork and shared presentation/hit geometry.",
+        "implements": [
+          "Load",
+          "View",
+          "Release"
+        ],
+        "sources": [
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "Workstation/GemMesh.rs",
+          "Workstation/PanelLayout.rs",
+          "Workstation/PanelLayoutCore.rs",
+          "Workstation/FloorLight.rs",
+          "Workstation/DeferredFloor.rs",
+          "Workstation/PanelScene.txt",
+          "Art/AudioWorkstation/GemPanels/GemPanels_runtime.json",
+          "Render/Workstation.rs",
+          "Procedures/Shaders/workstation.shared.glsl",
+          "Procedures/Shaders/workstation_abi.txt",
+          "BuildSupport/Blender/prepare_gem_panels.py",
+          "BuildSupport/Blender/render_workstation_reference.py",
+          "Workstation/DecorativeControls.rs",
+          "Art/AudioWorkstation/DecorativeControls/controls.json",
+          "BuildSupport/Blender/export_workstation_controls.py",
+          "Workstation/Engraving.rs",
+          "BuildSupport/Blender/make_laser_engraving.py",
+          "Art/AudioWorkstation/LaserEngraving/engraving.json",
+          "Host/WorkstationPerformanceTests.rs",
+          "Host/Host.rs",
+          "BaseSystem/LayerOne/GraphicsConnectionSystem.rs",
+          "Workstation/RubyResponsePlan.rs",
+          "Workstation/RubyResponseShader.rs",
+          "Render/webgpu.rs",
+          "BuildSupport/Workstation/release_approved_ruby.py",
+          "BuildSupport/Workstation/release_ruby_transport.py",
+          "BuildSupport/Workstation/export_ruby_motion.rs",
+          "Workstation/Lightbox.rs",
+          "Workstation/CameraBackdrop.rs"
+        ],
+        "checks": [
+          {
+            "id": "real_meshes_and_ruby",
+            "kind": "behavior",
+            "expectation": "Strip/top, Broad/bottom, Tall/left and Compact/right inherit Origami opening-order corner ownership, fixed-top default, adaptive sizes and original slide/tap motion. Resizing re-evaluates the authored 26-plane cut. Dedicated WebGPU, Vulkan and OpenGL/GLES shaders evaluate Fresnel, refraction, internal reflections, RGB volume extinction, GGX and exported Blender studio lighting. The exact native AgX transform is retained. Vertex-color material approximation is retired. Bounded integration, approximate floor lighting and absent focused caustics must remain explicit until addressed. The user-approved fast WebGPU appearance reuses ruby response maps and resolves exterior reflection/refraction rays directly against studio lights and the floor; inter-object exterior occlusion is omitted. Primary scene visibility remains geometric. The requested sharper WebGPU text uses the actual screen sample and first refracted engraving segment; later internally reflected text is omitted, while the 128-square panel and 64-square control caches contain glass transport only. Translation and light/label changes reuse intrinsic paths, with current lighting resolved before every draw; shape, scale and material changes invalidate them. Other native backends retain the full scene reference. The requested desktop full-view expansion now extends the gem face at the normal panel cut thickness rather than increasing bevels with the fullscreen minor axis. Content safe rectangles, engraved text and plugin mounts share that bounded cut.",
+            "procedure": "Run focused workstation tests for source rectangles/order, expansion, shape normals/manifold geometry and real asset/optical-frame consistency. Validate every shader frontend, render each backend, compare captured optical frame against the matching Blender reference and measure performance. Test portrait/landscape and touch controls on the phone before claiming device appearance verified. For the approved WebGPU path, compare the generated native response output against the accepted omit-exterior-occlusion preview, verify default selection and motion invalidation, and report warm versus rebuilding GPU cost separately. WORMWOOD_RUBY_RESPONSE=0 retains the comparison path. For the live-text revision, compare the production preview to the validated diagnostic, check held-cache motion and changed lights against fresh baking, review localized floating-point edge differences and sharp labels, and measure the native app against the installed approved build including bake and lighting-resolve time."
+          },
+          {
+            "id": "native_submission",
+            "kind": "declared_calls",
+            "expectation": "Panel geometry goes through the registered graphics connection.",
+            "targets": [
+              "GraphicsConnectionSystem.SetView"
+            ]
+          },
+          {
+            "id": "origami_geometry",
+            "kind": "behavior",
+            "expectation": "Corner ownership persists through close, changes with reopening order, and is shared by geometry and mobile rim hit-testing. Logical points determine the source 18-point inset; physical framebuffer size determines optical sampling. Full-size and overview layouts use the same 3D cut. In overview, left/right inner slide endpoints follow the centered design canvas, while opening widens each panel outward to fill the margin and meet the full-width bottom panel at the window edge; explicit overview hiding moves retracted side rims to the outer screen edges. Explicit origami/fixed_top View fields carry the selected right-panel mode, defaulting to the existing Fixed Top geometry when omitted.",
+            "procedure": "Run the PanelLayout and PanelMotion source-reference cases; visually exercise different opening orders, close/reopen, expansion, resize, overview and swaps."
+          },
+          {
+            "id": "decorative_control_placement",
+            "kind": "behavior",
+            "expectation": "Transport order is rewind, stop, record, play on the top table. Each bottom strip has the meter left of the fader. All models fit uniformly and follow Origami motion in portrait, landscape, overview and swapped layouts; the four top controls receive managed pressure from AudioWorkstationSystem, which owns their actions. After final furniture assembly, pressure moves actual authored pose X/Z (Cardinal lateral travel plus inward depth) and final instance bounds; row13/14 stays the conservative top AABB. Retained RGB is unchanged while depth follows the captured/current pose; the former overwritten pressure metadata is retired. Bottom specimens retain their existing behavior.",
+            "procedure": "Run workstation_decorative_controls_follow_panel_tables_without_stretching, inspect the authored asset source hashes, and review native captures from all three backends. Exercise panel slides on the phone before claiming device appearance verified."
+          },
+          {
+            "id": "embedded_ssle_specimen",
+            "kind": "behavior",
+            "expectation": "Browser specimens on the left and settings on the right use original font sizing, remain fully inside the moving/resizing panel halfspaces, and are seen through refracted glass with no 2D overlay or functional controls. Native density slices approximate the actual Blender fracture meshes; no Cycles parity claim. Match the requested fine-grained appearance with a narrow primary stroke, stable fracture variation and faint depth layers; retain panel layout, original font advances, text sizes/baselines and transport models. The requested lighter engraving uses a0.008em inward outline inset and a finer96-cell fracture lattice; immutable mip-filtered density fields accelerate the interior-ray sampling. Author-approved November 12 presentation update: the left browser displays uppercase bright bold engraved labels. Right page selectors match the 43.2-pixel mini switch height, and selectors and switches share bright bold labels above their baked gems. Author revision November 14: SETTINGS, LOAD, SAVE and ORIGAMI use persistent ruby buttons in the second right-page option grid; the third right page and its selector are retired. These display changes do not change source names, search queries, document text or audio behavior.",
+            "procedure": "Run make_laser_engraving.py authoring containment checks and workstation_ssle_stays_inside_animated_panels. Render all native backends and review normal-size text appearance. Inspect the saved Blender mesh and editable sources. Compare the current capture with the user-provided style reference; verify original font advances, sizes and example baselines are unchanged, and review the deliberately lighter outlines. Check the baked density hash/packing and capture both logical and Retina drawable sizes; report rendering cost rather than assuming higher resolution is free. Check numbered selector hit regions and uppercase browser packets; Run keyboard_toggle, consolidated_settings_tests, origami_control and workstation_right_panel_two_pages_keep_settings_and_origami_actions. Visually inspect both right pages and the left search browser in the baked renderer."
+          },
+          {
+            "id": "numeric_optical_transport",
+            "kind": "behavior",
+            "expectation": "Native numeric optical rows and the retained JSON SetView adapter produce the same finite frame bits and rendered pixels. The registered route, prepared Entity, active Audicle, circuit breaker, capture and redraw behavior remain enforced.",
+            "procedure": "Run workstation_numeric_view tests and the explicit workstation_packet_transport_benchmark; compare frozen baseline/candidate deterministic bubble-note captures and fixed-input workstation benchmarks on WebGPU, Vulkan and OpenGL with BuildSupport/benchmark_runtime_paths.py. Report CPU update wall time separately from actual GPU timestamps; no art, shader, resolution or optical-budget changes are part of this transport optimization."
+          },
+          {
+            "id": "editable_studio_emitters",
+            "kind": "behavior",
+            "expectation": "Validated lightbox values transform the three actual area emitters before floor visibility and retained lighting are resolved; the default rig orbits only the cool fill away from the right ruby. Gem materials, exposure, sample budgets and optical shaders remain unchanged.",
+            "procedure": "Run lightbox tests for default fill placement, basis/distance preservation, finite bounds, radiance disable and retained lighting invalidation. Manually verify glare movement and cancellation on native WebGPU."
+          }
+        ]
+      },
+      {
+        "id": "edison_socket_demo",
+        "description": "Present upright authored Edison sockets in the selected desktop track's bottom insert row with adjacent page/track navigation, Cardinal face scale and vertical centering. Instrument first, ordered effects after it; native editor visibility controls the connected plug silhouette. Release toggles editors, drag reorders effects with a marker, Delete removes the selected insert, and continuous scrolling clips inserts beside navigation.",
+        "retention": "experimental",
+        "selection": "User explicitly requested Cardinal placement/functionality and clarified that the old painter's angle was only a 2D depth illusion. Retire the baked 20/-25 degree presentation tilt, fake extrusion spacing, shrinking face fit, open-only press action, whole-slot scrolling and invented empty socket. Preserve the approved 56 mm rounded cube, 34 mm plug, cavities, mating origin and immutable meshes. The mixer specimens remain on a separate page; hosting is excluded from mobile. Native catalog-menu loading remains; legacy browser drag-loading is not claimed.",
+        "implements": [
+          "Load",
+          "View",
+          "Release"
+        ],
+        "sources": [
+          "Workstation/EdisonDemo.rs",
+          "Art/AudioWorkstation/EdisonHardware/make_edison_hardware.py",
+          "Art/AudioWorkstation/EdisonHardware/runtime.json",
+          "BuildSupport/Blender/export_edison_demo.py",
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "Render/Workstation.rs",
+          "Procedures/Shaders/workstation.shared.glsl",
+          "Workstation/PluginInserts.rs",
+          "Art/AudioWorkstation/EdisonHardware/connected.json"
+        ],
+        "checks": [
+          {
+            "id": "rounded_socket_and_demo_placement",
+            "kind": "behavior",
+            "expectation": "The approved 56 mm socket and 34 mm plug retain their geometry and cavity fit without presentation tilt. The selected-track row follows Cardinal face scale, vertical centering and instrument/effect ordering. Page/track arrows share draw/pick bounds. Release toggles editors; release outside cancels. Drag changes effect order only, and insert Delete cannot delete a clip or note. Continuous scrolling is clipped beside navigation. Plug visibility follows native close without moving sockets. Hidden controls do not receive clicks; mobile has no plugin interaction.",
+            "procedure": "Generate the Blender model and runtime packet, inspect the preview and original slot alignment, compile native shaders/Rust, and playtest open/closed, expanded, swapped, portrait and landscape panel layouts on Mac and mobile. Compilation and model-authoring checks alone do not establish native appearance."
+          }
+        ]
+      },
+      {
+        "id": "input_monitor_appearance",
+        "description": "Show the existing authored traffic-light model beside actual ordered Audio/MIDI tracks in the central timeline's right 57 px gutter. Preserve CC row spacing without a signal, follow scrolling and consider at most 32 fully visible 64 px rows. Real tracks display Off/red as appearance only; null or empty timelines clear signals. Explicit monitor_preview retains the separate three-state example. No monitor clicks, state changes or audio routing are added. Author revision November 14, 2026: the right panel second page INPUT ON/OFF toggle controls lane traffic-light visibility, initially off for each session. Hidden lights emit no lane poses and cannot receive lamp clicks. Showing lights preserves each track's existing Off/Auto/In mode; the visibility toggle does not alter audio routing or recording. The existing 57 px gutter remains reserved.",
+        "retention": "experimental",
+        "selection": "Explicit workstation scene using input.timeline. The user requested visual integration only and rejected the earlier bottom-mixer placement. Retire that placement and normal-scene fixed preview tracks in favor of actual timeline rows; keep the old preview behind explicit monitor_preview. Actual-track WebGPU/Vulkan/OpenGL captures were visually reviewed; 72 focused tests passed. Evidence: output/checks/input-monitor-20261030-060431/visual-review.json. Shared source changes stopped the final fingerprint guard before packaging; full-checkout and phone validation are not claimed.",
+        "implements": [
+          "Load",
+          "View",
+          "Release"
+        ],
+        "sources": [
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "Workstation/InputMonitor.rs",
+          "Workstation/TrackIo.rs",
+          "Workstation/TrackIoScene.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "Workstation/Arrangement.rs",
+          "Workstation/DecorativeControls.rs",
+          "Render/Workstation.rs",
+          "Procedures/Shaders/workstation.shared.glsl",
+          "Procedures/Shaders/workstation_abi.txt",
+          "BuildSupport/Blender/export_input_monitor.py",
+          "BuildSupport/Blender/validate_input_monitor.py",
+          "Art/AudioWorkstation/InputMonitor/runtime.json",
+          "Art/AudioWorkstation/InputMonitor/README.txt",
+          "BuildSupport/macOS/build_app.py",
+          "BuildSupport/iOS/build_ios.py",
+          "Workstation/CcComp.rs",
+          "Render/WorkstationControls.m"
+        ],
+        "checks": [
+          {
+            "id": "authored_traffic_light_geometry",
+            "kind": "behavior",
+            "expectation": "Keep all 128450 authored triangles, normals, three exclusive emitting palettes, emission strength and authored metal/coat parameters. Upload one shared geometry packet per native session; frame updates contain poses, palette addresses and separate monitor bounds/clip. The existing ten controls and engraved text retain their addresses. Use uniform front-facing model geometry without claiming to reproduce Cardinal's sheared 2D projection. Native direct-light GGX remains an approximation of the Blender studio.",
+            "procedure": "Run export_input_monitor.py to check identical GLB geometry and semantic palette mapping. Run workstation_input_monitor_preserves_geometry_and_exclusive_lamp_palettes. Compile shader frontends and inspect actual WebGPU, Vulkan and OpenGL captures; source inspection alone does not verify GPU rendering."
+          },
+          {
+            "id": "traffic_light_strip_placement",
+            "kind": "behavior",
+            "expectation": "Actual ordered Audio/MIDI tracks use the right 57 px gutter shared with Arrangement.clip_body; CC rows keep their spacing without a light. Scrolling considers at most 32 complete 64 px rows below the 32 px ruler. Every real signal uses Off/red as appearance only; null or empty timelines clear signals. Live poses occupy engraving::BASE+368 through +432 exclusive, with header247=[base,count,0,0] and shader IDs29..60. Preview poses226..231 require explicit monitor_preview. Group238/239 is preserved; Edison IDs13..28 and row12's legacy-plus-plugin count remain independent of live lane count. No monitor click or audio behavior is added. Author revision November 14, 2026: the right panel second page INPUT ON/OFF toggle controls lane traffic-light visibility, initially off for each session. Hidden lights emit no lane poses and cannot receive lamp clicks. Showing lights preserves each track's existing Off/Auto/In mode; the visibility toggle does not alter audio routing or recording. The existing 57 px gutter remains reserved.",
+            "procedure": "Run the focused monitor and arrangement checks for actual track ordering, CC gaps, scrolling, complete-row and 32-row bounds, null/empty clearing, shared clip/picking gutter, explicit preview behavior and preservation of unrelated headers. Inspect actual native timeline captures and verify local Mac package contains runtime.json/bin. Native MIDI/CC fixture captures passed scoped placement review on all three backends; focused tests cover scrolling/order/clearing. Evidence: output/checks/input-monitor-20261030-060431/visual-review.json. Shared source drift prevented the final guard and packaging. Earlier bottom-panel captures are not placement evidence. Phone appearance remains unverified until device testing. Run input_monitoring_toggle_tests, hidden_input_monitors_are_not_clickable_and_invalidate_presentation, and workstation_input_monitors_follow_document_lanes_and_clear_without_timeline. Verify second-page button and hidden/visible lane lights in the native application before claiming visual acceptance."
+          },
+          {
+            "id": "cc_rainbow_comp_display",
+            "kind": "behavior",
+            "expectation": "Ordinary CC curves show seven parallel ROYGBIV bands with smooth shape-preserving cubic display segments through the control points. Grouped CC curves use their single component color in both expanded and collapsed views; nearest-curve picking follows the displayed cubic and commits to the true CC owner. Stored points remain unchanged. MOD off retains linear playback; MOD on follows the displayed cubic. Display-only coincidence offsets never affect automation values. Curve drawing remains inexpensive unlit content without optical recalculation. The rainbow uses deep translucent layered strokes with soft edges. Expanded component lines use the complete ribbon width; collapsed components divide that width among their colors. Downward-facing chevrons above the control points replace square CC handles and remain grabbable without jumping the value.",
+            "procedure": "Run cc_comp and cc_editor tests. Visually check normal, red/orange and full seven-component curves in the native macOS arrangement at varied zoom and row height. Existing embedded native-overlay limitations require separate projection work."
+          }
+        ]
+      },
+      {
+        "id": "authored_floating_bubbles",
+        "description": "Present the authored BubbleNotes Short topology as duration-adapted closed 3D membranes, including source placement deformation, smooth normals and air/film/air optics. The field has no visible grid or backing panel. Runtime materials use uniform optical film thickness and no procedural texture/noise or painted rainbow.",
+        "retention": "experimental",
+        "selection": "AudioWorkstationSystem supplies a visible piano-roll field. Existing gem panels, controls and SSLE specimens retain their asset offsets and materials.",
+        "implements": [
+          "Load",
+          "View",
+          "Release"
+        ],
+        "sources": [
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "Workstation/BubbleNotes.rs",
+          "Workstation/BubbleNotesKernel.glsl",
+          "Workstation/PianoRollScene.rs",
+          "BuildSupport/Blender/export_bubble_notes.py",
+          "Art/AudioWorkstation/BubbleNotes/BubbleNotes_runtime.json",
+          "Render/Workstation.rs",
+          "Procedures/Shaders/workstation.shared.glsl",
+          "Procedures/Shaders/generate_workstation.py",
+          "Workstation/BUBBLE_PIANO_ROLL.txt"
+        ],
+        "checks": [
+          {
+            "id": "authored_duration_mesh",
+            "kind": "behavior",
+            "expectation": "Exported source descriptors reproduce original Short mesh vertices and both shape keys. Variable duration preserves the authored min(length*.46,height*.28) shoulder law. The same actual triangles provide hit geometry, and deformation normals follow the changed surface. Native tessellation and optical approximation are explicit, not claimed Cycles parity.",
+            "procedure": "Run exporter validation and bubble_notes tests. Compare native captures with the Blender source at original dimensions and short/long durations; inspect placement settling and fixed X coordinates."
+          },
+          {
+            "id": "texture_free_film",
+            "kind": "behavior",
+            "expectation": "Uniform film thickness drives angle-dependent interference with air inside, no bulk water refraction, emission, procedural texture or noise. Thin membranes participate in reflected/transmitted scene paths; direct-shadow omission is an explicit approximation.",
+            "procedure": "Compile generated frontends and inspect WebGPU/Vulkan/OpenGL captures. Verify notes appear floating between real panels with no visible grid; inspect alpha/reflections/selection and bounded performance. Phone appearance requires separate device review."
+          }
+        ]
+      },
+      {
+        "id": "spatial_audio_sphere_appearance",
+        "description": "Present up to64 source ellipsoids on the existing plain workstation background, using the supplied Swift sphere material and moving colored/cool lighting. The controller supplies audio-derived center, radii, color and clipping; no sphere analysis or mixer gesture runs in the render System.",
+        "retention": "experimental",
+        "selection": "Requested spatial audio visualization. Add independent opaque analytic ellipsoids without retiring or changing the existing gem panels, decorative controls, bubble-note membranes, floor or background lighting. Do not add visible hall geometry.",
+        "implements": [
+          "View"
+        ],
+        "sources": [
+          "Workstation/AudioSpheres.rs",
+          "Workstation/AudioSpheresKernel.glsl",
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "Procedures/Shaders/workstation.shared.glsl",
+          "Procedures/Shaders/generate_workstation.py",
+          "Procedures/Shaders/workstation_abi.txt"
+        ],
+        "checks": [
+          {
+            "id": "bounded_sphere_frame_packet",
+            "kind": "behavior",
+            "expectation": "Validate every instance before writing any frame rows. Up to64 sources occupy four rows each after BubbleNotes::DYNAMIC_END, with headers240..243. Null presentation clears stale spheres only. Existing background, asset addresses, bubble geometry and native buffer dimensions remain unchanged.",
+            "procedure": "Run audio_spheres focused tests for capacity, preserved neighboring rows, finite bounds, invalid input atomicity and clearing stale instances."
+          },
+          {
+            "id": "metallic_audio_ellipsoids",
+            "kind": "behavior",
+            "expectation": "All generated native frontends intersect exact analytic ellipsoids with gradient normals, clip to the controller field, and shade metalness0.9/roughness0.2 using GGX, white directional light and the Swift colored/cool omni orbits. Sphere-only lighting changes no background rows and casts no floor shadows. Constant environment, finite-radius light attenuation and absent general sphere reflections are explicit appearance approximations, not SceneKit parity.",
+            "procedure": "Regenerate shader frontends, validate GL/GLES/Vulkan/WGSL, inspect actual WebGPU/Vulkan/OpenGL captures of mono and wide stereo sources at several depths, and compare background pixels outside spheres against an empty frame. Inspect amplitude motion, grabbing, overlap and panel clipping. Measure performance; phone rendering needs separate device validation."
+          }
+        ]
+      },
+      {
+        "id": "user_panel_styles",
+        "description": "Load an explicitly selected versioned user panel package. Static GLB triangle meshes may be open or solid and retain UVs and lit or unlit materials. Authors choose stretch, contain or snapped target layouts; model content surfaces drive host content placement and interaction.",
+        "retention": "experimental",
+        "selection": "Explicit --style package or WORMWOOD_STYLE for a workstation session. Built-in gem remains the default and the only built-in panel style. User request supersedes the earlier proposed closed-shell/contain-only restrictions. Unsupported glTF features fail with diagnostics.",
+        "implements": [
+          "Load",
+          "View",
+          "Release"
+        ],
+        "sources": [
+          "Workstation/UserStyle.rs",
+          "Workstation/UserStyleGlb.rs",
+          "Workstation/UserStyleTests.rs",
+          "Workstation/UserStyleKernel.glsl",
+          "Workstation/StyleAuthoring.txt",
+          "Workstation/PanelLayout.rs",
+          "Workstation/PanelLayoutCore.rs",
+          "Workstation/DecorativeControls.rs",
+          "Workstation/Browser.rs",
+          "Workstation/Engraving.rs",
+          "Workstation/PluginInserts.rs",
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "Render/Workstation.rs",
+          "Platform/Desktop.rs",
+          "BuildSupport/Workstation/make_style_samples.py",
+          "BuildSupport/Workstation/validate_user_styles.py"
+        ],
+        "checks": [
+          {
+            "id": "imported_surface_and_resize",
+            "kind": "behavior",
+            "expectation": "Bound and validate package and GLB data before upload; preserve original triangles and UVs including zero-depth planes. Upload mesh data once, update poses during layout changes. Custom panels disable only their own analytic gem body. Rendering and host content use the same resolved surface; mesh face gestures exclude geometric holes. Explicit invalid imports fail without silently using gem. CPU hit tests do not evaluate shader alpha, so authors keep the content region opaque.",
+            "procedure": "Run user_style tests including malformed bounds/paths/GLB, transforms, fitted surfaces, holes and snap behavior. Run validate_user_styles.py, inspect provenance and packet flags, then visually review carved-metal, wood and flat-ui captures on WebGPU/Vulkan/OpenGL, portrait and contain/snap/stretch cases. Device compilation is not appearance evidence."
+          }
+        ]
+      },
+      {
+        "id": "user_style_shaders",
+        "description": "Compile bounded resource-free WGSL surface and background functions using Naga. Material UV/local position/fitted size/time are explicit inputs. User backgrounds are evaluated in the 3D scene, including rays through gems, without a ChucK VM or frame streaming.",
+        "retention": "experimental",
+        "selection": "A selected user package declares shader api 1. Colors are scene-linear and pass through the existing display transform. An unlit thin plane can present flat UI art. Surface alpha below 0.5 cuts out geometry; alpha blending and custom GPU displacement are outside this profile.",
+        "implements": [
+          "Load",
+          "View",
+          "Release"
+        ],
+        "sources": [
+          "Workstation/StyleShader.rs",
+          "Workstation/UserStyleKernel.glsl",
+          "Procedures/Shaders/workstation.shared.glsl",
+          "Procedures/Shaders/generate_workstation.py",
+          "Render/webgpu.rs",
+          "Render/opengl.rs",
+          "Render/ios_gl.rs",
+          "Render/vulkan.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "Workstation/StyleAuthoring.txt"
+        ],
+        "checks": [
+          {
+            "id": "portable_shader_and_lifecycle",
+            "kind": "behavior",
+            "expectation": "Validate required signatures, reject resources, entry points, loops and excessive expanded helper cost before device compilation. Generate GLSL/GLES libraries and runtime Vulkan SPIR-V through Naga; preserve the default native shaders when no user shader is selected. Animated styles advance on a layer-five Audicle and request redraw at a bounded 30Hz ceiling when otherwise idle. Static styles preserve retained-frame behavior. No compilation or file work runs in audio callbacks.",
+            "procedure": "Run style_shader tests, including actual combined workstation module and Vulkan SPIR-V. Compile generated native frontends and compare custom shader captures on all desktop backends. Verify time-dependent output, stationary static reuse, and clean release after failure. iOS device rendering remains independently unverified."
+          }
+        ]
+      },
+      {
+        "id": "document_track_gems_and_tape",
+        "retention": "experimental",
+        "description": "Present actual ordered document lanes as authored gem track handles, SSLE labels and magnetic tape clips. Preserve source mesh/material geometry, perforation pitch and clip elapsed-time extents; keep track editing in the application System. Author revision November 13, 2026: production clips use the approved brushed aluminum or brushed black aluminum artwork with perforations only along the top edge. The prior brown two-rail tape is retained as historical reference artwork, not a selectable production finish. Author revision November 14, 2026: magnified signed waveform columns blend into a rounded, shape-preserving cubic display contour without overshoot. Overview peak columns, source PCM, timing, colors and baked lighting remain unchanged. Author revision November 29, 2026: the default July theme uses classic minimal front/top/side faces for track handles while retaining the independent Thin/Fixed square preference. Handle faces are inset 20 logical pixels from the canvas left edge; shared drawing and picking retain the existing gap before clips. Other July artwork remains baked. The mixed default theme requires the production WebGPU compositor; legacy OpenGL/Vulkan and reference optics return an explicit unsupported-theme error.",
+        "selection": "WorkstationPanelSystem.View timeline object; null hides arrangement when the piano roll or spatial mix owns the open field. Up to32 fully visible rows and128 projected tapes, with overflow filtered consistently by the controller. The physical ruler marks elapsed time, and the playhead follows the supplied native transport time. Every lane has one unlabelled vertical handle. The former title/M/S/gain button layout is explicitly retired by the author; the session routing rack occupies right page one, mute belongs beside the bottom mixer faders, and arming uses the timeline visibility switch on right page two. Gain remains in the bottom panel or enabled track faders.",
+        "implements": [
+          "Load",
+          "View",
+          "Release"
+        ],
+        "sources": [
+          "Workstation/TimelineScene.rs",
+          "Platform/Desktop.rs",
+          "Render/mod.rs",
+          "Render/WorkstationRetainedContent.rs",
+          "Render/WorkstationPrerender.rs",
+          "Workstation/TimelineBarKernel.glsl",
+          "Workstation/Arrangement.rs",
+          "Workstation/TimelineKernel.glsl",
+          "Workstation/TimelineEngravingKernel.glsl",
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "Render/Workstation.rs",
+          "BuildSupport/Blender/export_timeline.py",
+          "BuildSupport/Workstation/validate_arrangement.py",
+          "Procedures/Shaders/workstation.shared.glsl",
+          "Procedures/Shaders/generate_workstation.py",
+          "Art/AudioWorkstation/Timeline/runtime.json",
+          "Workstation/ARRANGEMENT.txt",
+          "Render/ClipArt.rs",
+          "Render/WorkstationBaked.rs",
+          "Render/WorkstationBaked.wgsl",
+          "BuildSupport/Blender/bake_aluminum_clips.py",
+          "Workstation/TrackHandles.rs",
+          "Workstation/CardinalTheme.rs",
+          "Art/AudioWorkstation/CardinalThemes/July.json"
+        ],
+        "checks": [
+          {
+            "id": "authored_tape_and_gem_bounds",
+            "kind": "behavior",
+            "expectation": "Tape geometry stays uniformly scaled and tiled/cropped to duration, retaining original perforation phase when panning. No example waveform is presented as source data. Handles reuse the ruler optical cut and existing gem material, with no name or mix-control engraving. Document overlap order matches picking; selection does not lift an older tape above a later clip. Invalid packets cannot partially mutate presentation rows. Both aluminum finishes are persistent offline Blender artwork selected by the timeline header; selection and waveform overlays remain unlit. Changing finish must not change geometry, hit testing, phase, timing, or invoke optical work. Author revision November 17, 2026: Liquid Ink is a third finish. An immutable Blender carrier and reflection-response image shade the existing source waveform coverage; the carrier end caps use fixed-width image sampling. The display remains a sprite composition with no live optics, and finish changes preserve waveform data and hit geometry. Track identity is stored per document track and propagated through negative non-text label words to the baked handle and Liquid Ink carrier. Matrix labels and cells use contrast-adjusted shades of the same identity. Glazed-surface mask and fixed black/original/white responses exclude porcelain and waveform data; unassigned clips use the legacy global fallback. No live optics. Author revision November 29, 2026: the default July theme uses classic minimal front/top/side faces for track handles while retaining the independent Thin/Fixed square preference. Handle faces are inset 20 logical pixels from the canvas left edge; shared drawing and picking retain the existing gap before clips. Other July artwork remains baked. The mixed default theme requires the production WebGPU compositor; legacy OpenGL/Vulkan and reference optics return an explicit unsupported-theme error.",
+            "procedure": "Run timeline_scene tests for geometry packets, source hashes, projection, scrolling, CC controls, tape phase and overlapping selection height. Compile all generated shader frontends and inspect a native arrangement capture separately. Run clip_art and clip_finish tests; verify both finishes in the native WebGPU compositor. Run shifted_handle_tests, track_faces_use_shared_shifted_bounds_and_keep_the_clip_gap, monthly_gems_keep_july_as_the_default_with_classic_handles and monthly_and_mixed_elements_choose_independent_render_paths. Review the canonical native app for appearance and clicks."
+          },
+          {
+            "id": "live_timeline_navigation",
+            "kind": "behavior",
+            "expectation": "Pan and zoom update tape positions, track handles, ruler ticks and waveform windows in the current presented frame throughout the gesture. Retained rendering must not defer changed timeline content until pointer release or an idle frame. Playhead-only motion retains its independent live compositor path.",
+            "procedure": "Run retained content, zoom-bar and timeline scene regressions. In the native WebGPU workstation drag the zoom bar horizontally and vertically with clips present, including while panels move; check continuous alignment and responsiveness. Native gesture appearance and frame rate require separate observation."
+          },
+          {
+            "id": "native_arrangement_appearance",
+            "kind": "behavior",
+            "expectation": "The actual scene visibly contains unlabelled 13 px vertical gem handles spanning each lane, with a 12 px lane inset and no left-side track name, mute, solo or gain controls, the authored tape silhouettes and a physical elapsed-time ruler. Switching editor views clears those instances; phone aspect ratios and panel movement retain aligned hit targets.",
+            "procedure": "Run --check-arrangement BACKEND for each backend being verified. Review saved captures visually, then exercise browser creation, handle reorder, clip movement and editor transitions. A structural inspector, test pass or successful process does not establish appearance or audio."
+          },
+          {
+            "id": "clip_local_midi_bubble_preview",
+            "kind": "behavior",
+            "expectation": "Production macOS baked WebGPU timeline MIDI clips show the existing translucent bubble artwork at each note onset and duration. Each clip independently fits its own pitch range, including tuning and bend endpoints; a single pitch occupies the full available preview height and wide ranges retain a minimum body thickness while pitch centers stay proportional. Horizontal pan clips without rescaling the pitch range. Empty clips remain empty; at most 512 representative visible notes per clip and the existing compositor sprite budget bound display work. Static settled artwork introduces no film clock, live optics, note edits or audio changes. Document overlap order remains intact. Legacy reference-optics and non-baked backends do not render this new overlay.",
+            "procedure": "Run midi_preview_tests, timeline_scene and baked shader no-live-optics validation. Review native WebGPU arrangement captures for single-note and multi-pitch fixtures, then verify the packaged app. Native user interaction and audio playback remain separate checks."
+          }
+        ]
+      },
+      {
+        "id": "complete_gem_image_composition",
+        "description": "Compose completed native-format output for every standalone macOS WebGPU gem shader family, including the original fallback renderer, without changing optical shading or samples.",
+        "retention": "supported",
+        "selection": "Explicit WORMWOOD_WORKSTATION_REFERENCE_OPTICS=1 research alternative only. Superseded for production by offline_component_artwork; complete-packet optical freshness is not a production requirement.",
+        "implements": [
+          "View"
+        ],
+        "sources": [
+          "Render/webgpu.rs",
+          "Render/WorkstationFinalRetention.rs",
+          "Render/WorkstationPlayheadDamage.rs",
+          "Render/WorkstationChangedUploads.rs",
+          "Render/WorkstationPrerender.rs",
+          "Render/WorkstationPrerenderAtlas.rs",
+          "Render/WorkstationRetainedContent.rs",
+          "Workstation/RenderDefaults.rs"
+        ],
+        "checks": [
+          {
+            "id": "completed_original_pixels",
+            "kind": "behavior",
+            "expectation": "Render changed output through the existing optical pipelines into the same native color format, then present by unfiltered texel copy. Reuse only completed images with bit-identical complete packets, geometry, clear color, selected programs, resources and auxiliary state. No pose quantization, quality reduction, excluded live fields or synthetic replacement artwork. External texture writes, failed submissions and resize invalidate or replace the image. Existing content invalidation and immediate refresh behavior remain enforced. Changed-block uploads reconstruct exact packed GPU data; atlas capacity reuse preserves logical capture rectangles and both samples. In-game overlays and other native backends retain their existing paths.",
+            "procedure": "Run complete-composition invalidation, packed-upload reconstruction, retained-content and atlas-reservation checks. Compare native current-input reference images pixel by pixel in ordinary panels, controls, populated arrangement, spheres, piano/bubbles and resize; run separate before/after DAW-only motion and settled benchmarks without validation readbacks. Record unsupported scenarios and remaining refresh costs explicitly."
+          }
+        ]
+      },
+      {
+        "id": "component_image_motion",
+        "description": "Transform original cached gem panel and independent control images during DAW motion, refreshing original optical output when settled.",
+        "retention": "supported",
+        "selection": "Explicit WORMWOOD_WORKSTATION_REFERENCE_OPTICS=1 research alternative only. Superseded for production by offline_component_artwork; optical freshness is not a production requirement.",
+        "implements": [
+          "View"
+        ],
+        "sources": [
+          "Render/WorkstationFurniture.rs",
+          "Render/WorkstationFurniture.wgsl",
+          "Render/WorkstationPrerender.rs",
+          "Render/WorkstationPrerender.wgsl",
+          "Render/WorkstationIncrementalBake.rs",
+          "Render/WorkstationRetainedContent.rs",
+          "Workstation/RenderDefaults.rs"
+        ],
+        "checks": [
+          {
+            "id": "independent_control_capture_and_settle",
+            "kind": "behavior",
+            "expectation": "Keep each control captured pose distinct from the panel transform so resizing panels does not stretch controls. Preserve original material samples; compose ownership-tested pixels with transformed depth over a captured bare panel. Refresh changed content groups and migrate both AA samples when atlas packing changes. Refresh body, owner and RGB together on settling. Motion lighting is carried by cached images, as authorized; no fresh-trace identity is claimed during motion. Content refresh masks include panel controls and the stationary timeline layer with Panel detail enabled; timeline movement must not synchronously recapture unchanged gem panel groups. Malformed or unsupported content falls back to a complete capture.",
+            "procedure": "Run furniture pose/identity and generated shader validation, retained-content invalidation and atlas checks. Review moving control proportions, compare final settled images byte for byte to the full-render reference, and run matched readback-free motion benchmarks. Report remaining content refresh costs and unsupported layouts."
+          }
+        ]
+      },
+      {
+        "id": "offline_component_artwork",
+        "description": "Compose independently baked disk artwork without runtime gem lighting; author explicitly accepts fixed surrounding reflections and refraction.",
+        "retention": "supported",
+        "selection": "Normal macOS WebGPU DAW, including the in-game workstation. Explicit reference optics is a research alternative.",
+        "implements": [
+          "View"
+        ],
+        "sources": [
+          "Render/WorkstationBaked.rs",
+          "Render/WorkstationBaked.wgsl",
+          "Render/webgpu.rs",
+          "BuildSupport/Workstation/bake_daw_art.py",
+          "BuildSupport/Blender/bake_studio_backdrop.py",
+          "BuildSupport/macOS/build_app.py",
+          "Art/AudioWorkstation/Baked/manifest.json",
+          "Workstation/PanelPages.rs",
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "no_live_optics",
+            "kind": "behavior",
+            "expectation": "Normal DAW entries cannot reach optical lighting, reflection/refraction or shadow calculation. Panel motion, buttons, faders, text, meter, clip and zoom edits reuse disk artwork and perform zero runtime optical bakes/resolves, including after settling. Artwork geometry variants remain independent; missing disk assets never silently enable optical fallback. Author-approved November 13 presentation update: standalone DAW Plain uses a fixed offline image of the October 29 light studio and its illumination. Embedded views, physical displays and Cardinal themes retain their existing background selection. The image is sampled without runtime lighting or refresh. Track I/O mute uses the shared ivory casing palette while latched on and its original red mini gem while off, selecting immutable baked artwork. Author revision November 14, 2026: the normal baked workstation uses a thin red air-scattering playhead with subtle stable density variation and a brighter small granular receiver at its lower endpoint. The author explicitly rejected the white-hot center, science-fiction streaks and the subsequent opaque red glow-stick treatment; those appearances are retired. The old gold beam is excluded from the production overlay while its drag handle, ruler and loop guides remain. Scattered emission is additive with no opaque shaft or broad uniform halo, clipped to the existing timeline body and composited with foreground depth. This is an inexpensive display approximation informed by laser scattering and additive beam shader references, not a volumetric optical simulation. It retains the consumed-sample position, ruler and handle interactions, loop guides and fixed artwork; it introduces no light source or optical refresh. The reference-optics alternative keeps its original appearance.",
+            "procedure": "Validate the generated shader and its transitive entry call graph, validate the packaged artwork bounds, run native motion/content/settling and populated clip/zoom/meter checks with zero optical bakes and resolves, review appearance, and measure native timing separately from image readback."
+          },
+          {
+            "id": "readable_composited_engraving",
+            "kind": "behavior",
+            "expectation": "Offline transport button art retains rewind/stop/record/play engraving at the isolated object pixel scale. Live text uses one front density coverage layer and never superimposes shifted interior layers as screen-space copies. Compact/right panel labels retain their small font size, spacing and fracture texture, with bright ivory ink, stronger coverage and a fractional-pixel stroke expansion for readability. No live optical lighting is restored.",
+            "procedure": "Regenerate offline artwork; review all four transport symbols and browser/track labels in native embedded-game captures at multiple panel sizes. Run transitive no-live-optics validation and real in-game motion benchmark. Keep authoring camera footprint tied to the image bounds rather than the original whole-DAW camera."
+          },
+          {
+            "id": "transparent_panel_cut_corners",
+            "kind": "behavior",
+            "expectation": "Projected facet misses have zero RGBA in color and auxiliary coverage; all four panel cut corners reveal the game/background while covered interiors remain opaque. A positive panel ID with negative hit distance is a miss, not artwork coverage.",
+            "procedure": "Run panel_cut_corners_are_transparent_and_centers_covered against baked disk assets. Observe its failure on prior assets, rebuild offline, then review native in-game expanded and smaller panel silhouettes without runtime optics."
+          }
+        ]
+      },
+      {
+        "id": "resident_panel_assets",
+        "description": "Suspend retains loaded panel kits and the completed resident world. Parked monitor updates preserve that world cache; current camera, world clock, instances and vegetation revision must match before reuse. Only final Release unloads assets.",
+        "retention": "supported",
+        "selection": "Resident in-game DAW focus switches.",
+        "implements": [
+          "Load",
+          "Suspend",
+          "Release"
+        ],
+        "sources": [
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "resident_panel_lifetime",
+            "kind": "behavior",
+            "expectation": "Idempotent preload loads assets once. Focus transitions never reset the panel kit; final close releases it. An unchanged observer reuses its prepared scene after parked monitor updates; changed world time or vegetation invalidates it.",
+            "procedure": "Run resident_world_cache_survives_background_and_refreshes_changed_world and computer_focus_preserves_game_texture_document_and_workstation_layout and inspect repeated native focus traces for no asset reload or workstation Entity replacement."
+          }
+        ]
+      },
+      {
+        "id": "cardinal_2d_theme_alternative",
+        "description": "Offer preserved Cardinal 2D presets and monthly gem themes with per-element 2D or baked 3D presentation. Classic Minimal uses Cardinal's projected faces for panels and transport buttons and its original transport glyphs. Modern Minimal retains the existing Default preset appearance and accepts the saved Default token. July retains the original red ruby appearance and remains the default. Theme loading and fixed unlit gem color mapping preserve audio/document behavior and never invoke optical work.",
+        "retention": "supported",
+        "selection": "Settings Workspace Theme, --theme or WORMWOOD_THEME on the desktop WebGPU compositor. Author revision November 15, 2026: replace text-only theme choices with six paged thumbnail cards composed offline from persistent artwork. Browsing remains draft-only until Apply; missing previews show an explicit unavailable label. Without an explicit or saved choice, July is selected; ruby-3d remains its compatibility alias. Author revision November 29, 2026: each theme has an optional Meter housing setting, enabled by default. Disabling it removes the surrounding casing, end rims and glass while retaining the same unlit LED extent, levels and palette. Apply saves the choice for that theme; Cancel restores the prior choice. Mixer mute ruby/white artwork is retained independently of ordinary theme button dimensions.",
+        "implements": [
+          "Load",
+          "View",
+          "Release"
+        ],
+        "sources": [
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "Workstation/CardinalTheme.rs",
+          "Workstation/CardinalThemes.txt",
+          "Workstation/Settings.rs",
+          "Render/CardinalTheme.wgsl",
+          "Render/CardinalClassicGlyph.wgsl",
+          "Render/CardinalThemeAtlas.rs",
+          "Render/WorkstationBaked.rs",
+          "Render/WorkstationBaked.wgsl",
+          "Render/BubbleArt.rs",
+          "Platform/Desktop.rs",
+          "BuildSupport/Workstation/bake_cardinal_themes.py",
+          "BuildSupport/Workstation/build_theme_thumbnails.py",
+          "Workstation/FaderComponents.rs",
+          "Workstation/FaderComponentsKernel.glsl",
+          "Workstation/TimelineControls.rs",
+          "Workstation/PanelPages.rs",
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "Render/WorkstationPrimaryWitnessSource.rs",
+          "Procedures/Shaders/generate_workstation.py",
+          "Procedures/Shaders/workstation.wgsl",
+          "Procedures/Shaders/workstation.gl.frag",
+          "Procedures/Shaders/workstation.frag",
+          "Procedures/Shaders/workstation.ios.frag"
+        ],
+        "checks": [
+          {
+            "id": "cardinal_theme_data_and_renderer",
+            "kind": "behavior",
+            "expectation": "The 18 original Cardinal JSON presets remain unchanged. All 12 month presets load; July has no color remap and retains the original default appearance. Version 6 exact and wildcard element dimensions route independently to 2D paint or persistent 3D artwork. Required image addresses remain exact, audio/document/input ownership remain unchanged, and no interactive entry reaches optical lighting. Meter housing changes only presentation and remains independent per theme; the bare display does not change meter timing, levels, palette, geometry, input or audio routing. It performs no runtime optical work.",
+            "procedure": "Run theme_cards_are_paged_and_use_baked_preview_images and the Settings tests; verify every bundled preset has an offline thumbnail. Run cardinal, monthly, mixed_theme, monthly_and_mixed and Settings tests plus interactive_sprite_entries_cannot_reach_optical_lighting. Capture July and representative month presets plus a mixed 2D/3D theme in native WebGPU. Compare July pixels to the original ruby default with fixed animation time. Validate retained embedded world through the theatre-computer path. Legacy editor/backdrop limitations remain documented in CardinalThemes.txt. Run meter_housing, bare_meter_choice and panel_animation_preference tests plus the production shader and no-live-optics checks. Review housed and bare meters under flat and gem themes and save/reopen in the canonical app; physical browser/other-platform review remains separate. Validate generated workstation shader variants and the primary-witness bare-meter fallback without changing the retained traversal certificate."
+          }
+        ]
+      },
+      {
+        "id": "cardinal_sample_galaxy_graphics",
+        "retention": "supported",
+        "description": "Port the Cardinal Sample Galaxy graphics without redesign: identical seeded 42000-star population, five logarithmic arms, continuous half-resolution volume, linear RGBA16F light, additive particles, original halo/tone mapping and display encoding, camera, markers, sidebar and transition. Keep gem lighting and the paused game image independently baked/retained.",
+        "selection": "Shift+Up from the desktop timeline enters Sample Galaxy; Shift+Down returns. The explicit --sample-galaxy WebGPU entry uses the normal workstation. Shared view state and reference WGSL are used on native WebGPU and web. Other native graphics backends, library recording and persistent learned labels are not part of this initial graphics port. Existing sample files and project content remain unchanged.",
+        "implements": [
+          "View",
+          "Release"
+        ],
+        "sources": [
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "Workstation/SampleGalaxy.rs"
+        ],
+        "checks": [
+          {
+            "id": "reference_visual_fidelity",
+            "kind": "behavior",
+            "expectation": "Reference ambient bytes and shaders remain identical. Independent C++ fixtures agree with sample analysis and projection. Native GPU readback uses the HDR volume/light/final passes and correct logical/physical clipping. The real desktop and web presentation retain panels, navigation and audio with no live gem optics. One-to-one visual fidelity requires matched camera, time, sample data and side-by-side native/browser captures; source and headless checks alone do not establish it.",
+            "procedure": "Run generate_sample_galaxy.py --check; cargo test --offline --locked --lib sample_galaxy; node --test Platform/Browser/SampleGalaxy.test.mjs; check_sample_galaxy_renderer.py; Build.command. Inspect matched Cardinal/Wormwood captures at default and changed camera, resize, selection and transitions; run browser device separately."
+          }
+        ]
+      },
+      {
+        "id": "panel_page_hologram_navigation",
+        "retention": "retired",
+        "description": "Panel page selectors retain their rounded tab geometry and page-switch actions. Their presentation uses transparent red hologram outlines and centered white etched uppercase labels. The selected tab has a brighter outline; it does not gain a solid fill or a routing crosspoint.",
+        "selection": "Retired by the author on November 29, 2026 in favor of compact_gem_page_navigation. The requested small original gem selectors replace the wide hologram tabs; retain their page assignments and selection behavior.",
+        "implements": [
+          "View"
+        ],
+        "sources": [
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "Workstation/PanelPages.rs",
+          "Workstation/RoutingRack.rs",
+          "Workstation/PluginSurface.rs",
+          "Render/WorkstationBaked.rs",
+          "Render/WorkstationBaked.wgsl",
+          "Render/WorkstationPluginSurface.m",
+          "Workstation/Engraving.rs"
+        ],
+        "checks": [
+          {
+            "id": "tab_geometry_and_display_packet",
+            "kind": "behavior",
+            "expectation": "The visible outline and label use the existing tab hit rectangle at each panel size and zoom. The bounded packet reserves tab shapes and white etched glyphs before routing content, suppresses routing crosspoints and interior fill, and does not add a duplicate native text layer in WebGPU. Existing routing cells retain their original shader options.",
+            "procedure": "Run panel_pages::tests, page_holograms_and_etched_text_keep_capacity_ahead_of_routing, and the production baked-shader validation/no-live-optics test. Build the canonical app. Review the red outline, selected brightness and centered white etched labels at normal and resized panels; switch each page and check the embedded theatre computer. Run browser/native device review separately before claiming cross-platform appearance verified."
+          }
+        ]
+      },
+      {
+        "id": "compact_gem_page_navigation",
+        "retention": "supported",
+        "description": "Panel pages use a compact horizontal row of original mini gem buttons. The active page uses the existing white gem artwork; inactive pages use the existing ruby artwork. A row of five fits without stretching buttons across the panel. Permanent text tabs are removed, and a hovered button reveals its page name. The redundant large right-panel footer selectors and their hit targets are retired; the compact row is the only page-selector set.",
+        "selection": "All enabled standard/custom panel-page layouts. Use 24-point square gems on 32-point centers at the reference desktop size, scaling with the existing UI scale and shrinking only if a narrow panel requires it. Each button uses the same display and hit rectangle. Page mappings, saved selection and accessibility names remain unchanged. Existing baked pixels supply the geometry, facets and lighting on production WebGPU and the native reference overlay; no live optical work. The author requested this replacement after reviewing the prior hologram style on November 29, 2026.",
+        "implements": [
+          "View"
+        ],
+        "sources": [
+          "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "Workstation/PanelPages.rs",
+          "Workstation/RoutingRack.rs",
+          "Workstation/PluginSurface.rs",
+          "Workstation/Engraving.rs",
+          "Render/WorkstationBaked.rs",
+          "Render/WorkstationBaked.wgsl",
+          "Render/WorkstationPluginSurface.m",
+          "Workstation/KeyboardToggle.rs"
+        ],
+        "checks": [
+          {
+            "id": "compact_geometry_and_white_selection",
+            "kind": "behavior",
+            "expectation": "Two page gems occupy 56 reference points and five occupy 152 reference points, with square, nonoverlapping display/hit bounds that remain compact as a panel widens. No page names are displayed until hover. The selected page chooses white12704 artwork; all others use the original ruby mini gem. Flat/custom themes do not turn these selectors into large 2D controls. Page sprites keep bounded capacity before routing content and no duplicate native overlay covers production sprites. The right-panel keyboard/options packet contains no duplicate footer page controls, and clicks at their former positions cannot switch pages.",
+            "procedure": "Run compact_page, page_selectors_keep_the_existing_gem_art_under_flat_themes, and production shader/no-live-optics checks; run the platform guard and native adapter validation. Build the canonical app. Review the original gem appearance, white active state and page switching in left/two-page and bottom/five-page rows, resizing and the embedded theatre computer. Native interaction and browser/mobile device appearance require separate review. Run keyboard_toggle tests, including the retired footer-target regression."
+          }
+        ]
+      }
+    ]
+  }
+}

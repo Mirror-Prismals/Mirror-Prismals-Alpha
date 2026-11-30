@@ -1,0 +1,343 @@
+//! Mirror stock inserts share controls, saved state and DSP on Mac and iOS.
+use crate::stock_dsp::Engine;
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub(crate) const DEVICES: &[(&str, &str, bool)] = &[
+    ("real-tape", "Real Tape", false),
+    ("starried", "Starried", false),
+    ("hyacinth", "Hyacinth", true),
+    ("color-distortion", "Color Distortion (audio)", false),
+    ("color-distortion-midi", "Color Distortion (MIDI)", true),
+    ("vinyl-sim", "Vinyl Sim", false),
+];
+
+pub(crate) fn catalog() -> Vec<Value> {
+    DEVICES
+        .iter()
+        .filter(|(id, _, _)| {
+            crate::modding::active_package_root(if *id == "color-distortion-midi" {
+                "color-distortion"
+            } else {
+                id
+            })
+            .is_some()
+        })
+        .map(|(id, name, instrument)| {
+            json!({"stock":id,"plugin_id":id,"name":name,
+        "format":"Stock","instrument":instrument})
+        })
+        .collect()
+}
+
+pub(crate) struct Device {
+    id: String,
+    engine: Engine,
+    parameters: Vec<(crate::stock_dsp::Parameter, f64, Option<f64>)>,
+    pub bypass: bool,
+}
+impl Device {
+    pub fn new(id: &str, rate: u32) -> Result<Self, String> {
+        let engine = Engine::new(id, rate)?;
+        let parameters = engine
+            .parameters()
+            .into_iter()
+            .map(|p| {
+                let value = p.value;
+                (p, value, None)
+            })
+            .collect();
+        Ok(Self {
+            id: id.into(),
+            engine,
+            parameters,
+            bypass: false,
+        })
+    }
+    pub fn parameters(&self) -> Value {
+        Value::Array(self.parameters.iter().map(|(p,default,_)|json!({"id":p.id,"name":p.name,"label":p.name,"writable":true,"value":p.value,"default":default,"text":format!("{:.1}%",p.value*100.)})).collect())
+    }
+    pub fn set(&mut self, id: u32, value: f64, authored: bool) -> Result<(), String> {
+        let p = self
+            .parameters
+            .iter_mut()
+            .find(|(p, _, _)| p.id == id)
+            .ok_or("Unknown stock parameter")?;
+        self.engine.set(id, value)?;
+        if authored {
+            p.0.value = value;
+            p.2 = None;
+        } else {
+            p.2 = Some(value);
+        }
+        Ok(())
+    }
+    pub fn reset_automation(&mut self) -> Result<(), String> {
+        for (p, _, automated) in &mut self.parameters {
+            if automated.is_some() {
+                self.engine.set(p.id, p.value)?;
+                *automated = None;
+            }
+        }
+        Ok(())
+    }
+    pub fn save(&mut self) -> Result<Vec<u8>, String> {
+        // Save authored knobs while keeping the live automation value at the
+        // current playhead. Saving the project must not audibly move a knob.
+        let saved = (|| {
+            for (p, _, automated) in &self.parameters {
+                if automated.is_some() {
+                    self.engine.set(p.id, p.value)?;
+                }
+            }
+            self.engine.state()
+        })();
+        for (p, _, automated) in &self.parameters {
+            if let Some(value) = automated {
+                self.engine.set(p.id, *value)?;
+            }
+        }
+        serde_json::to_vec(
+            &json!({"version":1,"effect":self.id,"bypassed":self.bypass,"processor":saved?}),
+        )
+        .map_err(|e| e.to_string())
+    }
+    pub fn restore(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let state: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        if state["version"] != 1 || state["effect"] != self.id {
+            return Err("Stock effect state identity mismatch".into());
+        }
+        let processor: Vec<u8> =
+            serde_json::from_value(state["processor"].clone()).map_err(|e| e.to_string())?;
+        let bypass = state["bypassed"]
+            .as_bool()
+            .ok_or("Invalid stock bypass state")?;
+        self.engine.restore(&processor)?;
+        let parameters = self.engine.parameters();
+        for (p, _, automated) in &mut self.parameters {
+            *automated = None;
+            if let Some(current) = parameters.iter().find(|i| i.id == p.id) {
+                p.value = current.value;
+            }
+        }
+        self.bypass = bypass;
+        Ok(())
+    }
+    pub fn rate(&mut self, rate: u32) -> Result<(), String> {
+        let state = self.save()?;
+        let mut next = Self::new(&self.id, rate)?;
+        next.restore(&state)?;
+        *self = next;
+        Ok(())
+    }
+    pub fn reset(&mut self) -> Result<(), String> {
+        self.engine.reset();
+        Ok(())
+    }
+    pub fn latency(&self) -> usize {
+        self.engine.latency()
+    }
+    pub fn process(&mut self, pcm: &mut [[f32; 2]], held: &[f32; 128]) -> Result<(), String> {
+        self.engine.process(pcm, held)
+    }
+    pub fn sample(&mut self, deck: usize, path: &Path) -> Result<(), String> {
+        self.engine.load_sample(deck, path)
+    }
+}
+
+// Native Mac insert order, latency compensation, and third-party hosts continue
+// to share one graph. Its stock slots call these in-process Rust adapters.
+#[cfg(target_os = "macos")]
+mod desktop {
+    use super::*;
+    use std::ffi::{CStr, CString, c_char};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_new(id: *const c_char, rate: u32) -> *mut Device {
+        catch_unwind(|| {
+            let id = unsafe { CStr::from_ptr(id) }.to_str().ok()?;
+            Some(Box::into_raw(Box::new(Device::new(id, rate).ok()?)))
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(std::ptr::null_mut())
+    }
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_free(device: *mut Device) {
+        if !device.is_null() {
+            unsafe {
+                drop(Box::from_raw(device));
+            }
+        }
+    }
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_control(
+        device: *mut Device,
+        request: *const c_char,
+    ) -> *mut c_char {
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<Value, String> {
+            let d = unsafe { device.as_mut() }.ok_or("Missing stock processor")?;
+            let q: Value = serde_json::from_slice(unsafe { CStr::from_ptr(request) }.to_bytes())
+                .map_err(|e| e.to_string())?;
+            match q["op"].as_str() {
+                Some("parameters") => Ok(d.parameters()),
+                Some("save") => Ok(json!(d.save()?)),
+                Some("restore") => {
+                    let bytes: Vec<u8> =
+                        serde_json::from_value(q["state"].clone()).map_err(|e| e.to_string())?;
+                    d.restore(&bytes)?;
+                    Ok(json!(d.bypass))
+                }
+                Some("bypass") => {
+                    d.bypass = q["value"].as_bool().ok_or("Invalid bypass value")?;
+                    Ok(Value::Null)
+                }
+                Some("sample") => {
+                    d.sample(
+                        q["deck"].as_u64().ok_or("Missing deck")? as usize,
+                        Path::new(q["path"].as_str().ok_or("Missing file path")?),
+                    )?;
+                    Ok(Value::Null)
+                }
+                Some("rate") => {
+                    d.rate(q["rate"].as_u64().ok_or("Missing rate")? as u32)?;
+                    Ok(Value::Null)
+                }
+                _ => Err("Unknown stock command".into()),
+            }
+        }))
+        .unwrap_or_else(|_| Err("Stock processor failed".into()));
+        CString::new(
+            result
+                .unwrap_or_else(|error| json!({"error":error}))
+                .to_string(),
+        )
+        .unwrap()
+        .into_raw()
+    }
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_release(reply: *mut c_char) {
+        unsafe {
+            drop(CString::from_raw(reply));
+        }
+    }
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_latency(d: *mut Device) -> usize {
+        unsafe { (*d).latency() }
+    }
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_set(d: *mut Device, id: u32, value: f64, authored: bool) -> bool {
+        catch_unwind(AssertUnwindSafe(|| unsafe {
+            (*d).set(id, value, authored).is_ok()
+        }))
+        .unwrap_or(false)
+    }
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_reset(d: *mut Device) -> bool {
+        catch_unwind(AssertUnwindSafe(|| unsafe { (*d).reset().is_ok() })).unwrap_or(false)
+    }
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_reset_automation(d: *mut Device) -> bool {
+        catch_unwind(AssertUnwindSafe(|| unsafe {
+            (*d).reset_automation().is_ok()
+        }))
+        .unwrap_or(false)
+    }
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_render(
+        d: *mut Device,
+        pcm: *mut [f32; 2],
+        frames: usize,
+        held: *const [f32; 128],
+    ) -> bool {
+        catch_unwind(AssertUnwindSafe(|| unsafe {
+            (*d).process(std::slice::from_raw_parts_mut(pcm, frames), &*held)
+                .is_ok()
+        }))
+        .unwrap_or(false)
+    }
+}
+
+/// Exercise the same insert graph used for workstation playback without a
+/// device, editor, session or transport. The caller supplies Vinyl's test WAV.
+#[cfg(target_os = "macos")]
+pub(crate) fn check_playback(root: &Path, wav: &Path) -> Result<Value, String> {
+    use crate::base_system::layer_one::plugin_connection_system::Connection;
+    use crate::workstation::render_clock::Sequence;
+    let mut mods = crate::modding::Manager::from_root(root)?;
+    mods.activate()?;
+    let selected = catalog();
+    let mut reports = Vec::new();
+    for item in &selected {
+        let key = item["stock"].as_str().unwrap();
+        let connection = Connection::default();
+        let added=connection.command(&json!({"op":"add","track":"check","track_kind":if item["instrument"]==true{"midi"}else{"audio"},"stock":key,"sample_rate":48000}))?;
+        let insert = &added["inserts"][0];
+        let id = insert["id"].clone();
+        if insert["plugin_id"] != key
+            || insert["format"] != "Stock"
+            || insert["inline_parameters"]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+        {
+            return Err(format!("{key}: missing stock controls"));
+        }
+        let configure = match key {
+            "hyacinth" => vec![(0, 1. / 18.), (1, 1.)],
+            "color-distortion" => vec![(5, 0.4), (1, 0.15)],
+            _ => vec![],
+        };
+        for (p, v) in configure {
+            connection.command(&json!({"op":"parameter","id":id,"parameter":p,"value":v}))?;
+        }
+        if key == "vinyl-sim" {
+            connection.command(&json!({"op":"load_deck","id":id,"deck":0,"path":wav}))?;
+        }
+        let state = connection.command(&json!({"op":"save","id":id}))?;
+        connection.command(&json!({"op":"restore","id":id,"state":state["state"]}))?;
+        let mut held = [0.; 128];
+        held[60] = 0.8;
+        let mut peak = 0f32;
+        let mut difference = 0f32;
+        for block in 0..96 {
+            let start = block * 256;
+            let input: [[f32; 2]; 256] = std::array::from_fn(|i| {
+                let value = if item["instrument"] == true || key == "vinyl-sim" {
+                    0.
+                } else {
+                    0.3 * ((start + i) as f32 * 0.025).sin()
+                };
+                [value; 2]
+            });
+            let mut pcm = input;
+            connection.process_clocked(
+                "check",
+                &mut pcm,
+                48000,
+                start as u64,
+                [120., start as f64 / 24000., 4., 4.],
+                &held,
+                Some(Sequence {
+                    generation: 0,
+                    frame: start as u64,
+                }),
+            )?;
+            for (out, dry) in pcm.iter().zip(input) {
+                for ch in 0..2 {
+                    if !out[ch].is_finite() {
+                        return Err(format!("{key}: non-finite sample"));
+                    }
+                    peak = peak.max(out[ch].abs());
+                    difference = difference.max((out[ch] - dry[ch]).abs());
+                }
+            }
+        }
+        if peak < 1e-7 || difference < 1e-7 {
+            return Err(format!(
+                "{key}: no processed signal (peak {peak}, difference {difference})"
+            ));
+        }
+        reports.push(json!({"effect":key,"peak":peak,"peak_change":difference}));
+    }
+    Ok(json!({"mods":mods.inspect()?["enabled"],"stock_playback":reports}))
+}

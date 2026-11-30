@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "width": 256,
+  "height": 256,
+  "channels": 4,
+  "tiles": {
+    "brass": 0,
+    "aluminium": 1,
+    "powdercoat": 2,
+    "rubber": 3,
+    "upholstery": 4,
+    "concrete": 5,
+    "plaster": 6,
+    "walnut": 7,
+    "ash": 8,
+    "clay": 9,
+    "paper": 10,
+    "ceramic": 11,
+    "glass": 12,
+    "ivory": 13,
+    "fur": 14,
+    "white": 15
+  },
+  "runtime_tag_base": 300,
+  "layout": "contiguous RGBA8 tiles; no header",
+  "period_metres": {
+    "brass": 0.25,
+    "aluminium": 0.25,
+    "powdercoat": 0.12,
+    "rubber": 0.12,
+    "upholstery": 0.18,
+    "concrete": 1.2,
+    "plaster": 1.2,
+    "walnut": 0.55,
+    "ash": 0.55,
+    "clay": 0.25,
+    "paper": 0.25,
+    "ceramic": 0.18,
+    "glass": 0.25,
+    "ivory": 0.2,
+    "fur": 0.18,
+    "white": 0.25
+  },
+  "materials": [
+    {
+      "name": "brass",
+      "index": 0,
+      "tag": 300,
+      "period_m": 0.25,
+      "file": "Art/Materials/ObjectSurfaces/00_brass_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/00_brass_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/00_brass_Roughness.png"
+    },
+    {
+      "name": "aluminium",
+      "index": 1,
+      "tag": 301,
+      "period_m": 0.25,
+      "file": "Art/Materials/ObjectSurfaces/01_aluminium_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/01_aluminium_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/01_aluminium_Roughness.png"
+    },
+    {
+      "name": "powdercoat",
+      "index": 2,
+      "tag": 302,
+      "period_m": 0.12,
+      "file": "Art/Materials/ObjectSurfaces/02_powdercoat_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/02_powdercoat_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/02_powdercoat_Roughness.png"
+    },
+    {
+      "name": "rubber",
+      "index": 3,
+      "tag": 303,
+      "period_m": 0.12,
+      "file": "Art/Materials/ObjectSurfaces/03_rubber_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/03_rubber_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/03_rubber_Roughness.png"
+    },
+    {
+      "name": "upholstery",
+      "index": 4,
+      "tag": 304,
+      "period_m": 0.18,
+      "file": "Art/Materials/ObjectSurfaces/04_upholstery_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/04_upholstery_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/04_upholstery_Roughness.png"
+    },
+    {
+      "name": "concrete",
+      "index": 5,
+      "tag": 305,
+      "period_m": 1.2,
+      "file": "Art/Materials/ObjectSurfaces/05_concrete_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/05_concrete_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/05_concrete_Roughness.png"
+    },
+    {
+      "name": "plaster",
+      "index": 6,
+      "tag": 306,
+      "period_m": 1.2,
+      "file": "Art/Materials/ObjectSurfaces/06_plaster_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/06_plaster_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/06_plaster_Roughness.png"
+    },
+    {
+      "name": "walnut",
+      "index": 7,
+      "tag": 307,
+      "period_m": 0.55,
+      "file": "Art/Materials/ObjectSurfaces/07_walnut_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/07_walnut_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/07_walnut_Roughness.png"
+    },
+    {
+      "name": "ash",
+      "index": 8,
+      "tag": 308,
+      "period_m": 0.55,
+      "file": "Art/Materials/ObjectSurfaces/08_ash_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/08_ash_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/08_ash_Roughness.png"
+    },
+    {
+      "name": "clay",
+      "index": 9,
+      "tag": 309,
+      "period_m": 0.25,
+      "file": "Art/Materials/ObjectSurfaces/09_clay_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/09_clay_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/09_clay_Roughness.png"
+    },
+    {
+      "name": "paper",
+      "index": 10,
+      "tag": 310,
+      "period_m": 0.25,
+      "file": "Art/Materials/ObjectSurfaces/10_paper_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/10_paper_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/10_paper_Roughness.png"
+    },
+    {
+      "name": "ceramic",
+      "index": 11,
+      "tag": 311,
+      "period_m": 0.18,
+      "file": "Art/Materials/ObjectSurfaces/11_ceramic_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/11_ceramic_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/11_ceramic_Roughness.png"
+    },
+    {
+      "name": "glass",
+      "index": 12,
+      "tag": 312,
+      "period_m": 0.25,
+      "file": "Art/Materials/ObjectSurfaces/12_glass_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/12_glass_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/12_glass_Roughness.png"
+    },
+    {
+      "name": "ivory",
+      "index": 13,
+      "tag": 313,
+      "period_m": 0.2,
+      "file": "Art/Materials/ObjectSurfaces/13_ivory_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/13_ivory_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/13_ivory_Roughness.png"
+    },
+    {
+      "name": "fur",
+      "index": 14,
+      "tag": 314,
+      "period_m": 0.18,
+      "file": "Art/Materials/ObjectSurfaces/14_fur_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/14_fur_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/14_fur_Roughness.png"
+    },
+    {
+      "name": "white",
+      "index": 15,
+      "tag": 315,
+      "period_m": 0.25,
+      "file": "Art/Materials/ObjectSurfaces/15_white_BaseColor.png",
+      "normal": "Art/Materials/ObjectSurfaces/15_white_Normal.png",
+      "roughness": "Art/Materials/ObjectSurfaces/15_white_Roughness.png"
+    }
+  ],
+  "sha256": "18bfabeb802daf1265ff6a733d7ffcb8b19f7012048489e59e67bb156323e4f2",
+  "provenance": "Original seamless material images, generated offline. Albedo contains no scene illumination. Native rendering samples these bytes; no runtime procedural replacement."
+}

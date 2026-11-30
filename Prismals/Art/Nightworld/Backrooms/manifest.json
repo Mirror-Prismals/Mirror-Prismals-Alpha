@@ -1,0 +1,45 @@
+{
+  "format": 2,
+  "module": "prismals",
+  "source": "Backrooms.blend",
+  "runtime": "Procedures/Assets/Nightworld/backrooms.json",
+  "material_bank": "Backrooms/backrooms_materials.rgba",
+  "material_pixels": [
+    512,
+    512
+  ],
+  "material_mip_sizes": [
+    512,
+    256,
+    128,
+    64,
+    32,
+    16,
+    8,
+    4,
+    2,
+    1
+  ],
+  "material_bank_bytes": 11184800,
+  "material_provenance": "Procedural Blender masters in Materials; Cardinal crops in References are inspection-only",
+  "uv_repeat_metres": 1,
+  "room_span_m": 9,
+  "rooms": [
+    5,
+    4
+  ],
+  "render_triangles": 34188,
+  "collision_triangles": 29484,
+  "combined_site_interior_vertices": 175830,
+  "combined_site_interior_triangles": 58610,
+  "title_camera": [
+    16.2,
+    -92.75,
+    -4.8
+  ],
+  "title_target": [
+    34.0,
+    -92.75,
+    5.4
+  ]
+}

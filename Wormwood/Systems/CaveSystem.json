@@ -1,0 +1,120 @@
+{
+  "system": "CaveSystem",
+  "layer": 2,
+  "functions": {
+    "Configure": {
+      "calls": []
+    },
+    "Snapshot": {
+      "calls": []
+    },
+    "Sample": {
+      "calls": []
+    },
+    "Support": {
+      "calls": []
+    },
+    "Mesh": {
+      "calls": []
+    },
+    "ResolveBody": {
+      "calls": []
+    }
+  },
+  "init_steps": [
+    "Configure"
+  ],
+  "intent": {
+    "schema_version": 1,
+    "behaviors": [
+      {
+        "id": "continuous_depths_caves",
+        "description": "Generate expansive continuous brown-rock upper caves joined to blue-rock Depths, sharing the geological boundary with presentation, player support/contact and sound. Adapt pre-binary Cardinal cave proportions and configured original atlas colors without block storage.",
+        "retention": "experimental",
+        "selection": "Procedures/caves.json selects legacy_perlin: the older 64/128-metre two-field shape, a three-metre roof and 1024-metre local radius, overlapping the existing -20..-64 Depths field by four metres. Authored tunnels/chambers remain connected. The previous bounded value_noise alternative and marching tetrahedra remain explicitly selectable. Surface-net rendering and collision query the same field; mesh/contact remain bounded numerical approximations. Underground surface-net windows widen to 72 metres below -18 metres to include the main chamber walls; near-surface windows remain 36 metres. Near-surface extraction uses three-metre horizontal and one-and-a-half-metre vertical spacing so the three-metre roof remains represented as the window moves. The former uniform three-metre near-surface sampling is retired. Deep cave extraction retains its three-metre spacing. Both use the same fixed vertical extent and world-aligned sample phase; surface-cover sampling follows the near-surface spacing. River air is capped by its shoreline margin so the extracted bank approaches the shared material boundary. Deep underground views render the cave volume with a 24..34-metre dark visibility fade and omit the outdoor height-field, theatre and surface vegetation; finite mesh boundaries are not presented as exposed sky. This is a bounded visibility treatment, not infinite cave rendering. The November cave expansion adds three authored surface routes and three distinct chamber proportions. Independently meshed Blender formations extend the shared collision/material volume; explicit fine meshes preserve their silhouettes without changing the geological extraction spacing. The original route and brown/blue rock distinction remain.",
+        "implements": [
+          "Configure",
+          "Snapshot",
+          "Sample",
+          "Support",
+          "Mesh",
+          "ResolveBody"
+        ],
+        "sources": [
+          "Terrain/Underground.rs",
+          "BaseSystem/LayerTwo/CaveSystem.rs",
+          "Procedures/caves.json",
+          "Terrain/SurfaceNet.rs",
+          "Terrain/SurfaceCover.rs",
+          "Terrain/OrganicCavePrototype.rs",
+          "Terrain/Depths.rs",
+          "Terrain/Rock.rs",
+          "Terrain/CaveFormations.rs",
+          "Art/Terrain/CaveFormations/meshes.json",
+          "Physics/matter/game.rs",
+          "Physics/matter/solid.rs",
+          "Terrain/VoidIndex.rs"
+        ],
+        "checks": [
+          {
+            "id": "shared_cave_boundary",
+            "kind": "behavior",
+            "expectation": "The entrance joins a descending tunnel and Depths chambers without cubic world cells. Display and collision query the same continuous solid. Existing save edits are retained. Sampling and body contact are bounded prototype approximations.",
+            "procedure": "Run cave field, meshing, shared collision and traversal-route checks; inspect upper/Depths material assignment and native shader validation. Human gameplay assessment of entrance continuity, ceiling contact, dark chamber visibility and mobile performance remains required."
+          },
+          {
+            "id": "near_surface_roof_coverage",
+            "kind": "behavior",
+            "expectation": "A closed three-metre surface roof retains visible ground as the local cave window moves. Near-surface extraction must not merge the roof with cave air or shade it as buried terrain. Actual cave openings and the deep-cave field remain distinct.",
+            "procedure": "Run anisotropic_surface_net_resolves_thin_roof, near_surface_mesh_retains_closed_ground_across_windows, low_outdoor_surface_keeps_refinement_within_mesh_budget, deep_surface_net_preserves_original_vertical_sampling, cave_surface_stays_world_anchored_across_window_shifts, overlapping_cave_windows_reuse_exact_field_samples and cover_selects_the_top_surface_above_cave_mouth_walls with the surface-cover material regressions. Check triangle budgets and unchanged uniform/deep extraction separately. In the canonical native game, run outdoors through successive near-mesh windows and inspect the ground beneath visible grass; also traverse the existing cave entrances."
+          },
+          {
+            "id": "physical_excavation_boundary",
+            "kind": "behavior",
+            "expectation": "Geological void generation does not count as excavation. No direct delete-volume hook is exposed; future underground removal must be committed from accepted tool/material response and account for detached mass.",
+            "procedure": "Review registered hooks and later integrate material separation before claiming player-driven underground excavation."
+          },
+          {
+            "id": "capped_noise_equivalence",
+            "kind": "behavior",
+            "expectation": "Geometric upper bounds skip only noise terms that cannot change the continuous field maximum; original cave and river surfaces remain unchanged.",
+            "procedure": "Run capped_noise_rejection_preserves_original_field_bits, bounded_void_query_preserves_ground_union_bits and existing underground mesh, support, surface cover and terrain acoustic regressions. The void index may start at the competing ground bound only when leaves above that bound cannot change the field maximum. Compare cold scene preparation separately from steady frames."
+          },
+          {
+            "id": "attached_cave_minerals",
+            "kind": "behavior",
+            "expectation": "Stalagmites and stalactites attach to sampled chamber floors/ceilings, keep route centerlines clear, and expose ruby/silver above the Depths and blue/magenta crystals below. Accepted mining domains remove formation volume and faces; refined material retains its mineral identity, mass and tint. Existing stone mechanics apply.",
+            "procedure": "Run cave_formations, cave_mining_checks, underground and deep_cave_view checks. Inspect Blender Preview.png. Native traversal, pickaxe strike/drop interactions, lighting and frame cost require gameplay review."
+          }
+        ]
+      },
+      {
+        "id": "theatre_basement_excavation",
+        "description": "The default geological profile reserves the theatre basement stair shafts, service halls and plate room as continuous authored voids. Natural cave topology and explicit material edits retain their own ownership.",
+        "retention": "experimental",
+        "selection": "Procedures/caves.json theatre_basement enabled.",
+        "implements": [
+          "Configure",
+          "Sample",
+          "Support",
+          "ResolveBody",
+          "Mesh"
+        ],
+        "sources": [
+          "Terrain/TheatreVoid.rs",
+          "Terrain/Underground.rs",
+          "Theatre/Basement.rs",
+          "Procedures/caves.json"
+        ],
+        "checks": [
+          {
+            "id": "theatre_void_contact_and_acoustics",
+            "kind": "behavior",
+            "expectation": "Basement walkways have positive air clearance and cave support no longer pushes a visitor to surface ground; earth outside the bounded basement stays unchanged. Acoustic terrain and cave body queries use the same field.",
+            "procedure": "Run theatre_void, basement and bounded_terrain_trace tests, then traverse both basement stairs in the native game."
+          }
+        ]
+      }
+    ]
+  }
+}

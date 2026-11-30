@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {clockPoll} from './WasiClock.mjs';
+function fixture(){const memory=new WebAssembly.Memory({initial:1}),view=new DataView(memory.buffer);view.setBigUint64(0,123n,true);view.setUint8(8,0);view.setUint32(16,1,true);view.setBigUint64(24,16000000n,true);view.setBigUint64(32,1000000000000n,true);return{memory,view};}
+test('relative clock sleep writes one correctly aligned event without spinning',()=>{const{memory,view}=fixture();let time=100000000n;const waits=[];const poll=clockPoll(()=>memory,{now:()=>time,wait:ms=>{waits.push(ms);time+=BigInt(Math.round(ms*1000000));}});assert.equal(poll(0,64,1,100),0);assert.deepEqual(waits,[16]);assert.equal(view.getBigUint64(64,true),123n);assert.equal(view.getUint16(72,true),0);assert.equal(view.getUint8(74),0);assert.equal(view.getUint32(100,true),1);});
+test('absolute time uses flags after the full precision field',()=>{const{memory,view}=fixture();view.setBigUint64(24,105000000n,true);view.setUint16(40,1,true);let time=100000000n;const poll=clockPoll(()=>memory,{now:()=>time,wait:ms=>{time+=BigInt(Math.round(ms*1000000));}});assert.equal(poll(0,64,1,100),0);assert.equal(time,105000000n);});
+test('invalid and unsupported subscriptions fail without sleeping',()=>{const{memory,view}=fixture();const poll=clockPoll(()=>memory,{wait:()=>assert.fail('must not wait')});assert.equal(poll(0,64,0,100),28);assert.equal(poll(0,64,2,100),58);assert.equal(poll(65530,64,1,100),21);view.setUint8(8,1);assert.equal(poll(0,64,1,100),58);});

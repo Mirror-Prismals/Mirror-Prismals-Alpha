@@ -1,0 +1,12 @@
+[package]
+name = "hyacinth-ios-dsp"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+hyacinth-dsp = { path = "../hyacinth-dsp" }
+crossbeam-queue = "0.3.14"
+serde_json = "1"

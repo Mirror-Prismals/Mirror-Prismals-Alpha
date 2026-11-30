@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "base": 2583006,
+  "capacity": 32768,
+  "rows": 21211,
+  "material_count": 4,
+  "rotation_degrees_xyz": [
+    0,
+    0,
+    0
+  ],
+  "source_sha256": {
+    "EdisonSocket.glb": "b04a39def28e9327dac1314be97a2139e252b1e14200c93350cd63d95219d5b5"
+  },
+  "runtime_sha256": "be2dc00350bef0a74536e171b9b81785468a9d67e44df0a6759b94dfee372640",
+  "root": 2583166,
+  "end": 2588317,
+  "min": [
+    -0.02800000086426735,
+    -0.02800000086426735,
+    -0.0560000017285347
+  ],
+  "max": [
+    0.02800000086426735,
+    0.02800000086426735,
+    5.999999848427251e-05
+  ],
+  "node_count": 1717,
+  "max_depth": 15,
+  "leaf_size": 4,
+  "triangles": 2650,
+  "triangle_rows": 15900,
+  "traversal_limit": 1717
+}

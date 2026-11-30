@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "api_version": 1,
+  "kind": "mirror-stock",
+  "id": "color-distortion",
+  "name": "Color Distortion",
+  "version": "0.6.0",
+  "dependencies": [],
+  "exports": [],
+  "capabilities": [
+    "stock-dsp"
+  ]
+}

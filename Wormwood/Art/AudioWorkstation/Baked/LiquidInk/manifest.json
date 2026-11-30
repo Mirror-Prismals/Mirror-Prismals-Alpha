@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "source_sha256": "1f1139ccacdfc6f10fdf207cc77350a5fe290d53f097f68acd2c8ec6ac102dbc",
+  "color": "straight display RGBA8, top row first; fixed offline Blender AgX",
+  "carrier_interior": [
+    0.065,
+    0.16,
+    0.935,
+    0.86
+  ],
+  "entries": [
+    {
+      "name": "liquid-ink-carrier",
+      "width": 1536,
+      "height": 288,
+      "offset": 0
+    },
+    {
+      "name": "liquid-ink-response",
+      "width": 256,
+      "height": 256,
+      "offset": 442368
+    }
+  ],
+  "interior_color": {
+    "file": "color-layers.rgba8",
+    "width": 1536,
+    "height": 288,
+    "default_srgb": "371D2E",
+    "layers": [
+      "black-response-with-mask-alpha",
+      "white-response"
+    ],
+    "meaning": "Only the glazed interior is recolorable; porcelain and waveform are separate."
+  }
+}

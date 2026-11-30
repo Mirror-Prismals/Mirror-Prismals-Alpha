@@ -1,0 +1,40 @@
+{
+  "source": "/Users/mira/Retro_Deer/Retro_Deer.blend",
+  "sha256": "b8ed9e2cb13be38a368e9009789448793007a35e8228ff80a810beafa9518849",
+  "triangles": 3686,
+  "vertices": 1941,
+  "bones": [
+    "body",
+    "neck",
+    "head",
+    "tail",
+    "front.L",
+    "front_lower.L",
+    "front.R",
+    "front_lower.R",
+    "hind.L",
+    "hind_lower.L",
+    "hind.R",
+    "hind_lower.R",
+    "ear.L",
+    "ear.R"
+  ],
+  "clips": [
+    {
+      "name": "Idle",
+      "frames": 48,
+      "seconds": 2.0
+    },
+    {
+      "name": "Alert",
+      "frames": 24,
+      "seconds": 1.0
+    },
+    {
+      "name": "Run",
+      "frames": 24,
+      "seconds": 0.4
+    }
+  ],
+  "coordinates": "metres; +Y up, +Z forward; grounded hoof envelope"
+}

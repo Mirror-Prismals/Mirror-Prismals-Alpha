@@ -1,0 +1,310 @@
+{
+  "schema_version": 1,
+  "policy": {
+    "food": "vegan",
+    "animal_products": false,
+    "firearms": false
+  },
+  "status": "Starter merchandising catalog; purchase, currency and ownership interactions are not implemented. Unmodeled entries are planned stock, not individual rendered assets.",
+  "sections": [
+    {
+      "id": "produce",
+      "products": [
+        {
+          "id": "apples",
+          "name": "apples",
+          "model": "apple",
+          "availability": "display_asset"
+        },
+        {
+          "id": "tomatoes",
+          "name": "tomatoes",
+          "model": "tomato",
+          "availability": "display_asset"
+        },
+        {
+          "id": "aubergines",
+          "name": "aubergines",
+          "model": "aubergine",
+          "availability": "display_asset"
+        },
+        {
+          "id": "squash",
+          "name": "squash",
+          "model": "squash",
+          "availability": "display_asset"
+        },
+        {
+          "id": "leafy_greens",
+          "name": "leafy greens",
+          "model": "leafy_greens",
+          "availability": "display_asset"
+        },
+        {
+          "id": "berries",
+          "name": "berries",
+          "model": "berries",
+          "availability": "display_asset"
+        }
+      ]
+    },
+    {
+      "id": "vegan_pantry",
+      "products": [
+        {
+          "id": "oats",
+          "name": "oats",
+          "model": "oat_canister",
+          "availability": "display_asset"
+        },
+        {
+          "id": "lentils",
+          "name": "lentils",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "rice",
+          "name": "rice",
+          "model": "rice_bag",
+          "availability": "display_asset"
+        },
+        {
+          "id": "beans",
+          "name": "beans",
+          "model": "bean_tin",
+          "availability": "display_asset"
+        },
+        {
+          "id": "tofu",
+          "name": "tofu",
+          "model": "tofu_packet",
+          "availability": "display_asset"
+        },
+        {
+          "id": "oat_drink",
+          "name": "oat drink",
+          "model": "oat_milk",
+          "availability": "display_asset"
+        },
+        {
+          "id": "nut_butter",
+          "name": "nut butter",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "trail_mix",
+          "name": "trail mix",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "dried_fruit",
+          "name": "dried fruit",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "plant_based_camp_meals",
+          "name": "plant based camp meals",
+          "model": null,
+          "availability": "planned"
+        }
+      ]
+    },
+    {
+      "id": "outdoor",
+      "products": [
+        {
+          "id": "trail_pack",
+          "name": "trail pack",
+          "model": "trail_pack",
+          "availability": "display_asset"
+        },
+        {
+          "id": "vegan_hiking_boots",
+          "name": "vegan hiking boots",
+          "model": "vegan_hiking_boots",
+          "availability": "display_asset"
+        },
+        {
+          "id": "camp_lantern",
+          "name": "camp lantern",
+          "model": "camp_lantern",
+          "availability": "display_asset"
+        },
+        {
+          "id": "rope_coil",
+          "name": "rope coil",
+          "model": "rope_coil",
+          "availability": "display_asset"
+        },
+        {
+          "id": "tent",
+          "name": "tent",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "sleeping_bag",
+          "name": "sleeping bag",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "water_filter",
+          "name": "water filter",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "compass",
+          "name": "compass",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "rain_shell",
+          "name": "rain shell",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "repair_kit",
+          "name": "repair kit",
+          "model": null,
+          "availability": "planned"
+        }
+      ]
+    },
+    {
+      "id": "clothes",
+      "products": [
+        {
+          "id": "rain_jacket",
+          "name": "rain jacket",
+          "model": "rain_jacket",
+          "availability": "display_asset"
+        },
+        {
+          "id": "hiking_trousers",
+          "name": "hiking trousers",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "plant_fiber_socks",
+          "name": "plant fiber socks",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "warm_hat",
+          "name": "warm hat",
+          "model": null,
+          "availability": "planned"
+        }
+      ]
+    },
+    {
+      "id": "general_and_toys",
+      "products": [
+        {
+          "id": "wooden_bird_toy",
+          "name": "wooden bird toy",
+          "model": "wooden_bird_toy",
+          "availability": "display_asset"
+        },
+        {
+          "id": "wooden_blocks",
+          "name": "wooden blocks",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "notebook",
+          "name": "notebook",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "reusable_bottle",
+          "name": "reusable bottle",
+          "model": null,
+          "availability": "planned"
+        }
+      ]
+    },
+    {
+      "id": "greenhouse",
+      "products": [
+        {
+          "id": "tomato_seedlings",
+          "name": "tomato seedlings",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "herbs",
+          "name": "herbs",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "fruiting_plants",
+          "name": "fruiting plants",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "seeds",
+          "name": "seeds",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "watering_can",
+          "name": "watering can",
+          "model": null,
+          "availability": "planned"
+        },
+        {
+          "id": "garden_tools",
+          "name": "garden tools",
+          "model": null,
+          "availability": "planned"
+        }
+      ]
+    },
+    {
+      "id": "additional_groceries",
+      "products": [
+        {
+          "id": "pasta_box",
+          "name": "pasta box",
+          "model": "pasta_box",
+          "availability": "display_asset"
+        },
+        {
+          "id": "soap_bar",
+          "name": "soap bar",
+          "model": "soap_bar",
+          "availability": "display_asset"
+        },
+        {
+          "id": "tea_box",
+          "name": "tea box",
+          "model": "tea_box",
+          "availability": "display_asset"
+        },
+        {
+          "id": "coffee_bag",
+          "name": "coffee bag",
+          "model": "coffee_bag",
+          "availability": "display_asset"
+        }
+      ]
+    }
+  ]
+}

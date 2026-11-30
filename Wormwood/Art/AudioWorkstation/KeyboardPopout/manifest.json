@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "offline_only": true,
+  "model": "ChordMachine.blend",
+  "piano_source": "../PianoKeyboard/PianoKeyboard.blend",
+  "images": [
+    "chord.png",
+    "chord_down.png",
+    "white.png",
+    "white_down.png",
+    "black.png",
+    "black_down.png"
+  ]
+}

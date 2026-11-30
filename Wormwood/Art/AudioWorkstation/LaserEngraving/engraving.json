@@ -1,0 +1,1239 @@
+{
+  "schema": 3,
+  "glyph_first": 32,
+  "glyph_count": 95,
+  "cell_width": 96,
+  "cell_height": 96,
+  "pitch_em": 0.0125,
+  "origin_em": [
+    -0.12,
+    -0.24
+  ],
+  "rows_per_glyph": 144,
+  "words_per_glyph": 576,
+  "bits_per_word": 16,
+  "binary": "engraving.bin",
+  "binary_sha256": "4eaa5023c03915b69b42a344f5bffea0c6943e210072e61330bb6a3aa64f8e71",
+  "density_binary": "density.bin",
+  "density_sha256": "9c668e51febc2dc662f44eddf4967b80dde51f4aad72380eeb29099b058f5917",
+  "density_edge": 128,
+  "density_levels": 8,
+  "density_texels_per_glyph": 21846,
+  "density_packing": "Per glyph: mip edges 128,64,32,16,8,4,2,1 in y-ascending row order, then one zero texel. Three layer channels are quantized to 8 bits after float mip generation. Two little-endian float32 values per texel: R+256*G, B; two texels per RGBA row.",
+  "density_domain": "Same origin_em and 1.2 em extent as occupancy. Each point contributes glint*exp(-distance_squared/radius_squared), analytically integrated over texel area with separable erf. Clamp base density to [0,1], then average float mips. Layer shifts, weights, opacity and scatter gain are not baked.",
+  "packing": "little-endian float32 RGBA rows; each float is one exact 16-bit occupancy integer; y ascending then x",
+  "font": "AlegreyaSans-Regular.ttf",
+  "font_sha256": "2056cd2af61bd953de29408e7f16167df25dbbcd1400ad9d3e0b7c72fab423b5",
+  "glyph_extraction": "Blender filled FONT evaluated mesh triangles with .008 em inward stroke offset; sample each lattice cell centre. Original font metrics are measured without the offset.",
+  "advance_extraction": "width(A+glyph+A)-width(AA) in the same Blender font; no string kerning in native layout",
+  "glyphs": [
+    {
+      "codepoint": 32,
+      "advance_em": 0.13095247745513916,
+      "occupied_cells": 0,
+      "bounds_em": null
+    },
+    {
+      "codepoint": 33,
+      "advance_em": 0.20317459106445312,
+      "occupied_cells": 107,
+      "bounds_em": [
+        0.07375000000000001,
+        0.016250000000000042,
+        0.12375000000000003,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 34,
+      "advance_em": 0.2222222089767456,
+      "occupied_cells": 49,
+      "bounds_em": [
+        0.06125000000000003,
+        0.3662500000000001,
+        0.17375000000000002,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 35,
+      "advance_em": 0.4095238447189331,
+      "occupied_cells": 204,
+      "bounds_em": [
+        0.036250000000000004,
+        0.04125000000000001,
+        0.37375,
+        0.44125000000000003
+      ]
+    },
+    {
+      "codepoint": 36,
+      "advance_em": 0.34444451332092285,
+      "occupied_cells": 212,
+      "bounds_em": [
+        0.048750000000000016,
+        0.028749999999999998,
+        0.27375000000000005,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 37,
+      "advance_em": 0.653968334197998,
+      "occupied_cells": 369,
+      "bounds_em": [
+        0.048750000000000016,
+        -0.05874999999999997,
+        0.6112500000000001,
+        0.5162500000000001
+      ]
+    },
+    {
+      "codepoint": 38,
+      "advance_em": 0.5507937669754028,
+      "occupied_cells": 365,
+      "bounds_em": [
+        0.06125000000000003,
+        -0.00874999999999998,
+        0.52375,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 39,
+      "advance_em": 0.1317460536956787,
+      "occupied_cells": 23,
+      "bounds_em": [
+        0.06125000000000003,
+        0.3662500000000001,
+        0.08625000000000002,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 40,
+      "advance_em": 0.22857141494750977,
+      "occupied_cells": 135,
+      "bounds_em": [
+        0.07375000000000001,
+        -0.09624999999999997,
+        0.21125000000000005,
+        0.5162500000000001
+      ]
+    },
+    {
+      "codepoint": 41,
+      "advance_em": 0.22857141494750977,
+      "occupied_cells": 138,
+      "bounds_em": [
+        0.02375000000000002,
+        -0.09624999999999997,
+        0.14875,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 42,
+      "advance_em": 0.2968254089355469,
+      "occupied_cells": 58,
+      "bounds_em": [
+        0.048750000000000016,
+        0.34125000000000005,
+        0.26125000000000004,
+        0.56625
+      ]
+    },
+    {
+      "codepoint": 43,
+      "advance_em": 0.38095247745513916,
+      "occupied_cells": 97,
+      "bounds_em": [
+        0.036250000000000004,
+        0.05375000000000002,
+        0.33625000000000005,
+        0.3662500000000001
+      ]
+    },
+    {
+      "codepoint": 44,
+      "advance_em": 0.18174612522125244,
+      "occupied_cells": 2,
+      "bounds_em": [
+        0.08625000000000002,
+        0.05375000000000002,
+        0.09875,
+        0.05375000000000002
+      ]
+    },
+    {
+      "codepoint": 45,
+      "advance_em": 0.24365079402923584,
+      "occupied_cells": 37,
+      "bounds_em": [
+        0.036250000000000004,
+        0.17875000000000002,
+        0.21125000000000005,
+        0.22875
+      ]
+    },
+    {
+      "codepoint": 46,
+      "advance_em": 0.18174612522125244,
+      "occupied_cells": 16,
+      "bounds_em": [
+        0.07375000000000001,
+        0.016250000000000042,
+        0.11125000000000002,
+        0.05375000000000002
+      ]
+    },
+    {
+      "codepoint": 47,
+      "advance_em": 0.22777783870697021,
+      "occupied_cells": 133,
+      "bounds_em": [
+        0.036250000000000004,
+        -0.07124999999999998,
+        0.21125000000000005,
+        0.52875
+      ]
+    },
+    {
+      "codepoint": 48,
+      "advance_em": 0.4190477132797241,
+      "occupied_cells": 248,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.37375,
+        0.3912500000000001
+      ]
+    },
+    {
+      "codepoint": 49,
+      "advance_em": 0.27301597595214844,
+      "occupied_cells": 122,
+      "bounds_em": [
+        0.02375000000000002,
+        0.016250000000000042,
+        0.16125,
+        0.37875000000000003
+      ]
+    },
+    {
+      "codepoint": 50,
+      "advance_em": 0.3611111640930176,
+      "occupied_cells": 192,
+      "bounds_em": [
+        0.048750000000000016,
+        0.016250000000000042,
+        0.32375000000000004,
+        0.37875000000000003
+      ]
+    },
+    {
+      "codepoint": 51,
+      "advance_em": 0.326984167098999,
+      "occupied_cells": 214,
+      "bounds_em": [
+        0.036250000000000004,
+        -0.05874999999999997,
+        0.27375000000000005,
+        0.37875000000000003
+      ]
+    },
+    {
+      "codepoint": 52,
+      "advance_em": 0.3817460536956787,
+      "occupied_cells": 212,
+      "bounds_em": [
+        0.036250000000000004,
+        -0.05874999999999997,
+        0.33625000000000005,
+        0.37875000000000003
+      ]
+    },
+    {
+      "codepoint": 53,
+      "advance_em": 0.33174610137939453,
+      "occupied_cells": 215,
+      "bounds_em": [
+        0.036250000000000004,
+        -0.05874999999999997,
+        0.28625,
+        0.37875000000000003
+      ]
+    },
+    {
+      "codepoint": 54,
+      "advance_em": 0.3730158805847168,
+      "occupied_cells": 256,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.32375000000000004,
+        0.4537500000000001
+      ]
+    },
+    {
+      "codepoint": 55,
+      "advance_em": 0.33095240592956543,
+      "occupied_cells": 171,
+      "bounds_em": [
+        0.036250000000000004,
+        -0.05874999999999997,
+        0.29875,
+        0.37875000000000003
+      ]
+    },
+    {
+      "codepoint": 56,
+      "advance_em": 0.37619054317474365,
+      "occupied_cells": 274,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.32375000000000004,
+        0.4537500000000001
+      ]
+    },
+    {
+      "codepoint": 57,
+      "advance_em": 0.3730158805847168,
+      "occupied_cells": 248,
+      "bounds_em": [
+        0.048750000000000016,
+        -0.05874999999999997,
+        0.32375000000000004,
+        0.3912500000000001
+      ]
+    },
+    {
+      "codepoint": 58,
+      "advance_em": 0.18174612522125244,
+      "occupied_cells": 33,
+      "bounds_em": [
+        0.06125000000000003,
+        0.016250000000000042,
+        0.11125000000000002,
+        0.26625
+      ]
+    },
+    {
+      "codepoint": 59,
+      "advance_em": 0.18174612522125244,
+      "occupied_cells": 18,
+      "bounds_em": [
+        0.06125000000000003,
+        0.05375000000000002,
+        0.11125000000000002,
+        0.26625
+      ]
+    },
+    {
+      "codepoint": 60,
+      "advance_em": 0.38095247745513916,
+      "occupied_cells": 109,
+      "bounds_em": [
+        0.048750000000000016,
+        0.07875000000000004,
+        0.33625000000000005,
+        0.34125000000000005
+      ]
+    },
+    {
+      "codepoint": 61,
+      "advance_em": 0.38095247745513916,
+      "occupied_cells": 100,
+      "bounds_em": [
+        0.036250000000000004,
+        0.14125000000000004,
+        0.33625000000000005,
+        0.27875000000000005
+      ]
+    },
+    {
+      "codepoint": 62,
+      "advance_em": 0.38095247745513916,
+      "occupied_cells": 112,
+      "bounds_em": [
+        0.048750000000000016,
+        0.07875000000000004,
+        0.33625000000000005,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 63,
+      "advance_em": 0.2626984119415283,
+      "occupied_cells": 124,
+      "bounds_em": [
+        0.06125000000000003,
+        0.016250000000000042,
+        0.24875000000000003,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 64,
+      "advance_em": 0.6547619104385376,
+      "occupied_cells": 492,
+      "bounds_em": [
+        0.048750000000000016,
+        -0.14625,
+        0.6112500000000001,
+        0.47875
+      ]
+    },
+    {
+      "codepoint": 65,
+      "advance_em": 0.45873022079467773,
+      "occupied_cells": 304,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.42375000000000007,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 66,
+      "advance_em": 0.42619049549102783,
+      "occupied_cells": 406,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.38625,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 67,
+      "advance_em": 0.41269850730895996,
+      "occupied_cells": 260,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.37375,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 68,
+      "advance_em": 0.5126984119415283,
+      "occupied_cells": 406,
+      "bounds_em": [
+        0.08625000000000002,
+        0.003750000000000031,
+        0.47375,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 69,
+      "advance_em": 0.3825397491455078,
+      "occupied_cells": 299,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.34875,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 70,
+      "advance_em": 0.34444451332092285,
+      "occupied_cells": 248,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.33625000000000005,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 71,
+      "advance_em": 0.47619056701660156,
+      "occupied_cells": 325,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.41125,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 72,
+      "advance_em": 0.5420635938644409,
+      "occupied_cells": 342,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.44875,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 73,
+      "advance_em": 0.21269845962524414,
+      "occupied_cells": 156,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.12375000000000003,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 74,
+      "advance_em": 0.2460317611694336,
+      "occupied_cells": 205,
+      "bounds_em": [
+        0.02375000000000002,
+        -0.05874999999999997,
+        0.16125,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 75,
+      "advance_em": 0.4333333969116211,
+      "occupied_cells": 315,
+      "bounds_em": [
+        0.08625000000000002,
+        0.003750000000000031,
+        0.41125,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 76,
+      "advance_em": 0.3301588296890259,
+      "occupied_cells": 201,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.31125,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 77,
+      "advance_em": 0.6261905431747437,
+      "occupied_cells": 449,
+      "bounds_em": [
+        0.06125000000000003,
+        0.016250000000000042,
+        0.56125,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 78,
+      "advance_em": 0.5420635938644409,
+      "occupied_cells": 398,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.44875,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 79,
+      "advance_em": 0.5039682388305664,
+      "occupied_cells": 384,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.46125000000000005,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 80,
+      "advance_em": 0.41269850730895996,
+      "occupied_cells": 322,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.37375,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 81,
+      "advance_em": 0.5071429014205933,
+      "occupied_cells": 451,
+      "bounds_em": [
+        0.048750000000000016,
+        -0.13374999999999998,
+        0.56125,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 82,
+      "advance_em": 0.44047629833221436,
+      "occupied_cells": 378,
+      "bounds_em": [
+        0.08625000000000002,
+        0.003750000000000031,
+        0.39875000000000005,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 83,
+      "advance_em": 0.374603271484375,
+      "occupied_cells": 274,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.32375000000000004,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 84,
+      "advance_em": 0.388888955116272,
+      "occupied_cells": 209,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.36125,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 85,
+      "advance_em": 0.4968254566192627,
+      "occupied_cells": 334,
+      "bounds_em": [
+        0.07375000000000001,
+        0.003750000000000031,
+        0.42375000000000007,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 86,
+      "advance_em": 0.44761908054351807,
+      "occupied_cells": 254,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.42375000000000007,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 87,
+      "advance_em": 0.7087302207946777,
+      "occupied_cells": 444,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.68625,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 88,
+      "advance_em": 0.46746039390563965,
+      "occupied_cells": 301,
+      "bounds_em": [
+        0.048750000000000016,
+        0.016250000000000042,
+        0.42375000000000007,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 89,
+      "advance_em": 0.4190477132797241,
+      "occupied_cells": 235,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.38625,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 90,
+      "advance_em": 0.4190477132797241,
+      "occupied_cells": 302,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.37375,
+        0.4912500000000001
+      ]
+    },
+    {
+      "codepoint": 91,
+      "advance_em": 0.22857141494750977,
+      "occupied_cells": 124,
+      "bounds_em": [
+        0.08625000000000002,
+        -0.08374999999999999,
+        0.21125000000000005,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 92,
+      "advance_em": 0.22777783870697021,
+      "occupied_cells": 132,
+      "bounds_em": [
+        0.02375000000000002,
+        -0.07124999999999998,
+        0.19875000000000004,
+        0.52875
+      ]
+    },
+    {
+      "codepoint": 93,
+      "advance_em": 0.22857141494750977,
+      "occupied_cells": 161,
+      "bounds_em": [
+        0.02375000000000002,
+        -0.08374999999999999,
+        0.13625000000000004,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 94,
+      "advance_em": 0.33650803565979004,
+      "occupied_cells": 108,
+      "bounds_em": [
+        0.036250000000000004,
+        0.10375000000000001,
+        0.29875,
+        0.37875000000000003
+      ]
+    },
+    {
+      "codepoint": 95,
+      "advance_em": 0.35714292526245117,
+      "occupied_cells": 58,
+      "bounds_em": [
+        -0.0012499999999999872,
+        -0.09624999999999997,
+        0.34875,
+        -0.08374999999999999
+      ]
+    },
+    {
+      "codepoint": 96,
+      "advance_em": 0.30873024463653564,
+      "occupied_cells": 26,
+      "bounds_em": [
+        0.08625000000000002,
+        0.4287500000000001,
+        0.21125000000000005,
+        0.52875
+      ]
+    },
+    {
+      "codepoint": 97,
+      "advance_em": 0.36666667461395264,
+      "occupied_cells": 216,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.32375000000000004,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 98,
+      "advance_em": 0.4063493013381958,
+      "occupied_cells": 291,
+      "bounds_em": [
+        0.08625000000000002,
+        0.003750000000000031,
+        0.36125,
+        0.54125
+      ]
+    },
+    {
+      "codepoint": 99,
+      "advance_em": 0.3055555820465088,
+      "occupied_cells": 167,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.27375000000000005,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 100,
+      "advance_em": 0.4095238447189331,
+      "occupied_cells": 303,
+      "bounds_em": [
+        0.048750000000000016,
+        0.016250000000000042,
+        0.37375,
+        0.54125
+      ]
+    },
+    {
+      "codepoint": 101,
+      "advance_em": 0.3587301969528198,
+      "occupied_cells": 222,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.31125,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 102,
+      "advance_em": 0.24047625064849854,
+      "occupied_cells": 198,
+      "bounds_em": [
+        0.048750000000000016,
+        0.016250000000000042,
+        0.26125000000000004,
+        0.54125
+      ]
+    },
+    {
+      "codepoint": 103,
+      "advance_em": 0.3865079879760742,
+      "occupied_cells": 330,
+      "bounds_em": [
+        0.06125000000000003,
+        -0.13374999999999998,
+        0.37375,
+        0.3662500000000001
+      ]
+    },
+    {
+      "codepoint": 104,
+      "advance_em": 0.41269850730895996,
+      "occupied_cells": 248,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.33625000000000005,
+        0.54125
+      ]
+    },
+    {
+      "codepoint": 105,
+      "advance_em": 0.18888890743255615,
+      "occupied_cells": 120,
+      "bounds_em": [
+        0.07375000000000001,
+        0.016250000000000042,
+        0.11125000000000002,
+        0.5162500000000001
+      ]
+    },
+    {
+      "codepoint": 106,
+      "advance_em": 0.2103174924850464,
+      "occupied_cells": 165,
+      "bounds_em": [
+        0.02375000000000002,
+        -0.13374999999999998,
+        0.13625000000000004,
+        0.5162500000000001
+      ]
+    },
+    {
+      "codepoint": 107,
+      "advance_em": 0.3619048595428467,
+      "occupied_cells": 235,
+      "bounds_em": [
+        0.08625000000000002,
+        0.003750000000000031,
+        0.33625000000000005,
+        0.54125
+      ]
+    },
+    {
+      "codepoint": 108,
+      "advance_em": 0.19603180885314941,
+      "occupied_cells": 129,
+      "bounds_em": [
+        0.08625000000000002,
+        0.016250000000000042,
+        0.11125000000000002,
+        0.54125
+      ]
+    },
+    {
+      "codepoint": 109,
+      "advance_em": 0.6317461729049683,
+      "occupied_cells": 361,
+      "bounds_em": [
+        0.07375000000000001,
+        0.016250000000000042,
+        0.56125,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 110,
+      "advance_em": 0.40873026847839355,
+      "occupied_cells": 234,
+      "bounds_em": [
+        0.07375000000000001,
+        0.016250000000000042,
+        0.33625000000000005,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 111,
+      "advance_em": 0.3896825313568115,
+      "occupied_cells": 224,
+      "bounds_em": [
+        0.048750000000000016,
+        0.003750000000000031,
+        0.33625000000000005,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 112,
+      "advance_em": 0.4015873670578003,
+      "occupied_cells": 296,
+      "bounds_em": [
+        0.07375000000000001,
+        -0.13374999999999998,
+        0.34875,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 113,
+      "advance_em": 0.4015873670578003,
+      "occupied_cells": 281,
+      "bounds_em": [
+        0.048750000000000016,
+        -0.13374999999999998,
+        0.32375000000000004,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 114,
+      "advance_em": 0.25634920597076416,
+      "occupied_cells": 131,
+      "bounds_em": [
+        0.07375000000000001,
+        0.016250000000000042,
+        0.23625000000000002,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 115,
+      "advance_em": 0.29365086555480957,
+      "occupied_cells": 176,
+      "bounds_em": [
+        0.036250000000000004,
+        0.003750000000000031,
+        0.24875000000000003,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 116,
+      "advance_em": 0.25317466259002686,
+      "occupied_cells": 163,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.22375,
+        0.4287500000000001
+      ]
+    },
+    {
+      "codepoint": 117,
+      "advance_em": 0.4055556058883667,
+      "occupied_cells": 240,
+      "bounds_em": [
+        0.07375000000000001,
+        0.003750000000000031,
+        0.37375,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 118,
+      "advance_em": 0.3373016119003296,
+      "occupied_cells": 165,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.31125,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 119,
+      "advance_em": 0.5365079641342163,
+      "occupied_cells": 296,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.5112500000000001,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 120,
+      "advance_em": 0.3452380895614624,
+      "occupied_cells": 182,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.31125,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 121,
+      "advance_em": 0.3380953073501587,
+      "occupied_cells": 214,
+      "bounds_em": [
+        -0.0012499999999999872,
+        -0.13374999999999998,
+        0.31125,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 122,
+      "advance_em": 0.326984167098999,
+      "occupied_cells": 179,
+      "bounds_em": [
+        0.036250000000000004,
+        0.016250000000000042,
+        0.28625,
+        0.35375
+      ]
+    },
+    {
+      "codepoint": 123,
+      "advance_em": 0.22857141494750977,
+      "occupied_cells": 163,
+      "bounds_em": [
+        0.048750000000000016,
+        -0.09624999999999997,
+        0.21125000000000005,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 124,
+      "advance_em": 0.24920642375946045,
+      "occupied_cells": 198,
+      "bounds_em": [
+        0.11125000000000002,
+        -0.19624999999999998,
+        0.13625000000000004,
+        0.6162500000000001
+      ]
+    },
+    {
+      "codepoint": 125,
+      "advance_em": 0.22857141494750977,
+      "occupied_cells": 154,
+      "bounds_em": [
+        0.02375000000000002,
+        -0.09624999999999997,
+        0.17375000000000002,
+        0.50375
+      ]
+    },
+    {
+      "codepoint": 126,
+      "advance_em": 0.38095247745513916,
+      "occupied_cells": 50,
+      "bounds_em": [
+        0.06125000000000003,
+        0.17875000000000002,
+        0.32375000000000004,
+        0.24125000000000002
+      ]
+    }
+  ],
+  "style": {
+    "layer_offsets_em": [
+      0.0,
+      0.07,
+      0.14
+    ],
+    "radius_em": 0.00375,
+    "radius_depth_ratio": 0.45,
+    "layer_shift_cells": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.7,
+        -3.6
+      ],
+      [
+        1.7,
+        -9.2
+      ]
+    ],
+    "layer_weights": [
+      1.0,
+      0.25,
+      0.08
+    ],
+    "point_jitter_cells": 0.24,
+    "point_radius_range": [
+      0.6,
+      1.4
+    ],
+    "opacity": 0.55,
+    "base_color_linear_rgb": [
+      0.96,
+      0.97,
+      1.0
+    ],
+    "scatter_gain": 2.4,
+    "stroke_inset_em": 0.008,
+    "front_depth_minor_fraction": 0.04
+  },
+  "demo_blocks": [
+    {
+      "panel_index": 2,
+      "panel_name": "GemPanel_Tall",
+      "margin_px": 9.6,
+      "lines": [
+        {
+          "text": "LIBRARY",
+          "font_size_px": 20.4,
+          "baseline_px": [
+            0.0,
+            20.4
+          ]
+        },
+        {
+          "text": "Sounds",
+          "font_size_px": 15.6,
+          "baseline_px": [
+            0.0,
+            55.2
+          ]
+        },
+        {
+          "text": "AUDIO",
+          "font_size_px": 14.4,
+          "baseline_px": [
+            0.0,
+            91.2
+          ]
+        },
+        {
+          "text": "Glass Bell.wav",
+          "font_size_px": 16.8,
+          "baseline_px": [
+            0.0,
+            134.4
+          ]
+        },
+        {
+          "text": "Forest Rain.wav",
+          "font_size_px": 16.8,
+          "baseline_px": [
+            0.0,
+            177.6
+          ]
+        },
+        {
+          "text": "Soft Pulse.wav",
+          "font_size_px": 16.8,
+          "baseline_px": [
+            0.0,
+            220.8
+          ]
+        }
+      ],
+      "bbox_px": [
+        0.4236225966303271,
+        10.216204757185329,
+        81.5062593211209,
+        222.79266481665016
+      ],
+      "reference_fit_metres_per_px": 0.0018055555555555557
+    },
+    {
+      "panel_index": 3,
+      "panel_name": "GemPanel_Compact",
+      "margin_px": 9.6,
+      "lines": [
+        {
+          "text": "SETTINGS",
+          "font_size_px": 21.6,
+          "baseline_px": [
+            0.0,
+            21.6
+          ]
+        },
+        {
+          "text": "LOAD",
+          "font_size_px": 21.6,
+          "baseline_px": [
+            0.0,
+            86.4
+          ]
+        },
+        {
+          "text": "SAVE",
+          "font_size_px": 21.6,
+          "baseline_px": [
+            0.0,
+            151.2
+          ]
+        },
+        {
+          "text": "ORIGAMI",
+          "font_size_px": 21.6,
+          "baseline_px": [
+            0.0,
+            216.0
+          ]
+        }
+      ],
+      "bbox_px": [
+        0.9175076313181372,
+        10.602517343904855,
+        67.348600126809,
+        218.53662993062437
+      ],
+      "reference_fit_metres_per_px": 0.0009113558401359358
+    }
+  ],
+  "point_hash": "n=(x*73+y*151+glyphIndex*199+layer*283+salt*317)%997; h=((n*n*157+n*313)%1009)/1009; glyphIndex=codepoint-32",
+  "point_variation": "salts 1/2: XY jitter; salt 3: radius; salt 4: octahedron Z rotation; all occupied cells retained",
+  "native_style": "Baked narrow microfracture-density fields accelerate the same three interior depth slices with faint shifted wisps; this is not a screen overlay. Point brightness .55+1.8*hash(salt4)^6 is baked; native applies style.scatter_gain. Cycles material is non-emissive. Exact Cycles appearance parity is not claimed.",
+  "retired_style": "Schema 1 equal-strength depth slices and broad reconstruction merged individual fracture points into heavy blurred strokes.",
+  "reference_viewport_px": [
+    1280,
+    720
+  ],
+  "reference_metres_per_px": 0.0018055555555555557,
+  "fit": "uniform min(reference_metres_per_px, safe_width/(bbox_width+2*margin), safe_height/(bbox_height+2*margin)); safe dimensions = panel dimensions - .31*minor; top-left align padded bbox",
+  "source_blend_sha256": {
+    "GemPanels.blend": "c126a70ce86b9fe19a0fd3fafdf8dc38a82a5b7c1db7486e20cb04923179fd0b",
+    "GemPanels_parametric.blend": "fce6d5a1eef14097766ec32c454fd91a6b04e7f1f9788ee54bd136e488caafaf"
+  },
+  "blender_version": "5.0.1",
+  "scope": "Decorative ASCII example and runtime glyph data, no browser/settings functionality. Blender uses faceted microfractures; native uses filtered density slices at matching fracture centres."
+}

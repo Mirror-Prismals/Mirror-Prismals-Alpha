@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "base": 2910720,
+  "capacity": 262144,
+  "rows": 144875,
+  "runtime_sha256": "a1b5ffa154ea521b37e4c6c6f995acf4e1519284061617769b1c94e0193db290",
+  "assets": [
+    {
+      "name": "GemButton_Wide",
+      "source": "GemButtons/GemButton_Wide.glb",
+      "source_sha256": "c0b83e9be65d00989aa3d3deebdd0108df6ed5d41331a2fa426e7479f798f8d5",
+      "material_base": 2910720,
+      "materials": 1,
+      "flat_morph_targets": 0,
+      "root": 2910760,
+      "end": 2910931,
+      "min": [
+        -0.04000000283122063,
+        -0.014999999664723873,
+        -0.017249999567866325
+      ],
+      "max": [
+        0.04000000283122063,
+        0.014999999664723873,
+        1.788139358804841e-10
+      ],
+      "node_count": 57,
+      "max_depth": 8,
+      "leaf_size": 4,
+      "triangles": 76,
+      "triangle_rows": 456,
+      "traversal_limit": 57
+    },
+    {
+      "name": "GemButton_Mini",
+      "source": "GemButtons/GemButton_Mini.glb",
+      "source_sha256": "524358c6c588d7c6205b7d1559f87f2f99188c2b5389a1e9ec325564f90026e2",
+      "material_base": 2911387,
+      "materials": 1,
+      "flat_morph_targets": 0,
+      "root": 2911427,
+      "end": 2911586,
+      "min": [
+        -0.010999999940395355,
+        -0.010999999940395355,
+        -0.012649999931454659
+      ],
+      "max": [
+        0.010999999940395355,
+        0.010999999940395355,
+        1.3113021779531664e-10
+      ],
+      "node_count": 53,
+      "max_depth": 6,
+      "leaf_size": 4,
+      "triangles": 76,
+      "triangle_rows": 456,
+      "traversal_limit": 53
+    },
+    {
+      "name": "TapeClip_Long",
+      "source": "TapeClips/TapeClip_Long.glb",
+      "source_sha256": "31710ec0d77936ed0db841c399187a81caf73886f66cdf9f1319b8a7e2c9c5bd",
+      "material_base": 2912042,
+      "materials": 3,
+      "flat_morph_targets": 3,
+      "root": 2912162,
+      "end": 2945651,
+      "min": [
+        0.0,
+        -0.017999999225139618,
+        0.0
+      ],
+      "max": [
+        0.2199999988079071,
+        0.017999999225139618,
+        0.00044999999227002263
+      ],
+      "node_count": 11163,
+      "max_depth": 17,
+      "leaf_size": 4,
+      "triangles": 18324,
+      "triangle_rows": 109944,
+      "traversal_limit": 11163
+    }
+  ],
+  "duration_method": "uniform authored tape tiles clipped at exact elapsed-time boundaries; no X stretching",
+  "waveform": "none; only source-derived content may be added"
+}

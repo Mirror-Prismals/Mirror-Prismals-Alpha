@@ -1,0 +1,219 @@
+[
+  {
+    "id": "classic_katana",
+    "name": "Classic Katana",
+    "description": "A clean, sharply tapered steel slash with a bright cutting edge.",
+    "style": "katana",
+    "rarity": "starter",
+    "unlocked_by_default": true,
+    "unlock_hint": "Starter blade",
+    "colors": [
+      "E8FBFFFF",
+      "72E8FFFF",
+      "199CCEFF"
+    ],
+    "width": 17.0,
+    "lifetime": 0.22,
+    "glow": 0.62,
+    "taper": 1.65,
+    "speed_response": 1.15,
+    "smoothing": 0.1,
+    "turbulence": 0.0,
+    "pulse": 0.0,
+    "echo_layers": 0,
+    "particles": {
+      "type": "none",
+      "rate": 0.0,
+      "lifetime": 0.2,
+      "size": 2.0,
+      "speed": 0.0,
+      "gravity": 0.0
+    }
+  },
+  {
+    "id": "firebrand",
+    "name": "Firebrand",
+    "description": "A turbulent flame blade that sheds hot embers and breathes as it moves.",
+    "style": "flame",
+    "rarity": "rare",
+    "unlocked_by_default": true,
+    "unlock_hint": "Chain fast cuts",
+    "colors": [
+      "FFF4A8FF",
+      "FF8A1CFF",
+      "E5162DFF"
+    ],
+    "width": 24.0,
+    "lifetime": 0.34,
+    "glow": 0.95,
+    "taper": 0.82,
+    "speed_response": 1.3,
+    "smoothing": 0.18,
+    "turbulence": 7.5,
+    "pulse": 0.18,
+    "echo_layers": 1,
+    "particles": {
+      "type": "ember",
+      "rate": 0.19,
+      "lifetime": 0.48,
+      "size": 4.2,
+      "speed": 115.0,
+      "gravity": -42.0
+    }
+  },
+  {
+    "id": "frostbite",
+    "name": "Frostbite",
+    "description": "A segmented crystalline edge that fractures into spinning ice shards.",
+    "style": "crystal",
+    "rarity": "rare",
+    "unlocked_by_default": true,
+    "unlock_hint": "Make precise cuts",
+    "colors": [
+      "FFFFFFFF",
+      "A7EEFFFF",
+      "477CFFFF"
+    ],
+    "width": 21.0,
+    "lifetime": 0.42,
+    "glow": 0.7,
+    "taper": 1.18,
+    "speed_response": 0.92,
+    "smoothing": 0.06,
+    "turbulence": 1.8,
+    "pulse": 0.06,
+    "echo_layers": 0,
+    "particles": {
+      "type": "shard",
+      "rate": 0.12,
+      "lifetime": 0.62,
+      "size": 5.8,
+      "speed": 82.0,
+      "gravity": 74.0
+    }
+  },
+  {
+    "id": "stormfang",
+    "name": "Stormfang",
+    "description": "An unstable lightning blade with jagged edges and branching arcs.",
+    "style": "electric",
+    "rarity": "epic",
+    "unlocked_by_default": true,
+    "unlock_hint": "Reach high cursor velocity",
+    "colors": [
+      "FFFFFFFF",
+      "55E9FFFF",
+      "875CFFFF"
+    ],
+    "width": 14.0,
+    "lifetime": 0.19,
+    "glow": 1.0,
+    "taper": 0.72,
+    "speed_response": 1.55,
+    "smoothing": 0.02,
+    "turbulence": 13.0,
+    "pulse": 0.42,
+    "echo_layers": 2,
+    "particles": {
+      "type": "spark",
+      "rate": 0.14,
+      "lifetime": 0.22,
+      "size": 2.7,
+      "speed": 190.0,
+      "gravity": 0.0
+    }
+  },
+  {
+    "id": "prismatic_edge",
+    "name": "Prismatic Edge",
+    "description": "A living spectrum with chromatic echoes that cycle during every swing.",
+    "style": "spectrum",
+    "rarity": "legendary",
+    "unlocked_by_default": true,
+    "unlock_hint": "Master every blade family",
+    "colors": [
+      "FF335CFF",
+      "48F29AFF",
+      "557CFFFF"
+    ],
+    "width": 20.0,
+    "lifetime": 0.38,
+    "glow": 0.88,
+    "taper": 1.0,
+    "speed_response": 1.08,
+    "smoothing": 0.14,
+    "turbulence": 2.0,
+    "pulse": 0.16,
+    "echo_layers": 3,
+    "particles": {
+      "type": "star",
+      "rate": 0.08,
+      "lifetime": 0.44,
+      "size": 4.0,
+      "speed": 68.0,
+      "gravity": 14.0
+    }
+  },
+  {
+    "id": "void_reaver",
+    "name": "Void Reaver",
+    "description": "A dark negative-space cut surrounded by a magenta rim and drifting smoke.",
+    "style": "shadow",
+    "rarity": "mythic",
+    "unlocked_by_default": true,
+    "unlock_hint": "Discover the hidden workspace",
+    "colors": [
+      "F052FFFF",
+      "35104FFF",
+      "05020AFF"
+    ],
+    "width": 29.0,
+    "lifetime": 0.52,
+    "glow": 0.48,
+    "taper": 0.64,
+    "speed_response": 0.78,
+    "smoothing": 0.24,
+    "turbulence": 4.5,
+    "pulse": 0.1,
+    "echo_layers": 2,
+    "particles": {
+      "type": "smoke",
+      "rate": 0.16,
+      "lifetime": 0.75,
+      "size": 8.5,
+      "speed": 34.0,
+      "gravity": -18.0
+    }
+  },
+  {
+    "id": "comet_cleaver",
+    "name": "Comet Cleaver",
+    "description": "A heavy celestial blade with a broad head, long afterimage, and star debris.",
+    "style": "comet",
+    "rarity": "epic",
+    "unlocked_by_default": true,
+    "unlock_hint": "Travel through multiple worlds",
+    "colors": [
+      "FFFFFFFF",
+      "FFD86BFF",
+      "FF5A88FF"
+    ],
+    "width": 34.0,
+    "lifetime": 0.58,
+    "glow": 1.0,
+    "taper": 0.48,
+    "speed_response": 1.4,
+    "smoothing": 0.2,
+    "turbulence": 1.0,
+    "pulse": 0.24,
+    "echo_layers": 3,
+    "particles": {
+      "type": "star",
+      "rate": 0.2,
+      "lifetime": 0.65,
+      "size": 5.5,
+      "speed": 105.0,
+      "gravity": 28.0
+    }
+  }
+]

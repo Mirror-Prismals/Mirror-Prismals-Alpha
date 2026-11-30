@@ -1,0 +1,297 @@
+{
+  "description": "Ground tiles from Cardinal original atlas; retained tree bark tiles from the Pennsylvania woodland atlas.",
+  "tiles": [
+    {
+      "material": 0,
+      "original_slot": 653,
+      "art": "GrassBlockMeadowTex: MeadowGrassBlock top",
+      "source": "original_atlas"
+    },
+    {
+      "material": 1,
+      "original_slot": 712,
+      "art": "GrassBlockTex: Grass top",
+      "source": "original_atlas"
+    },
+    {
+      "material": 2,
+      "original_slot": 713,
+      "art": "GrassBlockTexV002: GrassConiferVariant2 top",
+      "source": "original_atlas"
+    },
+    {
+      "material": 3,
+      "original_slot": 33,
+      "art": "DirtBlockTex: DirtExternal",
+      "source": "original_atlas"
+    },
+    {
+      "material": 4,
+      "original_slot": 461,
+      "art": "DepthStoneBlockTex: crystal cave wall",
+      "source": "original_atlas"
+    },
+    {
+      "material": 5,
+      "original_slot": 34,
+      "art": "StoneBlockTex: StoneExternal",
+      "source": "original_atlas"
+    },
+    {
+      "material": 6,
+      "original_slot": 4,
+      "art": "SandBlockBeachTex: BeachSand",
+      "source": "original_atlas"
+    },
+    {
+      "material": 7,
+      "original_slot": 274,
+      "art": "SandBlockSeabedTex: SeabedSand",
+      "source": "original_atlas"
+    },
+    {
+      "material": 8,
+      "original_slot": 18,
+      "art": "red oak gray vertical bark",
+      "source": "woodland_atlas"
+    },
+    {
+      "material": 9,
+      "original_slot": 17,
+      "art": "shagbark hickory long peeling gray bark",
+      "source": "woodland_atlas"
+    },
+    {
+      "material": 10,
+      "original_slot": 16,
+      "art": "sweet birch dark bark with horizontal lenticels",
+      "source": "woodland_atlas"
+    },
+    {
+      "material": 11,
+      "original_slot": 12,
+      "art": "eastern hemlock gray-brown vertically furrowed bark",
+      "source": "woodland_atlas"
+    },
+    {
+      "material": 12,
+      "original_slot": 13,
+      "art": "eastern white pine dark plated bark",
+      "source": "woodland_atlas"
+    },
+    {
+      "material": 13,
+      "original_slot": 714,
+      "art": "GrassBlockTexV003: GrassConiferVariant3 top",
+      "source": "original_atlas"
+    },
+    {
+      "material": 14,
+      "original_slot": 715,
+      "art": "GrassBlockTexV004: GrassConiferVariant4 top",
+      "source": "original_atlas"
+    },
+    {
+      "material": 15,
+      "original_slot": 534,
+      "art": "DepthPurpleDirtTex",
+      "source": "original_atlas"
+    },
+    {
+      "material": 16,
+      "original_slot": 595,
+      "art": "DepthCopperSulfateOreTex",
+      "source": "original_atlas"
+    },
+    {
+      "material": 17,
+      "original_slot": 598,
+      "art": "DepthLodestoneOreV001",
+      "source": "original_atlas"
+    },
+    {
+      "material": 18,
+      "original_slot": 599,
+      "art": "DepthLodestoneOreV002",
+      "source": "original_atlas"
+    },
+    {
+      "material": 19,
+      "original_slot": 600,
+      "art": "DepthLodestoneOreV003",
+      "source": "original_atlas"
+    },
+    {
+      "material": 20,
+      "original_slot": 601,
+      "art": "DepthLodestoneOreV004",
+      "source": "original_atlas"
+    },
+    {
+      "material": 21,
+      "original_slot": 602,
+      "art": "DepthLodestoneOreV005",
+      "source": "original_atlas"
+    },
+    {
+      "material": 22,
+      "original_slot": 603,
+      "art": "DepthLodestoneOreV006",
+      "source": "original_atlas"
+    },
+    {
+      "material": 23,
+      "original_slot": 604,
+      "art": "DepthLodestoneOreV007",
+      "source": "original_atlas"
+    },
+    {
+      "material": 24,
+      "original_slot": 462,
+      "art": "DepthCrystalClusterTex",
+      "source": "original_atlas"
+    },
+    {
+      "material": 25,
+      "original_slot": 463,
+      "art": "DepthCrystalClusterBlueTex",
+      "source": "original_atlas"
+    },
+    {
+      "material": 26,
+      "original_slot": 489,
+      "art": "DepthCrystalClusterBlueBigTex",
+      "source": "original_atlas"
+    },
+    {
+      "material": 27,
+      "original_slot": 497,
+      "art": "DepthCrystalClusterMagentaBigTex",
+      "source": "original_atlas"
+    },
+    {
+      "material": 28,
+      "original_slot": 532,
+      "art": "DepthMossWallTex",
+      "source": "original_atlas"
+    },
+    {
+      "material": 29,
+      "original_slot": 468,
+      "art": "DepthWallCrystalV001",
+      "source": "original_atlas"
+    },
+    {
+      "material": 30,
+      "original_slot": 469,
+      "art": "DepthWallCrystalV002",
+      "source": "original_atlas"
+    },
+    {
+      "material": 31,
+      "original_slot": 470,
+      "art": "DepthWallCrystalV003",
+      "source": "original_atlas"
+    },
+    {
+      "material": 32,
+      "original_slot": 471,
+      "art": "DepthWallCrystalV004",
+      "source": "original_atlas"
+    },
+    {
+      "material": 33,
+      "original_slot": 428,
+      "art": "GrassCoverBigLilypadPart1",
+      "source": "original_atlas"
+    },
+    {
+      "material": 34,
+      "original_slot": 429,
+      "art": "GrassCoverBigLilypadPart2",
+      "source": "original_atlas"
+    },
+    {
+      "material": 35,
+      "original_slot": 430,
+      "art": "GrassCoverBigLilypadPart3",
+      "source": "original_atlas"
+    },
+    {
+      "material": 36,
+      "original_slot": 431,
+      "art": "GrassCoverBigLilypadPart4",
+      "source": "original_atlas"
+    },
+    {
+      "material": 37,
+      "original_slot": 544,
+      "art": "DepthLavaTile1",
+      "source": "original_atlas"
+    },
+    {
+      "material": 38,
+      "original_slot": 545,
+      "art": "DepthLavaTile2",
+      "source": "original_atlas"
+    },
+    {
+      "material": 39,
+      "original_slot": 546,
+      "art": "DepthLavaTile3",
+      "source": "original_atlas"
+    },
+    {
+      "material": 40,
+      "original_slot": 547,
+      "art": "DepthLavaTile4",
+      "source": "original_atlas"
+    },
+    {
+      "material": 41,
+      "original_slot": 548,
+      "art": "DepthLavaTile5",
+      "source": "original_atlas"
+    },
+    {
+      "material": 42,
+      "original_slot": 549,
+      "art": "DepthLavaTile6",
+      "source": "original_atlas"
+    },
+    {
+      "material": 43,
+      "original_slot": 550,
+      "art": "DepthLavaTile7",
+      "source": "original_atlas"
+    },
+    {
+      "material": 44,
+      "original_slot": 551,
+      "art": "DepthLavaTile8",
+      "source": "original_atlas"
+    },
+    {
+      "material": 45,
+      "original_slot": 552,
+      "art": "DepthLavaTile9",
+      "source": "original_atlas"
+    },
+    {
+      "material": 46,
+      "original_slot": 66,
+      "art": "ObsidianBlockTex",
+      "source": "original_atlas"
+    },
+    {
+      "material": 47,
+      "original_slot": 512,
+      "art": "DepthRustBeamTex",
+      "source": "original_atlas"
+    }
+  ],
+  "ground_source": "Salamander137/Procedures/assets/atlas_v15_original.png",
+  "ground_source_sha256": "5512e77cf32456baf6ecb432d21b16cb303d946b97607406b5d6179252ecae18",
+  "tree_source": "Salamander137/Procedures/assets/atlas_v15.png",
+  "tree_source_sha256": "ab504350eca9b06a046f618cc65da488df640b71febcb69a26a17faa55ba06b1"
+}

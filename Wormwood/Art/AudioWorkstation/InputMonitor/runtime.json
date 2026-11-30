@@ -1,0 +1,455 @@
+{
+  "schema": 1,
+  "base": 1272286,
+  "capacity": 1310720,
+  "rows": 1045335,
+  "material_stride": 40,
+  "material_count": 39,
+  "material_bases": [
+    1272286,
+    1273846,
+    1275406
+  ],
+  "root": 1276966,
+  "end": 1546921,
+  "min": [
+    -0.040824223309755325,
+    -0.08961834758520126,
+    -0.04764670878648758
+  ],
+  "max": [
+    0.033790603280067444,
+    0.08679556846618652,
+    0.04718589037656784
+  ],
+  "triangles": 128450,
+  "nodes": 89985,
+  "palettes": [
+    {
+      "mode": 0,
+      "name": "Off",
+      "material_base": 1272286,
+      "materials": 39,
+      "emitting_materials": [
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36
+      ],
+      "emitting_roles": [
+        "Off_DiodeEdge",
+        "Off_DiodeCrown_1",
+        "Off_DiodeCrown_2",
+        "Off_DiodeCrown_3",
+        "Off_DiodeCrown_4",
+        "Off_DiodeCrown_5",
+        "Off_DiodeCrown_6",
+        "Off_DiodeCrown_7"
+      ]
+    },
+    {
+      "mode": 1,
+      "name": "Auto",
+      "material_base": 1273846,
+      "materials": 39,
+      "emitting_materials": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "emitting_roles": [
+        "Auto_DiodeEdge",
+        "Auto_DiodeCrown_1",
+        "Auto_DiodeCrown_2",
+        "Auto_DiodeCrown_3",
+        "Auto_DiodeCrown_4",
+        "Auto_DiodeCrown_5",
+        "Auto_DiodeCrown_6",
+        "Auto_DiodeCrown_7"
+      ]
+    },
+    {
+      "mode": 2,
+      "name": "In",
+      "material_base": 1275406,
+      "materials": 39,
+      "emitting_materials": [
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26
+      ],
+      "emitting_roles": [
+        "In_DiodeEdge",
+        "In_DiodeCrown_1",
+        "In_DiodeCrown_2",
+        "In_DiodeCrown_3",
+        "In_DiodeCrown_4",
+        "In_DiodeCrown_5",
+        "In_DiodeCrown_6",
+        "In_DiodeCrown_7"
+      ]
+    }
+  ],
+  "material_roles": [
+    "Monitor_diode",
+    "Monitor_screws",
+    "Auto_DiodeEdge",
+    "Auto_DiodeCrown_1",
+    "Auto_DiodeCrown_2",
+    "Auto_DiodeCrown_3",
+    "Auto_DiodeCrown_4",
+    "Auto_DiodeCrown_5",
+    "Auto_DiodeCrown_6",
+    "Auto_DiodeCrown_7",
+    "Auto_Backing",
+    "Auto_ConcentricRings",
+    "Monitor_hood",
+    "Monitor_hood_inside",
+    "Monitor_recess",
+    "Monitor_rim",
+    "Monitor_seam",
+    "Monitor_wall",
+    "Monitor_paint",
+    "In_DiodeEdge",
+    "In_DiodeCrown_1",
+    "In_DiodeCrown_2",
+    "In_DiodeCrown_3",
+    "In_DiodeCrown_4",
+    "In_DiodeCrown_5",
+    "In_DiodeCrown_6",
+    "In_DiodeCrown_7",
+    "In_Backing",
+    "In_ConcentricRings",
+    "Off_DiodeEdge",
+    "Off_DiodeCrown_1",
+    "Off_DiodeCrown_2",
+    "Off_DiodeCrown_3",
+    "Off_DiodeCrown_4",
+    "Off_DiodeCrown_5",
+    "Off_DiodeCrown_6",
+    "Off_DiodeCrown_7",
+    "Off_Backing",
+    "Off_ConcentricRings"
+  ],
+  "geometry": {
+    "root": 1276966,
+    "end": 1546921,
+    "min": [
+      -0.040824223309755325,
+      -0.08961834758520126,
+      -0.04764670878648758
+    ],
+    "max": [
+      0.033790603280067444,
+      0.08679556846618652,
+      0.04718589037656784
+    ],
+    "node_count": 89985,
+    "max_depth": 29,
+    "leaf_size": 4,
+    "triangles": 128450,
+    "triangle_rows": 770700,
+    "traversal_limit": 89985
+  },
+  "components": [
+    {
+      "name": "InputMonitor_Off_Auto_DiodeSeats",
+      "first_source_triangle": 0,
+      "triangles": 9604,
+      "materials": [
+        0
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Auto_Fasteners",
+      "first_source_triangle": 9604,
+      "triangles": 56,
+      "materials": [
+        1
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Auto_IndividualLEDs",
+      "first_source_triangle": 9660,
+      "triangles": 21266,
+      "materials": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Auto_LensBacking",
+      "first_source_triangle": 30926,
+      "triangles": 284,
+      "materials": [
+        10
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Auto_LensRidges",
+      "first_source_triangle": 31210,
+      "triangles": 7680,
+      "materials": [
+        11
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Auto_OpenSunHood",
+      "first_source_triangle": 38890,
+      "triangles": 2596,
+      "materials": [
+        12,
+        13
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Auto_Recess",
+      "first_source_triangle": 41486,
+      "triangles": 284,
+      "materials": [
+        14
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Auto_Rim",
+      "first_source_triangle": 41770,
+      "triangles": 768,
+      "materials": [
+        15
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Divider_119",
+      "first_source_triangle": 42538,
+      "triangles": 12,
+      "materials": [
+        16
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Divider_229",
+      "first_source_triangle": 42550,
+      "triangles": 12,
+      "materials": [
+        16
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Housing",
+      "first_source_triangle": 42562,
+      "triangles": 812,
+      "materials": [
+        16,
+        17,
+        18
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_In_DiodeSeats",
+      "first_source_triangle": 43374,
+      "triangles": 9604,
+      "materials": [
+        0
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_In_Fasteners",
+      "first_source_triangle": 52978,
+      "triangles": 56,
+      "materials": [
+        1
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_In_IndividualLEDs",
+      "first_source_triangle": 53034,
+      "triangles": 21266,
+      "materials": [
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_In_LensBacking",
+      "first_source_triangle": 74300,
+      "triangles": 284,
+      "materials": [
+        27
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_In_LensRidges",
+      "first_source_triangle": 74584,
+      "triangles": 7680,
+      "materials": [
+        28
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_In_OpenSunHood",
+      "first_source_triangle": 82264,
+      "triangles": 2596,
+      "materials": [
+        12,
+        13
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_In_Recess",
+      "first_source_triangle": 84860,
+      "triangles": 284,
+      "materials": [
+        14
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_In_Rim",
+      "first_source_triangle": 85144,
+      "triangles": 768,
+      "materials": [
+        15
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Off_DiodeSeats",
+      "first_source_triangle": 85912,
+      "triangles": 9604,
+      "materials": [
+        0
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Off_Fasteners",
+      "first_source_triangle": 95516,
+      "triangles": 56,
+      "materials": [
+        1
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Off_IndividualLEDs",
+      "first_source_triangle": 95572,
+      "triangles": 21266,
+      "materials": [
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Off_LensBacking",
+      "first_source_triangle": 116838,
+      "triangles": 284,
+      "materials": [
+        37
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Off_LensRidges",
+      "first_source_triangle": 117122,
+      "triangles": 7680,
+      "materials": [
+        38
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Off_OpenSunHood",
+      "first_source_triangle": 124802,
+      "triangles": 2596,
+      "materials": [
+        12,
+        13
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Off_Recess",
+      "first_source_triangle": 127398,
+      "triangles": 284,
+      "materials": [
+        14
+      ]
+    },
+    {
+      "name": "InputMonitor_Off_Off_Rim",
+      "first_source_triangle": 127682,
+      "triangles": 768,
+      "materials": [
+        15
+      ]
+    }
+  ],
+  "source_sha256": {
+    "InputMonitor_Off.glb": "fafc4f27465a68f908b11a0d9079cba19b9ce7ae2f733b142c2a8a22515857fd",
+    "InputMonitor_Auto.glb": "c0d5c6b9d83d82d7ea543df8907bfd2274b6de1a99f44fe907813e5d053467a6",
+    "InputMonitor_In.glb": "f3ff5cb227905769d6e1896c2086246aa5205da88218743cdf0fc5c0429aba7d"
+  },
+  "geometry_binary_sha256": "d67865e690f3ee9026836159348e0f3b29a47b77da3adf9689636fb4d4d3c160",
+  "triangle_encoding": "flagged_float32_edges_and_flat_normals",
+  "coordinates": "+X right, +Y up, +Z outward; metres; front housing centre origin",
+  "pose_degrees": {
+    "yaw": -37,
+    "pitch": -12,
+    "order": "yaw_then_pitch"
+  },
+  "lamp_centres_m": [
+    [
+      -0.0018054450694561448,
+      0.05233995981661481,
+      -0.00867576938930051
+    ],
+    [
+      -0.0018054450694561448,
+      -0.0014581582237445027,
+      0.0027593736056762547
+    ],
+    [
+      -0.0018054450694561448,
+      -0.05525627626410382,
+      0.014194516600653018
+    ]
+  ],
+  "lamp_radius_m": 0.02235,
+  "material_extension_words": {
+    "metallic": "row+5.w",
+    "clearcoat": "row+2.w",
+    "clearcoat_roughness": "row+3.w"
+  },
+  "notes": [
+    "Shared authored geometry is uploaded once; palette selection is per instance.",
+    "Emission RGB includes KHR_materials_emissive_strength.",
+    "Native opaque shading consumes the authored metal/coat weights using bounded direct GGX lighting; no Cycles parity claim.",
+    "Whole-tree traversal must allow geometry.traversal_limit nodes; the old 4096 bound is insufficient."
+  ],
+  "runtime_sha256": "f9f48f2c1647abb80ad7979085261524ea1206061105b5289e9f0f5c9f097ff8"
+}

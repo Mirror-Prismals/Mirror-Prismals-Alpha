@@ -1,0 +1,146 @@
+[
+  {
+    "name": "witch_hazel_01",
+    "triangles": [
+      518,
+      291,
+      142
+    ]
+  },
+  {
+    "name": "witch_hazel_02",
+    "triangles": [
+      518,
+      291,
+      142
+    ]
+  },
+  {
+    "name": "witch_hazel_03",
+    "triangles": [
+      518,
+      291,
+      142
+    ]
+  },
+  {
+    "name": "wood_sorrel_01",
+    "triangles": [
+      264,
+      158,
+      79
+    ]
+  },
+  {
+    "name": "wood_sorrel_02",
+    "triangles": [
+      264,
+      158,
+      79
+    ]
+  },
+  {
+    "name": "wood_sorrel_03",
+    "triangles": [
+      264,
+      158,
+      79
+    ]
+  },
+  {
+    "name": "pennsylvania_sedge_01",
+    "triangles": [
+      252,
+      151,
+      75
+    ]
+  },
+  {
+    "name": "pennsylvania_sedge_02",
+    "triangles": [
+      252,
+      151,
+      75
+    ]
+  },
+  {
+    "name": "pennsylvania_sedge_03",
+    "triangles": [
+      252,
+      151,
+      75
+    ]
+  },
+  {
+    "name": "sandstone_01",
+    "triangles": [
+      52,
+      31,
+      15
+    ]
+  },
+  {
+    "name": "sandstone_02",
+    "triangles": [
+      52,
+      31,
+      15
+    ]
+  },
+  {
+    "name": "sandstone_03",
+    "triangles": [
+      52,
+      31,
+      15
+    ]
+  },
+  {
+    "name": "shale_01",
+    "triangles": [
+      52,
+      31,
+      15
+    ]
+  },
+  {
+    "name": "shale_02",
+    "triangles": [
+      52,
+      31,
+      15
+    ]
+  },
+  {
+    "name": "shale_03",
+    "triangles": [
+      52,
+      31,
+      15
+    ]
+  },
+  {
+    "name": "streamstone_01",
+    "triangles": [
+      52,
+      31,
+      15
+    ]
+  },
+  {
+    "name": "streamstone_02",
+    "triangles": [
+      52,
+      31,
+      15
+    ]
+  },
+  {
+    "name": "streamstone_03",
+    "triangles": [
+      52,
+      31,
+      15
+    ]
+  }
+]

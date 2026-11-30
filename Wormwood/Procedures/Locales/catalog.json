@@ -1,0 +1,147 @@
+[
+  {
+    "id": "en",
+    "name": "English",
+    "direction": "ltr"
+  },
+  {
+    "id": "es",
+    "name": "Español",
+    "direction": "ltr"
+  },
+  {
+    "id": "zh-Hans",
+    "name": "简体中文",
+    "direction": "ltr"
+  },
+  {
+    "id": "ja",
+    "name": "日本語",
+    "direction": "ltr"
+  },
+  {
+    "id": "ko",
+    "name": "한국어",
+    "direction": "ltr"
+  },
+  {
+    "id": "de",
+    "name": "Deutsch",
+    "direction": "ltr"
+  },
+  {
+    "id": "nl",
+    "name": "Nederlands",
+    "direction": "ltr"
+  },
+  {
+    "id": "fr",
+    "name": "Français",
+    "direction": "ltr"
+  },
+  {
+    "id": "ar",
+    "name": "العربية",
+    "direction": "rtl"
+  },
+  {
+    "id": "pt-BR",
+    "name": "Português (Brasil)",
+    "direction": "ltr"
+  },
+  {
+    "id": "it",
+    "name": "Italiano",
+    "direction": "ltr"
+  },
+  {
+    "id": "ru",
+    "name": "Русский",
+    "direction": "ltr"
+  },
+  {
+    "id": "sr-Latn",
+    "name": "Srpski",
+    "direction": "ltr"
+  },
+  {
+    "id": "sw",
+    "name": "Kiswahili",
+    "direction": "ltr"
+  },
+  {
+    "id": "uk",
+    "name": "Українська",
+    "direction": "ltr"
+  },
+  {
+    "id": "hr",
+    "name": "Hrvatski",
+    "direction": "ltr"
+  },
+  {
+    "id": "cs",
+    "name": "Čeština",
+    "direction": "ltr"
+  },
+  {
+    "id": "sk",
+    "name": "Slovenčina",
+    "direction": "ltr"
+  },
+  {
+    "id": "pl",
+    "name": "Polski",
+    "direction": "ltr"
+  },
+  {
+    "id": "hu",
+    "name": "Magyar",
+    "direction": "ltr"
+  },
+  {
+    "id": "sq",
+    "name": "Shqip",
+    "direction": "ltr"
+  },
+  {
+    "id": "sl",
+    "name": "Slovenščina",
+    "direction": "ltr"
+  },
+  {
+    "id": "st",
+    "name": "Sesotho",
+    "direction": "ltr"
+  },
+  {
+    "id": "hy",
+    "name": "Հայերեն",
+    "direction": "ltr"
+  },
+  {
+    "id": "sv",
+    "name": "Svenska",
+    "direction": "ltr"
+  },
+  {
+    "id": "gn",
+    "name": "Avañe’ẽ",
+    "direction": "ltr"
+  },
+  {
+    "id": "rom",
+    "name": "Romanes",
+    "direction": "ltr"
+  },
+  {
+    "id": "ta",
+    "name": "தமிழ்",
+    "direction": "ltr"
+  },
+  {
+    "id": "yue-Hant",
+    "name": "粵語（繁體）",
+    "direction": "ltr"
+  }
+]

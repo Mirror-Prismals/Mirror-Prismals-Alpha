@@ -1,0 +1,228 @@
+{
+  "system": "PluginConnectionSystem",
+  "layer": 1,
+  "functions": {
+    "Status": {
+      "calls": []
+    },
+    "Command": {
+      "calls": [
+        "WorkstationDataSystem.Snapshot"
+      ]
+    },
+    "Menu": {
+      "calls": []
+    }
+  },
+  "init_steps": [],
+  "intent": {
+    "schema_version": 1,
+    "behaviors": [
+      {
+        "id": "desktop_native_plugin_host",
+        "description": "Port Cardinal VST3, CLAP, Audio Unit and isolated VST2 hosting into desktop track inserts. Native editors and processing share the original backend code; mobile compiles no plugin host.",
+        "retention": "experimental",
+        "selection": "User requested desktop plugin restoration with mobile exclusion.",
+        "implements": [
+          "Status",
+          "Command",
+          "Menu"
+        ],
+        "sources": [
+          "BaseSystem/LayerOne/PluginConnectionSystem.rs",
+          "Audio/Plugins/native/Bridge.mm",
+          "Audio/Plugins/native/Vst3.cpp",
+          "Audio/Plugins/native/Clap.cpp",
+          "Audio/Plugins/native/AudioUnit.mm",
+          "Audio/Plugins/CMakeLists.txt",
+          "Workstation/PluginRender.rs",
+          "Workstation/PluginInserts.rs",
+          "Workstation/EdisonDemo.rs",
+          "BuildSupport/Blender/export_edison_demo.py",
+          "Audio/Plugins/native/NativeUI.mm",
+          "Audio/Plugins/native/Vst2/HostedPlugin.cpp",
+          "Platform/Vst2Compat/WindowsHost.rs",
+          "Platform/Vst2Compat/native_worker/src/main.rs",
+          "Platform/Vst2Compat/native_worker/src/session.rs",
+          "Platform/Vst2Compat/native_worker/src/editor.rs",
+          "BuildSupport/Windows/benchmark_vst2_worker.py",
+          "Platform/Vst2Compat/native_worker/src/macos/session.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/macho.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/guest.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/shims.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/math.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/frameworks.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/loader.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/cxx.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/pthread.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/objc.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/stdio.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/resources.rs",
+          "Platform/Vst2Compat/native_worker/src/macos/cf.rs",
+          "Audio/Plugins/native/InsertAssignment.h",
+          "Audio/Plugins/native/StockEq.h",
+          "Audio/Plugins/native/StockEq.cpp",
+          "Workstation/StockEq.rs",
+          "Workstation/PluginBrowser.rs",
+          "Workstation/PluginIntegrationTests.rs",
+          "Workstation/StockEqGems.rs",
+          "Workstation/DecorativeControls.rs",
+          "Render/Workstation.rs",
+          "Workstation/PluginBrowserFeedbackTests.rs",
+          "Audio/Plugins/native/Bridge.h",
+          "Audio/Plugins/native/Host/ParameterMailbox.h",
+          "Audio/Plugins/native/Host/Vst3Host.h",
+          "Audio/Plugins/native/Host/ClapHost.h",
+          "Audio/Plugins/native/AutomationParameters.h",
+          "Workstation/CcAutomation.rs",
+          "BuildSupport/Workstation/test_vst3_parameters.cpp",
+          "BuildSupport/Workstation/vst3_host_probe.cpp",
+          "BuildSupport/Workstation/verify_native_plugin_safety.py",
+          "Audio/Plugins/native/StockEqDesign.h",
+          "Audio/Plugins/native/StockEqDsp.h",
+          "Audio/Plugins/native/StockEqLinear.h",
+          "BuildSupport/Workstation/test_stock_eq_dsp.cpp",
+          "BuildSupport/Workstation/test_stock_eq_quality.cpp",
+          "BuildSupport/Workstation/benchmark_stock_eq.cpp",
+          "BuildSupport/Workstation/benchmark_stock_eq.py",
+          "BuildSupport/Workstation/STOCK_EQ_DSP.txt",
+          "Audio/Plugins/native/StockTuner.h",
+          "Workstation/StockTuner.rs",
+          "Audio/Plugins/native/StockBalancePan.h",
+          "Workstation/StockBalancePan.rs",
+          "Audio/Plugins/native/StockSidechain.h",
+          "Workstation/StockSidechain.rs",
+          "Workstation/SidechainRouting.rs",
+          "Workstation/Channels.rs",
+          "Workstation/DelayCompensation.rs"
+        ],
+        "checks": [
+          {
+            "id": "desktop_host_compile",
+            "kind": "behavior",
+            "expectation": "Compile/link the desktop host and vendored SDKs.",
+            "procedure": "Compile-check in this change; native plugin interaction and audio are for desktop playtest."
+          },
+          {
+            "id": "windows_vst2_native_worker",
+            "kind": "behavior",
+            "expectation": "Windows loads each x86 or x64 VST2 plug-in in its matching isolated process. Playback, plugin state and the original editor share the same worker session and keep MIDI, PCM and project state compatible with the Windows Python worker.",
+            "procedure": "Build both workers and compare actual Massive playback against the Python worker with its native editor open and closed. Verify worker and host block timings separately and check saved-state round trips with the Windows host."
+          },
+          {
+            "id": "mac_vst2_rust_worker",
+            "kind": "behavior",
+            "expectation": "The opt-in Apple Silicon Rust worker shares the Windows worker framing and preserves the Intel Mac worker state representation for both Mach-O guest ABIs. The existing Python path remains available while the Rust Darwin runtime and original editor are ported.",
+            "procedure": "Run BuildSupport/Tests/test_macos_vst2_rust.py with the compiled Rust worker and the Unicorn dylib. Exercise audio, parameter and preset round trips on i386 and x86_64. Real plug-in and original editor validation remain required for a default change."
+          },
+          {
+            "id": "edison_insert_placement_and_input",
+            "kind": "behavior",
+            "expectation": "The selected-track insert chain occupies the bottom panel beside page and track navigation. Socket and plug preserve their authored upright axes; the former decorative tilt and painted extrusion offsets are retired. Connected geometry bounds determine horizontal clearance, scroll limits and visibility while the socket face defines picking. Opening an editor never shifts other inserts. Track arrows appear only on the insert page; mixer input passes through. A reorder requires release within the chain, and offscreen panel content cannot be clicked.",
+            "procedure": "Compile-check the port. Desktop playtest: open and close actual editors, scroll a long chain, switch pages and tracks, drag effects within and outside the chain, and compare placement at narrow and wide panel sizes. Appearance and native interaction require playtest; compilation alone does not verify them."
+          },
+          {
+            "id": "plugin_playback",
+            "kind": "behavior",
+            "expectation": "Load actual installed instruments/effects, edit parameters, play MIDI/PCM, bypass/remove/reorder and verify native close updates Edison. Device/user validation pending.",
+            "procedure": "Compile-check in this change; native plugin interaction and audio are for desktop playtest."
+          },
+          {
+            "id": "mobile_exclusion",
+            "kind": "behavior",
+            "expectation": "Confirm iOS build skips native host, SDKs and plugin workers.",
+            "procedure": "Compile-check in this change; native plugin interaction and audio are for desktop playtest."
+          },
+          {
+            "id": "cardinal_instrument_assignment",
+            "kind": "behavior",
+            "expectation": "Loading a MIDI instrument successfully replaces its previous instrument, including across native formats, without changing effects or other tracks. Failed initialization retains the previous instrument. Newly loaded editors remain closed until the Edison socket is clicked.",
+            "procedure": "Isolated assignment lifecycle tests and native host compile; actual native plug-in factory/window behavior requires desktop playtest."
+          },
+          {
+            "id": "insert_delete_key_ownership",
+            "kind": "behavior",
+            "expectation": "Deleting a selected insert consumes the Delete/Backspace key until key-up, including frames after the insert has disappeared, preventing deletion of an underlying arrangement clip or note.",
+            "procedure": "Run actual PluginInserts UI event handling against controlled host and panel fixtures: select insert, delete outside bottom panel, hold for multiple frames, release. Assert exactly one remove command and ownership through release."
+          },
+          {
+            "id": "cardinal_stock_shaping_eq",
+            "kind": "behavior",
+            "expectation": "Author revision November 14, 2026: Wormwood retains the U Shaping EQ controls, seven slope choices, gain/frequency ranges, v2 session parameters, bypass and separate processing histories. Its stereo minimum-phase DSP now matches the intended Butterworth U magnitude through the audible band without forcing unity at Nyquist. Continuously warm slope banks and persistent coefficient interpolation avoid cold order changes and host-block-dependent smoothing. The previous bilinear DSP is explicitly retired in Wormwood; Cardinal remains untouched as historical evidence, and sample-for-sample Cardinal parity is no longer an expectation. The response plot uses the new coefficients. Stereo channels share double-precision coefficient loads but retain independent histories and fault recovery. Conjugate root reuse and exact section-assignment shortcuts reduce design cost without changing the magnitude target. Author revision November 23, 2026: the EQ header toggles Minimum/Linear and persists linear_phase in v2 state (missing means minimum). Minimum retains zero buffering delay. Linear uses a symmetric Hann-windowed 8193-tap FIR derived from the same magnitude, with bounded 256-sample partitioned convolution and independent realtime/offline histories. Its 4352-sample delay is reported to host compensation, including bypass; it has finite-length low-frequency approximation and pre-ringing. There is no Edison native editor.",
+            "procedure": "Compile/run BuildSupport/Workstation/test_stock_eq_dsp.cpp with StockEq.cpp: compare the independent analytic magnitude over all slope pairs and rates, PCM versus response plot, boost/cut reciprocity, unity/bypass, session roundtrip, warm low-frequency slope changes, block partition invariance and parameter/fault stress. Run test_stock_eq_quality.cpp in standalone and native-host modes for stereo isolation, realtime/offline independence, headroom linearity, allocation-free DSP, and public-bridge PCM agreement; also exercise the portable stereo fallback. Run the stock-filtered Cargo integration tests. Compare benchmark_stock_eq.py against the saved baseline and record CPU and uncertainty in STOCK_EQ_DSP.txt. For the phase toggle, run the canonical Build.command; author listening and UI checks must cover the Minimum/Linear label, saved mode, compensated playback/export, and bypass. Build success alone does not verify FIR audio behavior. Native listening, device output and packaged-app behavior require separate validation; headless numerical checks do not establish those."
+          },
+          {
+            "id": "cardinal_catalog_release_to_track",
+            "kind": "behavior",
+            "expectation": "The original All/Components/Plugins catalog groups and loaded plugin names appear on the left gem. Press selects and captures; release over an eligible existing timeline track loads once. Stock EQ preserves the original selected-lane fallback when there is no direct row, including outside the timeline. Instrument-to-audio and CC drops reject. Revision/layout/pointer loss and Escape cancel. The port-only native right-click plugin menu is retired because the preserved source uses the browser and Edison chain gestures.",
+            "procedure": "Run PluginBrowser gesture cases, retained category-scroll checks, and cardinal_plugin_browser_drop_stock_graph_and_labels_use_registered_routes. Native installed formats and presentation still require desktop playtest."
+          },
+          {
+            "id": "cardinal_stock_gem_surfaces",
+            "kind": "behavior",
+            "expectation": "The original stock housing, two slopes, B and X are real closed gem surfaces using the current approved bottom-panel cut, IOR, roughness, transmission, volume absorption and GGX energy tables. Stock selection/bypass/press selects bounded immutable variants. Source stock graph lettering/plot stays separate; native surface no longer paints opaque replacement housings. Existing geometry addresses, shader integrator, studio and AgX remain unchanged.",
+            "procedure": "Run stock_gems geometry/material/plane and physical-press tests, initial packet upload test, and registered plugin integration assertions for stock control pose and instance bounds. Native appearance is a separate integration check; no GUI automation is required in this lane."
+          },
+          {
+            "id": "cardinal_browser_hover_and_drop_feedback",
+            "kind": "behavior",
+            "expectation": "Catalog hover and selection fill the original complete rounded row faces while content text remains MiraText. Fractional scroll preserves face alignment. Only successful hosted/stock drops emit Cardinal's eight alternating star/plus glyphs for .55 seconds; cancellation or failed adds do not. Category-column wheel does not move plugin contents.",
+            "procedure": "Run PluginBrowser feedback_tests and cardinal_plugin_browser_drop_stock_graph_and_labels_use_registered_routes. Native overlay syntax has been checked; actual gem-window appearance and installed plugin interaction require desktop playtest."
+          },
+          {
+            "id": "plugin_control_and_preparation_ownership",
+            "kind": "behavior",
+            "expectation": "Plugin lifecycle, device-rate preparation, controller metadata and native editors run on main; worker automation uses prepared metadata and bounded atomic parameter mailboxes, never the UI command route. Final knob values survive arbitrarily many edits before a block. Metadata notifications do not reset DSP; requested I/O changes stop processing until owned bus buffers are rebuilt. Native commands explicitly reject calls outside their creating control thread; third-party discovery and UI require macOS main. Stock-only headless tests may own a host on a test thread.",
+            "procedure": "Run verify_native_plugin_safety.py with an installed VST3 bundle and class name, optionally --asan. Verify mailbox burst/concurrent/final-value delivery, VST3 restart semantics, worker automation vs main-thread controller refresh, and the complete current C bridge ABI. These checks do not open the editor, drive audio hardware, or prove the reported GUI crash has been reproduced."
+          },
+          {
+            "id": "stock_microtonal_tuner",
+            "kind": "behavior",
+            "expectation": "The stock Tuner passes stereo audio unchanged with zero added latency, detects single-note pitch, and displays frequency and cents relative to an A-referenced equal division of the octave. The inline surface offers 12, 19, 24, 31 and 53 EDO and an A reference from 400 to 480 Hz. Non-12 EDO labels identify steps from A and octave offsets. Bypass, removal, preamp/playback placement, project restoration and independent export-host cloning preserve stock plugin identity and authored tuning settings. Analysis has fixed storage and spreads correlation work across samples. Silence or an insufficiently periodic input clears the reading.",
+            "procedure": "Build using ./Build.command. Author verifies the normal output/macOS/Mirror.app: single-note input, cents indication in each EDO, reference adjustment, bypass, project save/reopen, and unchanged playback/export audio. No native interaction or listening verification is claimed from compilation."
+          },
+          {
+            "id": "stock_balance_pan",
+            "kind": "behavior",
+            "expectation": "Balance / Pan is a stock stereo insert with a shared -1 to +1 position, Balance/Pan mode switch, center reset and bypass. Center preserves the original stereo signal. Balance attenuates only the opposite output without crossing channels. Pan moves the opposite source to the selected side with an equal-power crossfeed; at full left both input channels reach left, and at full right both reach right. Mode, position and bypass changes use a 10 ms smoothing time constant with no added buffering latency. State survives project save/restore and independent export clones. Processing allocates no memory and uses no locks. Summed stereo retains floating-point headroom without automatic limiting.",
+            "procedure": "Run ./Build.command and hand off output/macOS/Mirror.app. Author verifies isolated left/right audio in Balance and Pan, center reset, mode/bypass transitions, preamp placement, and saved-project/export behavior. A successful build does not establish listening or UI behavior."
+          },
+          {
+            "id": "stock_external_sidechain",
+            "kind": "behavior",
+            "expectation": "The desktop Sidechain stock insert defaults to a 6 dB volume ducker. It accepts a different audio/MIDI track or channel as an external post-insert, pre-fader trigger. Trigger audio remains on its own route and is not mixed into the insert. Muted/solo-excluded triggers supply silence. Compressor mode applies threshold/ratio gain reduction with a depth limit; Ducker mode requests a fixed depth above threshold; Dynamic EQ applies ratio-based reduction only around the selected band using a normalized state-variable bandpass. All modes share attack/release shaping and a gain-reduction readout. Only controls relevant to the mode are shown. Routing dependencies render triggers first, compensate source and target insert latency, reject feedback, and preserve trigger chains for export/freeze. Missing or unselected sources fail open with silence at the detector. External sidechain inserts stay in playback chains, outside capture preamps and the final mix bus. No processing occurs in hardware audio callbacks.",
+            "procedure": "Build ./Build.command and hand off output/macOS/Mirror.app. Author checks source selection in either track order, trigger isolation, fixed-depth versus ratio response, band-limited EQ reduction, attack/release, missing/muted sources, cycle rejection, delayed-plugin alignment and saved/exported/frozen results. Build success alone does not establish listening or runtime behavior."
+          }
+        ]
+      },
+      {
+        "id": "manual_user_catalog_refresh",
+        "description": "Plugin discovery reads only the explicit editable USER root supplied by the application, including packaged runs. A manual import can request a catalog refresh. Repeated refresh reuses loaded VST3/CLAP modules, rebuilds catalog rows without duplicates and retains current insert instances. System-wide plugin directories remain excluded.",
+        "retention": "supported",
+        "selection": "Command scan, with refresh true only when explicitly requested after manual import.",
+        "implements": [
+          "Command"
+        ],
+        "sources": [
+          "BaseSystem/LayerOne/PluginConnectionSystem.rs",
+          "Audio/Plugins/native/Bridge.mm",
+          "Audio/Plugins/native/Vst3.cpp",
+          "Audio/Plugins/native/Clap.cpp",
+          "Audio/Plugins/native/AudioUnit.mm",
+          "Audio/Plugins/native/Vst2/HostedPlugin.cpp",
+          "Audio/Plugins/native/Host/ClapHost.h",
+          "Audio/Plugins/native/Host/Vst2Host.h",
+          "BuildSupport/Workstation/manual_plugin_probe.mm"
+        ],
+        "checks": [
+          {
+            "id": "manual_catalog_refresh",
+            "kind": "behavior",
+            "expectation": "Empty custom USER catalog contains only stock effects. Adding a selected plugin and explicitly refreshing discovers it. Repeated refresh neither duplicates rows nor removes active stock inserts.",
+            "procedure": "Build and run manual_plugin_probe.mm against the current native plugin library with a fresh scratch USER root. No actual third-party DSP is loaded by this probe."
+          }
+        ]
+      }
+    ]
+  }
+}

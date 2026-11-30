@@ -1,0 +1,897 @@
+{
+  "format": 1,
+  "source_atlas": "Salamander137/Procedures/assets/atlas_v15_original.png",
+  "source_atlas_sha256": "5512e77cf32456baf6ecb432d21b16cb303d946b97607406b5d6179252ecae18",
+  "comparison_atlas": "Salamander137/Procedures/assets/atlas_v15.png",
+  "comparison_atlas_sha256": "ab504350eca9b06a046f618cc65da488df640b71febcb69a26a17faa55ba06b1",
+  "mapping": "NightworldDungeonSystem.cpp:84-89; Entities/TexturedBlock.json:451-459",
+  "format_note": "Exact24x24RGBA integer crops, no synthesized pixels. Proof enlarged8x nearest. Acoustic50 is alternate only; actual gameplay ceiling56.",
+  "materials": [
+    {
+      "material": "carpet",
+      "atlas_index": 52,
+      "source_rect_px": [
+        96,
+        144,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-original-carpet-52.png",
+      "pixel_rgba_sha256": "1a631b86749664babd253ec49be090409fcab66fd5098aa605a08048ebd09e6e",
+      "original_palette": {
+        "unique_rgba": 138,
+        "mean_srgb": [
+          140.8576,
+          132.4097,
+          87.0347
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              143,
+              134,
+              88,
+              255
+            ],
+            "pixels": 32
+          },
+          {
+            "rgba": [
+              138,
+              129,
+              85,
+              255
+            ],
+            "pixels": 20
+          },
+          {
+            "rgba": [
+              152,
+              143,
+              93,
+              255
+            ],
+            "pixels": 19
+          },
+          {
+            "rgba": [
+              140,
+              131,
+              87,
+              255
+            ],
+            "pixels": 19
+          },
+          {
+            "rgba": [
+              137,
+              129,
+              85,
+              255
+            ],
+            "pixels": 19
+          },
+          {
+            "rgba": [
+              149,
+              140,
+              92,
+              255
+            ],
+            "pixels": 19
+          },
+          {
+            "rgba": [
+              145,
+              135,
+              90,
+              255
+            ],
+            "pixels": 15
+          },
+          {
+            "rgba": [
+              140,
+              131,
+              86,
+              255
+            ],
+            "pixels": 15
+          }
+        ]
+      },
+      "ai_atlas_palette": {
+        "unique_rgba": 20,
+        "mean_srgb": [
+          105.7847,
+          108.6302,
+          60.1319
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              100,
+              103,
+              57,
+              255
+            ],
+            "pixels": 49
+          },
+          {
+            "rgba": [
+              107,
+              109,
+              60,
+              255
+            ],
+            "pixels": 47
+          },
+          {
+            "rgba": [
+              105,
+              108,
+              60,
+              255
+            ],
+            "pixels": 44
+          },
+          {
+            "rgba": [
+              102,
+              105,
+              59,
+              255
+            ],
+            "pixels": 41
+          },
+          {
+            "rgba": [
+              114,
+              116,
+              64,
+              255
+            ],
+            "pixels": 40
+          },
+          {
+            "rgba": [
+              93,
+              97,
+              54,
+              255
+            ],
+            "pixels": 40
+          },
+          {
+            "rgba": [
+              111,
+              114,
+              64,
+              255
+            ],
+            "pixels": 34
+          },
+          {
+            "rgba": [
+              97,
+              101,
+              56,
+              255
+            ],
+            "pixels": 33
+          }
+        ]
+      },
+      "same_pixels_as_ai": false
+    },
+    {
+      "material": "wallpaper",
+      "atlas_index": 684,
+      "source_rect_px": [
+        96,
+        2040,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-original-wallpaper-684.png",
+      "pixel_rgba_sha256": "6666b91da68d4ef55af65e8c6f6d2a226557522217a276ccda489e8fac727813",
+      "original_palette": {
+        "unique_rgba": 59,
+        "mean_srgb": [
+          145.3611,
+          119.8021,
+          74.3333
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              135,
+              111,
+              67,
+              255
+            ],
+            "pixels": 45
+          },
+          {
+            "rgba": [
+              141,
+              116,
+              71,
+              255
+            ],
+            "pixels": 39
+          },
+          {
+            "rgba": [
+              133,
+              110,
+              67,
+              255
+            ],
+            "pixels": 26
+          },
+          {
+            "rgba": [
+              157,
+              129,
+              81,
+              255
+            ],
+            "pixels": 25
+          },
+          {
+            "rgba": [
+              132,
+              109,
+              66,
+              255
+            ],
+            "pixels": 25
+          },
+          {
+            "rgba": [
+              140,
+              115,
+              71,
+              255
+            ],
+            "pixels": 24
+          },
+          {
+            "rgba": [
+              134,
+              110,
+              67,
+              255
+            ],
+            "pixels": 24
+          },
+          {
+            "rgba": [
+              152,
+              125,
+              78,
+              255
+            ],
+            "pixels": 24
+          }
+        ]
+      },
+      "ai_atlas_palette": {
+        "unique_rgba": 54,
+        "mean_srgb": [
+          183.3264,
+          134.2483,
+          72.0503
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              193,
+              144,
+              80,
+              255
+            ],
+            "pixels": 38
+          },
+          {
+            "rgba": [
+              166,
+              116,
+              58,
+              255
+            ],
+            "pixels": 35
+          },
+          {
+            "rgba": [
+              183,
+              133,
+              70,
+              255
+            ],
+            "pixels": 34
+          },
+          {
+            "rgba": [
+              190,
+              139,
+              74,
+              255
+            ],
+            "pixels": 33
+          },
+          {
+            "rgba": [
+              200,
+              151,
+              85,
+              255
+            ],
+            "pixels": 32
+          },
+          {
+            "rgba": [
+              198,
+              148,
+              81,
+              255
+            ],
+            "pixels": 32
+          },
+          {
+            "rgba": [
+              185,
+              137,
+              74,
+              255
+            ],
+            "pixels": 30
+          },
+          {
+            "rgba": [
+              174,
+              124,
+              63,
+              255
+            ],
+            "pixels": 29
+          }
+        ]
+      },
+      "same_pixels_as_ai": false
+    },
+    {
+      "material": "ceiling",
+      "atlas_index": 56,
+      "source_rect_px": [
+        0,
+        168,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-original-ceiling-56.png",
+      "pixel_rgba_sha256": "b91adf51ddf0ed9b8eb24ffcd5b0c02db352f539b9d3be9a4303aa78f5567e58",
+      "original_palette": {
+        "unique_rgba": 165,
+        "mean_srgb": [
+          199.3125,
+          196.6267,
+          183.9306
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              200,
+              197,
+              186,
+              255
+            ],
+            "pixels": 16
+          },
+          {
+            "rgba": [
+              209,
+              206,
+              193,
+              255
+            ],
+            "pixels": 16
+          },
+          {
+            "rgba": [
+              204,
+              200,
+              188,
+              255
+            ],
+            "pixels": 16
+          },
+          {
+            "rgba": [
+              198,
+              196,
+              184,
+              255
+            ],
+            "pixels": 14
+          },
+          {
+            "rgba": [
+              201,
+              199,
+              187,
+              255
+            ],
+            "pixels": 14
+          },
+          {
+            "rgba": [
+              205,
+              202,
+              190,
+              255
+            ],
+            "pixels": 13
+          },
+          {
+            "rgba": [
+              206,
+              202,
+              190,
+              255
+            ],
+            "pixels": 13
+          },
+          {
+            "rgba": [
+              197,
+              195,
+              183,
+              255
+            ],
+            "pixels": 13
+          }
+        ]
+      },
+      "ai_atlas_palette": {
+        "unique_rgba": 20,
+        "mean_srgb": [
+          194.4375,
+          193.3455,
+          182.3507
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              184,
+              193,
+              189,
+              255
+            ],
+            "pixels": 87
+          },
+          {
+            "rgba": [
+              187,
+              195,
+              191,
+              255
+            ],
+            "pixels": 65
+          },
+          {
+            "rgba": [
+              190,
+              198,
+              193,
+              255
+            ],
+            "pixels": 42
+          },
+          {
+            "rgba": [
+              212,
+              205,
+              191,
+              255
+            ],
+            "pixels": 39
+          },
+          {
+            "rgba": [
+              208,
+              201,
+              185,
+              255
+            ],
+            "pixels": 37
+          },
+          {
+            "rgba": [
+              211,
+              203,
+              188,
+              255
+            ],
+            "pixels": 35
+          },
+          {
+            "rgba": [
+              204,
+              192,
+              173,
+              255
+            ],
+            "pixels": 33
+          },
+          {
+            "rgba": [
+              204,
+              196,
+              180,
+              255
+            ],
+            "pixels": 32
+          }
+        ]
+      },
+      "same_pixels_as_ai": false
+    },
+    {
+      "material": "fluorescent",
+      "atlas_index": 54,
+      "source_rect_px": [
+        144,
+        144,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-original-fluorescent-54.png",
+      "pixel_rgba_sha256": "cf83c61c7974ed14fdb22120337e735836c76fb79d94cfda73d63ea4e8dc2d0d",
+      "original_palette": {
+        "unique_rgba": 212,
+        "mean_srgb": [
+          180.0955,
+          194.9358,
+          188.7917
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              196,
+              215,
+              204,
+              255
+            ],
+            "pixels": 16
+          },
+          {
+            "rgba": [
+              193,
+              212,
+              202,
+              255
+            ],
+            "pixels": 15
+          },
+          {
+            "rgba": [
+              196,
+              215,
+              205,
+              255
+            ],
+            "pixels": 14
+          },
+          {
+            "rgba": [
+              207,
+              224,
+              215,
+              255
+            ],
+            "pixels": 13
+          },
+          {
+            "rgba": [
+              195,
+              214,
+              203,
+              255
+            ],
+            "pixels": 10
+          },
+          {
+            "rgba": [
+              202,
+              221,
+              211,
+              255
+            ],
+            "pixels": 10
+          },
+          {
+            "rgba": [
+              201,
+              220,
+              210,
+              255
+            ],
+            "pixels": 9
+          },
+          {
+            "rgba": [
+              194,
+              213,
+              203,
+              255
+            ],
+            "pixels": 8
+          }
+        ]
+      },
+      "ai_atlas_palette": {
+        "unique_rgba": 20,
+        "mean_srgb": [
+          223.8733,
+          218.724,
+          205.0399
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              253,
+              253,
+              246,
+              255
+            ],
+            "pixels": 72
+          },
+          {
+            "rgba": [
+              253,
+              253,
+              250,
+              255
+            ],
+            "pixels": 54
+          },
+          {
+            "rgba": [
+              159,
+              150,
+              138,
+              255
+            ],
+            "pixels": 41
+          },
+          {
+            "rgba": [
+              253,
+              250,
+              234,
+              255
+            ],
+            "pixels": 41
+          },
+          {
+            "rgba": [
+              253,
+              251,
+              237,
+              255
+            ],
+            "pixels": 39
+          },
+          {
+            "rgba": [
+              253,
+              252,
+              241,
+              255
+            ],
+            "pixels": 39
+          },
+          {
+            "rgba": [
+              253,
+              252,
+              245,
+              255
+            ],
+            "pixels": 38
+          },
+          {
+            "rgba": [
+              239,
+              228,
+              200,
+              255
+            ],
+            "pixels": 34
+          }
+        ]
+      },
+      "same_pixels_as_ai": false
+    },
+    {
+      "material": "acoustic",
+      "atlas_index": 50,
+      "source_rect_px": [
+        48,
+        144,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-original-acoustic-50.png",
+      "pixel_rgba_sha256": "e8888bf1a8e701d64bef8f9ec89cc8f1e737c2e0896646d3abdbcb6972183b1a",
+      "original_palette": {
+        "unique_rgba": 149,
+        "mean_srgb": [
+          181.4271,
+          179.0,
+          169.1233
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              194,
+              192,
+              181,
+              255
+            ],
+            "pixels": 26
+          },
+          {
+            "rgba": [
+              151,
+              149,
+              141,
+              255
+            ],
+            "pixels": 21
+          },
+          {
+            "rgba": [
+              191,
+              188,
+              178,
+              255
+            ],
+            "pixels": 18
+          },
+          {
+            "rgba": [
+              153,
+              151,
+              143,
+              255
+            ],
+            "pixels": 16
+          },
+          {
+            "rgba": [
+              198,
+              195,
+              185,
+              255
+            ],
+            "pixels": 14
+          },
+          {
+            "rgba": [
+              150,
+              148,
+              140,
+              255
+            ],
+            "pixels": 13
+          },
+          {
+            "rgba": [
+              152,
+              150,
+              142,
+              255
+            ],
+            "pixels": 13
+          },
+          {
+            "rgba": [
+              196,
+              194,
+              184,
+              255
+            ],
+            "pixels": 13
+          }
+        ]
+      },
+      "ai_atlas_palette": {
+        "unique_rgba": 20,
+        "mean_srgb": [
+          234.6753,
+          227.2101,
+          214.8628
+        ],
+        "dominant_rgba": [
+          {
+            "rgba": [
+              234,
+              227,
+              215,
+              255
+            ],
+            "pixels": 57
+          },
+          {
+            "rgba": [
+              231,
+              223,
+              211,
+              255
+            ],
+            "pixels": 53
+          },
+          {
+            "rgba": [
+              237,
+              229,
+              217,
+              255
+            ],
+            "pixels": 49
+          },
+          {
+            "rgba": [
+              233,
+              225,
+              213,
+              255
+            ],
+            "pixels": 47
+          },
+          {
+            "rgba": [
+              238,
+              230,
+              217,
+              255
+            ],
+            "pixels": 39
+          },
+          {
+            "rgba": [
+              236,
+              228,
+              215,
+              255
+            ],
+            "pixels": 39
+          },
+          {
+            "rgba": [
+              239,
+              232,
+              219,
+              255
+            ],
+            "pixels": 36
+          },
+          {
+            "rgba": [
+              238,
+              231,
+              218,
+              255
+            ],
+            "pixels": 34
+          }
+        ]
+      },
+      "same_pixels_as_ai": false
+    }
+  ],
+  "proof_file": "cardinal-original-vs-ai-proof.png"
+}

@@ -1,0 +1,888 @@
+[
+  {
+    "path": "Art/AudioWorkstation/VirtualMicrophone/Microphone.blend",
+    "materials": {
+      "Theatre walnut": "wood",
+      "Warm brushed brass": "metal"
+    },
+    "objects": [
+      "Brass foot rim",
+      "Brass grille rib -1 0",
+      "Brass grille rib -1 1",
+      "Brass grille rib -1 10",
+      "Brass grille rib -1 11",
+      "Brass grille rib -1 2",
+      "Brass grille rib -1 3",
+      "Brass grille rib -1 4",
+      "Brass grille rib -1 5",
+      "Brass grille rib -1 6",
+      "Brass grille rib -1 7",
+      "Brass grille rib -1 8",
+      "Brass grille rib -1 9",
+      "Brass grille rib 1 0",
+      "Brass grille rib 1 1",
+      "Brass grille rib 1 10",
+      "Brass grille rib 1 11",
+      "Brass grille rib 1 2",
+      "Brass grille rib 1 3",
+      "Brass grille rib 1 4",
+      "Brass grille rib 1 5",
+      "Brass grille rib 1 6",
+      "Brass grille rib 1 7",
+      "Brass grille rib 1 8",
+      "Brass grille rib 1 9",
+      "Capsule mount",
+      "Grille side rail",
+      "Grille side rail.001",
+      "Height locking collar",
+      "Walnut capsule housing",
+      "Weighted walnut foot"
+    ],
+    "geometry_sha256": "58c6f400560a2c23f10abacaf91648c78fafe6439e29b9f1de5942adbb18925c",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Crafting/Crafting.blend",
+    "materials": {
+      "Fresh split honey timber": "wood",
+      "Indigo blueprint paper": "paper",
+      "Ochre fired clay": "ceramic",
+      "Timber grain": "wood"
+    },
+    "objects": [
+      "Hand thrown jar",
+      "Indigo ground sheet",
+      "Log requirement symbol",
+      "Long grain",
+      "Long grain.001",
+      "Long grain.002",
+      "Long grain.003",
+      "Long grain.004",
+      "Rolled indigo plan peeking out",
+      "Split plank"
+    ],
+    "geometry_sha256": "b052a76dac61b195688b6aada29ee11c4f7ae817008b523f29356150d18c171a",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Glasses/Glasses.blend",
+    "materials": {
+      "Graphite anodized alloy": "metal",
+      "Soft graphite polymer": "polymer"
+    },
+    "objects": [
+      "Electronic temple",
+      "Electronic temple.001",
+      "Forward camera",
+      "Forward camera.001",
+      "Lens rim horizontal",
+      "Lens rim horizontal.001",
+      "Lens rim horizontal.002",
+      "Lens rim horizontal.003",
+      "Lens rim vertical",
+      "Lens rim vertical.001",
+      "Lens rim vertical.002",
+      "Lens rim vertical.003",
+      "Passthrough camera housing",
+      "Passthrough camera housing.001",
+      "Rear ocular bezel",
+      "Rear ocular bezel.001",
+      "Rounded visor enclosure",
+      "Strap adjuster",
+      "Strap adjuster.001",
+      "Temple touch control"
+    ],
+    "geometry_sha256": "8458cc6fa2dbd430c632e23186723a457552841a9caf7e37bb0aeda4bec7212b",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Phone/Phone.blend",
+    "materials": {
+      "Polymer": "polymer",
+      "Slate ceramic": "ceramic",
+      "Titanium": "metal"
+    },
+    "objects": [
+      "Anodized metal frame",
+      "Anodized metal frame.001",
+      "Antenna break",
+      "Antenna break.001",
+      "Antenna break.002",
+      "Antenna break.003",
+      "Antenna break.004",
+      "Antenna break.005",
+      "Antenna break.006",
+      "Antenna break.007",
+      "Frosted slate back",
+      "Frosted slate back.001",
+      "Home key",
+      "Home key.001",
+      "SIM tray",
+      "SIM tray.001",
+      "Volume key",
+      "Volume key.001",
+      "Volume key.002",
+      "Volume key.003"
+    ],
+    "geometry_sha256": "803261862f81e9e17b0d5496182aac40dd0c31702d475d91a37de91aa13b99bd",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Tools/Shovel.blend",
+    "materials": {
+      "Dark rubber grip": "polymer",
+      "Forged brushed steel": "metal",
+      "Oiled ash shaft": "wood"
+    },
+    "objects": [
+      "01 \u2014 curved round-point blade / collision shell",
+      "02 \u2014 steel socket",
+      "03 \u2014 ash handle",
+      "04 \u2014 grip left fork",
+      "05 \u2014 grip right fork",
+      "06 \u2014 D handle crossbar"
+    ],
+    "geometry_sha256": "93e2041354b30e7f9c92a881934299fdcf82687b9189bf1a20616ecaeb448577",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Trees/Pennsylvania_Hardwoods.blend",
+    "materials": {
+      "black_cherry_foliage": "leaf",
+      "sugar_maple_foliage": "leaf",
+      "yellow_birch_foliage": "leaf"
+    },
+    "objects": [
+      "black_cherry",
+      "sugar_maple",
+      "yellow_birch"
+    ],
+    "geometry_sha256": "02f3f3320209e206c96d5a3759ca27bcf1f0d60992099be00145a84924dca512",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Trees/Pennsylvania_Trees.blend",
+    "materials": {
+      "eastern_hemlock_foliage": "leaf",
+      "eastern_white_pine_foliage": "leaf",
+      "red_maple_foliage": "leaf",
+      "white_oak_foliage": "leaf"
+    },
+    "objects": [
+      "eastern_hemlock",
+      "eastern_white_pine",
+      "red_maple",
+      "white_oak"
+    ],
+    "geometry_sha256": "1c16ccaf0a5490d1f76da0e5ba768bef097b1eb96f0cb4c7948e27518612a65e",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Trees/black_cherry.blend",
+    "materials": {
+      "black_cherry_foliage": "leaf"
+    },
+    "objects": [
+      "black_cherry"
+    ],
+    "geometry_sha256": "00377f8375783ae23dc862578d70cc690b6d3e47fab46b641bcf96d9c91d2373",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Trees/eastern_hemlock.blend",
+    "materials": {
+      "eastern_hemlock_foliage": "leaf"
+    },
+    "objects": [
+      "eastern_hemlock"
+    ],
+    "geometry_sha256": "0b469f50a0fc3abc0512f1341873f5b70257f09d6199d17d94c2ac35a56c680b",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Trees/eastern_white_pine.blend",
+    "materials": {
+      "eastern_white_pine_foliage": "leaf"
+    },
+    "objects": [
+      "eastern_white_pine"
+    ],
+    "geometry_sha256": "f7d2425021ade40468069416add7ee91765f4845954dc1d668d05b46b4c2ba20",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Trees/red_maple.blend",
+    "materials": {
+      "red_maple_foliage": "leaf"
+    },
+    "objects": [
+      "red_maple"
+    ],
+    "geometry_sha256": "e6c0aa927d524173b9a127ae00e6d0ad00a359470d77330965c5c7eaadb76383",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Trees/sugar_maple.blend",
+    "materials": {
+      "sugar_maple_foliage": "leaf"
+    },
+    "objects": [
+      "sugar_maple"
+    ],
+    "geometry_sha256": "b262258a594cc437d9dddb89f70d42ab4c2383fa6be076d370d68e95a1a032e4",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Trees/white_oak.blend",
+    "materials": {
+      "white_oak_foliage": "leaf"
+    },
+    "objects": [
+      "white_oak"
+    ],
+    "geometry_sha256": "05667846d87e5f3e34604bf14cd1166aa25a0593e2d3b84706617498cc44c82d",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Trees/yellow_birch.blend",
+    "materials": {
+      "yellow_birch_foliage": "leaf"
+    },
+    "objects": [
+      "yellow_birch"
+    ],
+    "geometry_sha256": "0b88a685eddf3d1094d8fb3fe264745b6768aef91a92aa642021c53047d6410a",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/Fern_Hollow.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "weathered stems": "wood",
+      "mayapple green": "leaf",
+      "fern green": "leaf",
+      "leaf ridge": "leaf"
+    },
+    "objects": [
+      "christmas_fern_01",
+      "christmas_fern_02",
+      "christmas_fern_03",
+      "mayapple_01",
+      "mayapple_02",
+      "mayapple_03",
+      "mountain_laurel_01",
+      "mountain_laurel_02",
+      "mountain_laurel_03",
+      "patch_christmas_fern_000",
+      "patch_christmas_fern_001",
+      "patch_christmas_fern_002",
+      "patch_christmas_fern_003",
+      "patch_christmas_fern_004",
+      "patch_christmas_fern_005",
+      "patch_christmas_fern_006",
+      "patch_christmas_fern_007",
+      "patch_christmas_fern_008",
+      "patch_christmas_fern_009",
+      "patch_christmas_fern_010",
+      "patch_christmas_fern_011",
+      "patch_christmas_fern_012",
+      "patch_christmas_fern_013",
+      "patch_christmas_fern_014",
+      "patch_christmas_fern_015",
+      "patch_christmas_fern_016",
+      "patch_christmas_fern_017",
+      "patch_christmas_fern_018",
+      "patch_christmas_fern_019",
+      "patch_christmas_fern_020",
+      "patch_christmas_fern_021",
+      "patch_christmas_fern_022",
+      "patch_christmas_fern_023",
+      "patch_christmas_fern_024",
+      "patch_christmas_fern_025",
+      "patch_christmas_fern_026",
+      "patch_christmas_fern_027",
+      "patch_christmas_fern_028",
+      "patch_christmas_fern_029",
+      "patch_christmas_fern_030",
+      "patch_christmas_fern_031",
+      "patch_christmas_fern_032",
+      "patch_christmas_fern_033",
+      "patch_christmas_fern_034",
+      "patch_christmas_fern_035",
+      "patch_christmas_fern_036",
+      "patch_christmas_fern_037",
+      "patch_christmas_fern_038",
+      "patch_christmas_fern_039",
+      "patch_christmas_fern_040",
+      "patch_christmas_fern_041",
+      "patch_christmas_fern_042",
+      "patch_christmas_fern_043",
+      "patch_christmas_fern_044",
+      "patch_christmas_fern_045",
+      "patch_christmas_fern_046",
+      "patch_christmas_fern_047",
+      "patch_christmas_fern_048",
+      "patch_christmas_fern_049",
+      "patch_christmas_fern_050",
+      "patch_christmas_fern_051",
+      "patch_christmas_fern_052",
+      "patch_christmas_fern_053",
+      "patch_christmas_fern_054",
+      "patch_christmas_fern_055",
+      "patch_christmas_fern_056",
+      "patch_christmas_fern_057",
+      "patch_christmas_fern_058",
+      "patch_christmas_fern_059",
+      "patch_christmas_fern_060",
+      "patch_christmas_fern_061",
+      "patch_christmas_fern_062",
+      "patch_christmas_fern_063",
+      "patch_christmas_fern_064",
+      "patch_mayapple_000",
+      "patch_mayapple_001",
+      "patch_mayapple_002",
+      "patch_mayapple_003",
+      "patch_mayapple_004",
+      "patch_mayapple_005",
+      "patch_mayapple_006",
+      "patch_mayapple_007",
+      "patch_mayapple_008",
+      "patch_mayapple_009",
+      "patch_mayapple_010",
+      "patch_mayapple_011",
+      "patch_mayapple_012",
+      "patch_mayapple_013",
+      "patch_mayapple_014",
+      "patch_mayapple_015",
+      "patch_mayapple_016",
+      "patch_mayapple_017",
+      "patch_mayapple_018",
+      "patch_mayapple_019",
+      "patch_mayapple_020",
+      "patch_mayapple_021",
+      "patch_mayapple_022",
+      "patch_mayapple_023",
+      "patch_mayapple_024",
+      "patch_mayapple_025",
+      "patch_mayapple_026",
+      "patch_mountain_laurel_000",
+      "patch_mountain_laurel_001",
+      "patch_mountain_laurel_002",
+      "patch_mountain_laurel_003",
+      "patch_mountain_laurel_004",
+      "patch_mountain_laurel_005",
+      "patch_mountain_laurel_006",
+      "patch_mountain_laurel_007",
+      "scattered fallen leaves"
+    ],
+    "geometry_sha256": "4eb99f0b22350bbc505043ef96078d683dd4519707777f507d5522f649ce7ab6",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/Woodland_Expansion.blend",
+    "materials": {
+      "weathered stems.003": "wood",
+      "shale": "rock",
+      "weathered stems.005": "wood",
+      "sandstone.005": "rock",
+      "shale.002": "rock",
+      "streamstone": "rock",
+      "weathered stems.001": "wood",
+      "laurel leathery green.005": "leaf",
+      "laurel leathery green.003": "leaf",
+      "laurel leathery green.001": "leaf",
+      "fern green.004": "leaf",
+      "fern green.002": "leaf",
+      "sandstone.001": "rock",
+      "fern green": "leaf",
+      "mayapple green.005": "leaf",
+      "sandstone.003": "rock",
+      "mayapple green.003": "leaf",
+      "leaf ridge.004": "leaf",
+      "mayapple green.001": "leaf",
+      "leaf ridge.002": "leaf",
+      "leaf ridge": "leaf",
+      "weathered stems.002": "wood",
+      "weathered stems.004": "wood",
+      "sandstone.006": "rock",
+      "sandstone.004": "rock",
+      "shale.001": "rock",
+      "shale.003": "rock",
+      "weathered stems": "wood",
+      "laurel leathery green.004": "leaf",
+      "laurel leathery green.002": "leaf",
+      "laurel leathery green": "leaf",
+      "fern green.005": "leaf",
+      "fern green.003": "leaf",
+      "fern green.001": "leaf",
+      "sandstone": "rock",
+      "mayapple green.004": "leaf",
+      "leaf ridge.005": "leaf",
+      "sandstone.002": "rock",
+      "mayapple green.002": "leaf",
+      "leaf ridge.003": "leaf",
+      "mayapple green": "leaf",
+      "leaf ridge.001": "leaf"
+    },
+    "objects": [
+      "pennsylvania_sedge_01",
+      "sandstone_01",
+      "shale_01",
+      "streamstone_01",
+      "witch_hazel_01",
+      "wood_sorrel_01"
+    ],
+    "geometry_sha256": "e7f930e136fe422b25a077ccf201024e8a10e17f6cdd3c4917e54cbb421d23ba",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/christmas_fern_01.blend",
+    "materials": {
+      "weathered stems": "wood",
+      "laurel leathery green": "leaf",
+      "fern green": "leaf",
+      "mayapple green": "leaf",
+      "leaf ridge": "leaf"
+    },
+    "objects": [
+      "christmas_fern_01"
+    ],
+    "geometry_sha256": "88980a94fd4fecd968b02ce9e1d9bb7ceb996a8162355ad2526efa2c34fe645b",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/christmas_fern_02.blend",
+    "materials": {
+      "leaf ridge": "leaf",
+      "fern green": "leaf",
+      "laurel leathery green": "leaf",
+      "weathered stems": "wood",
+      "mayapple green": "leaf"
+    },
+    "objects": [
+      "christmas_fern_02"
+    ],
+    "geometry_sha256": "b63ec6f25e9b1e6223661893dc8ac4e82cf4746d4bb39151c6750e32ab61c446",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/christmas_fern_03.blend",
+    "materials": {
+      "weathered stems": "wood",
+      "mayapple green": "leaf",
+      "leaf ridge": "leaf",
+      "laurel leathery green": "leaf",
+      "fern green": "leaf"
+    },
+    "objects": [
+      "christmas_fern_03"
+    ],
+    "geometry_sha256": "c4b918a5dc0fe8a797a3d14b314f52fd7399883027c8cd42a789b3b569625000",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/mayapple_01.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "leaf ridge": "leaf",
+      "mayapple green": "leaf",
+      "weathered stems": "wood",
+      "fern green": "leaf"
+    },
+    "objects": [
+      "mayapple_01"
+    ],
+    "geometry_sha256": "dd6a37ebc3c037b74532c18fbbc0887c11ab37a878a372ff9630d1fa12480818",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/mayapple_02.blend",
+    "materials": {
+      "weathered stems": "wood",
+      "laurel leathery green": "leaf",
+      "fern green": "leaf",
+      "mayapple green": "leaf",
+      "leaf ridge": "leaf"
+    },
+    "objects": [
+      "mayapple_02"
+    ],
+    "geometry_sha256": "636d70912e83826ba72726822f1349435665a78147ddb61e805cecf1d9ddfebb",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/mayapple_03.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "weathered stems": "wood",
+      "fern green": "leaf",
+      "mayapple green": "leaf",
+      "leaf ridge": "leaf"
+    },
+    "objects": [
+      "mayapple_03"
+    ],
+    "geometry_sha256": "b472328d4d9e0e1a42f51d895e8544ebe9779ebd59471a00bd21543da124cc26",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/mountain_laurel_01.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "weathered stems": "wood",
+      "mayapple green": "leaf",
+      "fern green": "leaf",
+      "leaf ridge": "leaf"
+    },
+    "objects": [
+      "mountain_laurel_01"
+    ],
+    "geometry_sha256": "8470e108c160f9c4c96f7f1f7e9b7c870531846000b4edeeb0673dc00c80d028",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/mountain_laurel_02.blend",
+    "materials": {
+      "leaf ridge": "leaf",
+      "mayapple green": "leaf",
+      "laurel leathery green": "leaf",
+      "weathered stems": "wood",
+      "fern green": "leaf"
+    },
+    "objects": [
+      "mountain_laurel_02"
+    ],
+    "geometry_sha256": "e01c4d2126e429156051ce45cd0b8e0eee893899e928b442a9cab08ad0184292",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/mountain_laurel_03.blend",
+    "materials": {
+      "leaf ridge": "leaf",
+      "mayapple green": "leaf",
+      "weathered stems": "wood",
+      "laurel leathery green": "leaf",
+      "fern green": "leaf"
+    },
+    "objects": [
+      "mountain_laurel_03"
+    ],
+    "geometry_sha256": "a446e82e1349f2c0dc06f46474bcaa713c2abb836d097f1b226664b66ece6121",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/pennsylvania_sedge_01.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "mayapple green": "leaf",
+      "weathered stems": "wood",
+      "leaf ridge": "leaf",
+      "fern green": "leaf"
+    },
+    "objects": [
+      "pennsylvania_sedge_01"
+    ],
+    "geometry_sha256": "192c9c67670be38d814937e988e636990e692f317b710b25f4b48107e98298e3",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/pennsylvania_sedge_02.blend",
+    "materials": {
+      "leaf ridge": "leaf",
+      "laurel leathery green": "leaf",
+      "fern green": "leaf",
+      "weathered stems": "wood",
+      "mayapple green": "leaf"
+    },
+    "objects": [
+      "pennsylvania_sedge_02"
+    ],
+    "geometry_sha256": "1e60488ff8d9be71f1d3d3ea9164351e1cb75257d0ed8697a4e749c6643bd785",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/pennsylvania_sedge_03.blend",
+    "materials": {
+      "mayapple green": "leaf",
+      "laurel leathery green": "leaf",
+      "leaf ridge": "leaf",
+      "weathered stems": "wood",
+      "fern green": "leaf"
+    },
+    "objects": [
+      "pennsylvania_sedge_03"
+    ],
+    "geometry_sha256": "82289c197b100d89b0d0606d8c00efe2e70b96d3e22f0799a7ade8374fcb1275",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/sandstone_01.blend",
+    "materials": {
+      "fern green": "leaf",
+      "weathered stems": "wood",
+      "mayapple green": "leaf",
+      "laurel leathery green": "leaf",
+      "sandstone": "rock",
+      "leaf ridge": "leaf"
+    },
+    "objects": [
+      "sandstone_01"
+    ],
+    "geometry_sha256": "eb0de1379ca7e9d4081e80edba7b2885a5f4a962ac3da3cc124f64ca4d879512",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/sandstone_02.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "mayapple green": "leaf",
+      "fern green": "leaf",
+      "sandstone": "rock",
+      "sandstone.001": "rock",
+      "weathered stems": "wood",
+      "leaf ridge": "leaf"
+    },
+    "objects": [
+      "sandstone_02"
+    ],
+    "geometry_sha256": "02ec7ed32de9a7beaa090cdcf6ca8fd19857711dc94422d598b39423074c5281",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/sandstone_03.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "leaf ridge": "leaf",
+      "mayapple green": "leaf",
+      "fern green": "leaf",
+      "weathered stems": "wood",
+      "sandstone.002": "rock",
+      "sandstone.001": "rock",
+      "sandstone": "rock"
+    },
+    "objects": [
+      "sandstone_03"
+    ],
+    "geometry_sha256": "83119139d3f3402a931d6aee2f2d0486156e4746c55aa2095477760efba849f3",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/shale_01.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "sandstone": "rock",
+      "mayapple green": "leaf",
+      "sandstone.001": "rock",
+      "shale": "rock",
+      "weathered stems": "wood",
+      "sandstone.002": "rock",
+      "leaf ridge": "leaf",
+      "fern green": "leaf"
+    },
+    "objects": [
+      "shale_01"
+    ],
+    "geometry_sha256": "7673935edb45c8c518653bcf175968ecc0737c68a917ec9ef7474cf4e8561f67",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/shale_02.blend",
+    "materials": {
+      "sandstone.001": "rock",
+      "weathered stems": "wood",
+      "mayapple green": "leaf",
+      "sandstone.002": "rock",
+      "shale": "rock",
+      "fern green": "leaf",
+      "shale.001": "rock",
+      "sandstone": "rock",
+      "leaf ridge": "leaf",
+      "laurel leathery green": "leaf"
+    },
+    "objects": [
+      "shale_02"
+    ],
+    "geometry_sha256": "a9374c8fa20a2b3662b4a00c0fcbcb5f3b19803a2433a05934461c232554b861",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/shale_03.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "shale": "rock",
+      "sandstone.002": "rock",
+      "sandstone.001": "rock",
+      "sandstone": "rock",
+      "shale.002": "rock",
+      "mayapple green": "leaf",
+      "leaf ridge": "leaf",
+      "shale.001": "rock",
+      "fern green": "leaf",
+      "weathered stems": "wood"
+    },
+    "objects": [
+      "shale_03"
+    ],
+    "geometry_sha256": "f6f3ea212f931a2e7d4af6a380a0504d6a69e525d1cd1f72917a833d6e2a9530",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/streamstone_01.blend",
+    "materials": {
+      "shale.001": "rock",
+      "shale": "rock",
+      "laurel leathery green": "leaf",
+      "sandstone.001": "rock",
+      "sandstone": "rock",
+      "shale.002": "rock",
+      "mayapple green": "leaf",
+      "fern green": "leaf",
+      "sandstone.002": "rock",
+      "leaf ridge": "leaf",
+      "weathered stems": "wood",
+      "streamstone": "rock"
+    },
+    "objects": [
+      "streamstone_01"
+    ],
+    "geometry_sha256": "cd4cf9802dafcaeabef531a32623b105f4e861181120418342e84d1d98e3b91a",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/streamstone_02.blend",
+    "materials": {
+      "shale": "rock",
+      "sandstone.001": "rock",
+      "sandstone.002": "rock",
+      "mayapple green": "leaf",
+      "sandstone": "rock",
+      "shale.002": "rock",
+      "streamstone.001": "rock",
+      "weathered stems": "wood",
+      "fern green": "leaf",
+      "leaf ridge": "leaf",
+      "laurel leathery green": "leaf",
+      "shale.001": "rock",
+      "streamstone": "rock"
+    },
+    "objects": [
+      "streamstone_02"
+    ],
+    "geometry_sha256": "89d4c901a3d9a8ce0e81fb2e1463d1e00b11a1d9b454f4cae4831730192595d6",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/streamstone_03.blend",
+    "materials": {
+      "streamstone": "rock",
+      "fern green": "leaf",
+      "leaf ridge": "leaf",
+      "sandstone": "rock",
+      "sandstone.001": "rock",
+      "mayapple green": "leaf",
+      "shale": "rock",
+      "weathered stems": "wood",
+      "sandstone.002": "rock",
+      "shale.002": "rock",
+      "streamstone.001": "rock",
+      "streamstone.002": "rock",
+      "laurel leathery green": "leaf",
+      "shale.001": "rock"
+    },
+    "objects": [
+      "streamstone_03"
+    ],
+    "geometry_sha256": "8c03bc9f59d1c37fd54c95f56602806edb9bcdf7982641b0f0667a1b32e50eda",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/witch_hazel_01.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "leaf ridge": "leaf",
+      "fern green": "leaf",
+      "weathered stems": "wood",
+      "mayapple green": "leaf"
+    },
+    "objects": [
+      "witch_hazel_01"
+    ],
+    "geometry_sha256": "db73d176db1ea19da7dd116759c5d65a51ae483da9823e214fcf5eec29131bd5",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/witch_hazel_02.blend",
+    "materials": {
+      "mayapple green": "leaf",
+      "laurel leathery green": "leaf",
+      "fern green": "leaf",
+      "leaf ridge": "leaf",
+      "weathered stems": "wood"
+    },
+    "objects": [
+      "witch_hazel_02"
+    ],
+    "geometry_sha256": "70aa3840fe833f6cedfd7155bc1f9d4097f2f3890a845636a2166782776b7e65",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/witch_hazel_03.blend",
+    "materials": {
+      "mayapple green": "leaf",
+      "leaf ridge": "leaf",
+      "weathered stems": "wood",
+      "fern green": "leaf",
+      "laurel leathery green": "leaf"
+    },
+    "objects": [
+      "witch_hazel_03"
+    ],
+    "geometry_sha256": "4743a31269227519e7643f75147a52e137c81d8a793d6ec5de48ed7441e9718a",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/wood_sorrel_01.blend",
+    "materials": {
+      "laurel leathery green": "leaf",
+      "weathered stems": "wood",
+      "mayapple green": "leaf",
+      "fern green": "leaf",
+      "leaf ridge": "leaf"
+    },
+    "objects": [
+      "wood_sorrel_01"
+    ],
+    "geometry_sha256": "260b1aae20363c144a9f90acf5ba99c1e8ee1919c158573dd0a69a512e83e2ba",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/wood_sorrel_02.blend",
+    "materials": {
+      "leaf ridge": "leaf",
+      "weathered stems": "wood",
+      "fern green": "leaf",
+      "mayapple green": "leaf",
+      "laurel leathery green": "leaf"
+    },
+    "objects": [
+      "wood_sorrel_02"
+    ],
+    "geometry_sha256": "34edf9ddf51be79fcecb88c2714e5a74b1aa7c27629beb1f8fb6087f064bc4f2",
+    "geometry_preserved": true
+  },
+  {
+    "path": "Art/Understory/wood_sorrel_03.blend",
+    "materials": {
+      "fern green": "leaf",
+      "laurel leathery green": "leaf",
+      "weathered stems": "wood",
+      "mayapple green": "leaf",
+      "leaf ridge": "leaf"
+    },
+    "objects": [
+      "wood_sorrel_03"
+    ],
+    "geometry_sha256": "f61a1bd8927e6f2561cd6b2da75378b8958d9cc5f42d2feb8b6e2ac2d0e31e61",
+    "geometry_preserved": true
+  }
+]

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101619"><meta name="description" content="Mirror, in your browser. A free preview of the DAW game."><link rel="icon" href="data:,"><link rel="stylesheet" href="./Browser.css"><title>Mirror</title></head>
+<body><canvas id="game" tabindex="0" aria-label="Mirror audio workstation and game"></canvas>
+<main id="start"><section class="start-card" aria-labelledby="start-title">
+<img class="mirror-logo" src="./StartupLogo.webp" width="768" height="768" alt="Mirror">
+<h1 id="start-title">Mirror in your browser</h1>
+<p class="edition">Free browser preview</p>
+<button id="start-button">Start Mirror</button>
+<p id="status" role="status" aria-live="polite">Use a desktop browser with WebGPU support.</p>
+<progress id="loading" hidden max="1" value="0" aria-label="Loading Mirror"></progress>
+<p class="save-note">Your work is saved in this browser. Clearing site data removes it.</p>
+<p class="availability">Desktop plug-ins and audio-file import are not available in this preview.</p>
+<a href="https://prismals.net">prismals.net</a>
+</section></main><script type="module" src="./Main.mjs"></script></body></html>

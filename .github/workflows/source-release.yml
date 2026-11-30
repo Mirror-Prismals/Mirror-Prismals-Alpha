@@ -1,0 +1,43 @@
+name: Split source release
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          lfs: true
+          persist-credentials: false
+      - name: Build verified independent source archives
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: python3 tools/mirror-release/export_source.py archives --repository . --commit HEAD --tag "$TAG" --output output/source
+      - name: Upload source archives and their checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in output/source/*.zip output/source-artifacts.json; do
+            name=$(basename "$file")
+            if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
+              check_dir=$(mktemp -d)
+              gh release download "$TAG" --pattern "$name" --dir "$check_dir"
+              cmp "$file" "$check_dir/$name"
+              rm -rf "$check_dir"
+            else
+              gh release upload "$TAG" "$file"
+            fi
+          done

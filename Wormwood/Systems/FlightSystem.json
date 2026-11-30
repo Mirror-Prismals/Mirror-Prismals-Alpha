@@ -1,0 +1,28 @@
+{
+  "system": "FlightSystem",
+  "layer": 5,
+  "functions": {
+    "Step": {
+      "calls": [
+        "AudicleSystem.Create",
+        "AudicleSystem.Ready",
+        "AudicleSystem.Go",
+        "AudicleSystem.Finish",
+        "AppearanceSystem.View",
+        "AudicleSystem.Fail",
+        "AudicleSystem.Resume"
+      ]
+    },
+    "Stop": {
+      "calls": [
+        "AudicleSystem.Finish"
+      ]
+    },
+    "Abort": {
+      "calls": [
+        "AudicleSystem.Fail"
+      ]
+    }
+  },
+  "init_steps": []
+}

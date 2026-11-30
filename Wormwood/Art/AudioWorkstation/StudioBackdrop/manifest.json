@@ -1,0 +1,12 @@
+{
+  "source": "October 29, 2026 approved workstation studio",
+  "dimensions": [
+    1024,
+    768
+  ],
+  "format": "RGBA8, top-left origin, display sRGB values",
+  "offline_only": true,
+  "panels_in_bake": false,
+  "scene_sha256": "3b5f17be67bbf95be6b40d1646d5f16d9cf2f3d78138fb635b11cded2b949346",
+  "image_sha256": "76b0b0c046b5e598a941029115dca03ba9c10f95893e32636c35715b8f2de7c7"
+}

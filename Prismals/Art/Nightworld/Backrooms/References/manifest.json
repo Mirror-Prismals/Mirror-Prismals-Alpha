@@ -1,0 +1,145 @@
+{
+  "format": 1,
+  "module": "prismals",
+  "source_atlas": "Salamander137/Procedures/assets/atlas_v15.png",
+  "source_atlas_sha256": "ab504350eca9b06a046f618cc65da488df640b71febcb69a26a17faa55ba06b1",
+  "source_mapping": "Salamander137/BaseSystem/NightworldDungeonSystem.cpp resolveBlocks; Salamander137/Entities/TexturedBlock.json",
+  "pixel_format": "RGBA8",
+  "size_px": [
+    24,
+    24
+  ],
+  "color_space": "sRGB",
+  "extraction": "Lossless integer crop. No resizing, recoloring, sharpening, denoising or generated detail. PNG rows top to bottom.",
+  "uv": {
+    "repeat_world_m": [
+      1,
+      1
+    ],
+    "address_mode": "repeat",
+    "magnification": "linear",
+    "minification": "linear",
+    "wall_orientation": "U horizontal in world metres, V vertical in world metres; tile top faces ceiling",
+    "floor_ceiling_orientation": "U along world X, V along world Z; preserve 1 m density.",
+    "lighting": "Multiply sampled albedo by separate precomputed vertex illumination; do not tint by old approximate base colors.",
+    "filtering_note": "Compact runtime renderer uses bilinear filtering. The proof sheet uses nearest enlargement to expose the exact source pixels."
+  },
+  "materials": [
+    {
+      "material": "carpet",
+      "atlas_index": 52,
+      "source_key": "24x24BackroomsDampCarpetV001",
+      "source_rect_px": [
+        96,
+        144,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-carpet-52.png",
+      "pixel_rgba_sha256": "f87dbb1318d60c113809a16f34e457206e3060b7372750a410e71d4bb64938ed",
+      "png_sha256": "6051d2cb4de82811a8660b00c8b977b358cab3c97a1bbdab92877e0f7cbbb652",
+      "runtime_role": "reference_only",
+      "bank_slot": 0,
+      "former_runtime_file": "Procedures/Assets/Nightworld/Backrooms/carpet.png"
+    },
+    {
+      "material": "wallpaper",
+      "atlas_index": 684,
+      "source_key": "24x24ReedRaftWeaveTopV001",
+      "source_rect_px": [
+        96,
+        2040,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-wallpaper-684.png",
+      "pixel_rgba_sha256": "4beeb2f08dae967d3f02fb2dce73dd6c2658d275bc933d36da1860579fcc4f12",
+      "png_sha256": "83bba845a9cb00e18d43df692bbb6e33c926a4a86d0d617c88f764f20c021560",
+      "runtime_role": "reference_only",
+      "bank_slot": 1,
+      "former_runtime_file": "Procedures/Assets/Nightworld/Backrooms/wallpaper.png"
+    },
+    {
+      "material": "ceiling",
+      "atlas_index": 56,
+      "source_key": "24x24BackroomsPeelingPaintWallV001",
+      "source_rect_px": [
+        0,
+        168,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-ceiling-56.png",
+      "pixel_rgba_sha256": "c5a26c432d8e6684212ccd07b01924f5e22efdd166852b6a2b6a0ae6dbddd49c",
+      "png_sha256": "48d6843618e07e6df9ba8d49b09d2a9816962ad97a0ba45aedcd1462d7cd73de",
+      "runtime_role": "reference_only",
+      "bank_slot": 2,
+      "former_runtime_file": "Procedures/Assets/Nightworld/Backrooms/ceiling.png"
+    },
+    {
+      "material": "acoustic",
+      "atlas_index": 50,
+      "source_key": "24x24BackroomsCeilingTileV001",
+      "source_rect_px": [
+        48,
+        144,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-acoustic-50.png",
+      "pixel_rgba_sha256": "47eeafb446a81e1bd784d2ec2d8badb5b54306d3b86db4eec9a03e932f4a98c3",
+      "png_sha256": "092b3b834d6f322ea27c482a3d6d84c3682926ced8334a26a62bdebd826d06f2",
+      "runtime_role": "reference_only",
+      "bank_slot": 4,
+      "former_runtime_file": "Procedures/Assets/Nightworld/Backrooms/acoustic.png"
+    },
+    {
+      "material": "fluorescent",
+      "atlas_index": 54,
+      "source_key": "24x24BackroomsFluorescentPanelV001",
+      "source_rect_px": [
+        144,
+        144,
+        24,
+        24
+      ],
+      "reference_file": "cardinal-fluorescent-54.png",
+      "pixel_rgba_sha256": "45617e5450de2d74561afe9e75e97846ba8005635aee999b7054cbe94be65118",
+      "png_sha256": "584198b33e4b142cd10ddc25ee05987dc10f054d6e92e6e2011be752868f3c97",
+      "runtime_role": "reference_only",
+      "bank_slot": 3,
+      "former_runtime_file": "Procedures/Assets/Nightworld/Backrooms/fluorescent.png"
+    }
+  ],
+  "notes": [
+    "Use actual gameplay ceiling index56 by default. Atlas named ceiling index50 is supplied only as an alternate; the names differ from the actual Cardinal gameplay assignment.",
+    "Wall index684 is named ReedRaftWeaveTop but Cardinal assigns it to backroom partitions. Its directional woven pattern is essential to matching the reference.",
+    "Full wall UVs repeat in metres instead of stretching one 24px crop across an entire nine-metre partition.",
+    "Fluorescent index54 includes its own metal/grey border; map the complete tile once across each diffuser face to avoid accidental many-frame repeats.",
+    "The current runtime uses independent HQ masters in ../Materials; its provenance and full 512-to-1 mip offsets are in the runtime material_bank.json.",
+    "This later atlas differs materially from the active original atlas. The procedural author must only read cardinal-original-* files named in cardinal-original-manifest.json."
+  ],
+  "status": "Historical September AI-atlas comparison extraction only. Not authoritative original Cardinal artwork and not current runtime artwork.",
+  "historical_runtime_bank": {
+    "file": "Procedures/Assets/Nightworld/Backrooms/backrooms_materials.rgba",
+    "format": "eight packed 24x24 RGBA8 layers; row-major top-to-bottom; unpremultiplied",
+    "bytes": 18432,
+    "sha256": "136ed57383c8a93cdd64b61bb96d233bfb4b75241953fecf5cdd96aed1af214d",
+    "slots": {
+      "carpet": 0,
+      "wallpaper": 1,
+      "ceiling": 2,
+      "fluorescent": 3,
+      "acoustic": 4
+    },
+    "reserved_zero_slots": [
+      5,
+      6,
+      7
+    ],
+    "shader_material_tag_base": 316,
+    "sampling": "repeat with bilinear filtering"
+  },
+  "authoritative_reference_manifest": "cardinal-original-manifest.json",
+  "authoritative_source_atlas": "Salamander137/Procedures/assets/atlas_v15_original.png"
+}

@@ -1,0 +1,901 @@
+{
+  "schema": 2,
+  "triangle_encoding": "flagged_float32_edges_and_flat_normals",
+  "base": 12544,
+  "capacity": 32768,
+  "rows": 28447,
+  "component_prefix_rows": 26743,
+  "materials": 132,
+  "assets": [
+    {
+      "name": "GemButton_Rewind",
+      "root": 17824,
+      "end": 17983,
+      "min": [
+        -0.019999999552965164,
+        -0.019999999552965164,
+        -0.023000000044703484
+      ],
+      "max": [
+        0.019999999552965164,
+        0.019999999552965164,
+        2.3841859042583735e-10
+      ],
+      "triangles": 76,
+      "engraving_material": 0,
+      "engraving_descriptor": 39229,
+      "engraving_pattern": "transport_rewind"
+    },
+    {
+      "name": "GemButton_Stop",
+      "root": 19054,
+      "end": 19213,
+      "min": [
+        -0.019999999552965164,
+        -0.019999999552965164,
+        -0.023000000044703484
+      ],
+      "max": [
+        0.019999999552965164,
+        0.019999999552965164,
+        2.3841859042583735e-10
+      ],
+      "triangles": 76,
+      "engraving_material": 1,
+      "engraving_descriptor": 39240,
+      "engraving_pattern": "transport_stop"
+    },
+    {
+      "name": "GemButton_Record",
+      "root": 20284,
+      "end": 20443,
+      "min": [
+        -0.019999999552965164,
+        -0.019999999552965164,
+        -0.023000000044703484
+      ],
+      "max": [
+        0.019999999552965164,
+        0.019999999552965164,
+        2.3841859042583735e-10
+      ],
+      "triangles": 76,
+      "engraving_material": 2,
+      "engraving_descriptor": 39251,
+      "engraving_pattern": "transport_record"
+    },
+    {
+      "name": "GemButton_Play",
+      "root": 21514,
+      "end": 21673,
+      "min": [
+        -0.019999999552965164,
+        -0.019999999552965164,
+        -0.023000000044703484
+      ],
+      "max": [
+        0.019999999552965164,
+        0.019999999552965164,
+        2.3841859042583735e-10
+      ],
+      "triangles": 76,
+      "engraving_material": 3,
+      "engraving_descriptor": 39262,
+      "engraving_pattern": "transport_play"
+    },
+    {
+      "name": "GemFader_Ivory",
+      "root": 22744,
+      "end": 23197,
+      "min": [
+        -0.019999999552965164,
+        -0.09000001102685928,
+        -0.023000000044703484
+      ],
+      "max": [
+        0.019999999552965164,
+        0.09000001102685928,
+        0.01521500013768673
+      ],
+      "triangles": 208,
+      "engraving_material": 4,
+      "engraving_descriptor": 39273,
+      "engraving_pattern": "fader_track",
+      "motion_components": {
+        "travel_y_m": [
+          -0.0435,
+          0.0655
+        ],
+        "preview_y_m": 0.004460000000000006,
+        "preview_value": 0.44,
+        "source_nodes": [
+          "GemFader_Ivory_Slider",
+          "GemFader_Ivory_Cap",
+          "GemFader_Ivory_Index",
+          "GemFader_Ivory_Stem"
+        ],
+        "stationary": {
+          "root": 39287,
+          "end": 39524,
+          "min": [
+            -0.019999999552965164,
+            -0.09000001102685928,
+            -0.023000000044703484
+          ],
+          "max": [
+            0.019999999552965164,
+            0.09000001102685928,
+            2.3841859042583735e-10
+          ],
+          "triangles": 108
+        },
+        "slider": {
+          "root": 40172,
+          "end": 40391,
+          "min": [
+            -0.012500000186264515,
+            -0.008040000218898058,
+            -0.0010000000474974513
+          ],
+          "max": [
+            0.012500000186264515,
+            0.016960000153630972,
+            0.01521500013768673
+          ],
+          "triangles": 100
+        }
+      }
+    },
+    {
+      "name": "GemMeter_Ivory",
+      "root": 25945,
+      "end": 28582,
+      "min": [
+        -0.014999999664723873,
+        -0.09000000357627869,
+        -0.017249999567866325
+      ],
+      "max": [
+        0.014999999664723873,
+        0.09000000357627869,
+        0.0003000000142492354
+      ],
+      "triangles": 1628,
+      "live_spectrum": {
+        "local_y_m": [
+          -0.078,
+          0.078
+        ],
+        "range_db": [
+          -60,
+          0
+        ],
+        "steps": 60,
+        "inactive_multiplier": 0.25,
+        "emission_strength": 0.85,
+        "palette": [
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            1,
+            1,
+            0
+          ],
+          [
+            1,
+            0.6509803921568628,
+            0
+          ],
+          [
+            1,
+            0,
+            0
+          ]
+        ],
+        "materials": [
+          {
+            "channel": "L",
+            "material": 9,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_0_On"
+          },
+          {
+            "channel": "L",
+            "material": 10,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_1_On"
+          },
+          {
+            "channel": "L",
+            "material": 11,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_2_On"
+          },
+          {
+            "channel": "L",
+            "material": 12,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_3_On"
+          },
+          {
+            "channel": "L",
+            "material": 13,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_4_On"
+          },
+          {
+            "channel": "L",
+            "material": 14,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_5_On"
+          },
+          {
+            "channel": "L",
+            "material": 15,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_6_On"
+          },
+          {
+            "channel": "L",
+            "material": 16,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_7_On"
+          },
+          {
+            "channel": "L",
+            "material": 17,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_8_On"
+          },
+          {
+            "channel": "L",
+            "material": 18,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_9_On"
+          },
+          {
+            "channel": "L",
+            "material": 19,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_10_On"
+          },
+          {
+            "channel": "L",
+            "material": 20,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_11_On"
+          },
+          {
+            "channel": "L",
+            "material": 21,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_12_On"
+          },
+          {
+            "channel": "L",
+            "material": 22,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_13_On"
+          },
+          {
+            "channel": "L",
+            "material": 23,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_14_On"
+          },
+          {
+            "channel": "L",
+            "material": 24,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_15_On"
+          },
+          {
+            "channel": "L",
+            "material": 25,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_16_On"
+          },
+          {
+            "channel": "L",
+            "material": 26,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_17_On"
+          },
+          {
+            "channel": "L",
+            "material": 27,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_18_On"
+          },
+          {
+            "channel": "L",
+            "material": 28,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_19_On"
+          },
+          {
+            "channel": "L",
+            "material": 29,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_20_On"
+          },
+          {
+            "channel": "L",
+            "material": 30,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_21_On"
+          },
+          {
+            "channel": "L",
+            "material": 31,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_22_On"
+          },
+          {
+            "channel": "L",
+            "material": 32,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_23_On"
+          },
+          {
+            "channel": "L",
+            "material": 33,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_24_On"
+          },
+          {
+            "channel": "L",
+            "material": 34,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_25_On"
+          },
+          {
+            "channel": "L",
+            "material": 35,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_26_On"
+          },
+          {
+            "channel": "L",
+            "material": 36,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_27_On"
+          },
+          {
+            "channel": "L",
+            "material": 37,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_28_On"
+          },
+          {
+            "channel": "L",
+            "material": 38,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_29_On"
+          },
+          {
+            "channel": "L",
+            "material": 39,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_30_On"
+          },
+          {
+            "channel": "L",
+            "material": 40,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_31_On"
+          },
+          {
+            "channel": "L",
+            "material": 41,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_32_On"
+          },
+          {
+            "channel": "L",
+            "material": 42,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_33_On"
+          },
+          {
+            "channel": "L",
+            "material": 43,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_34_On"
+          },
+          {
+            "channel": "L",
+            "material": 44,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_35_On"
+          },
+          {
+            "channel": "L",
+            "material": 45,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_36_On"
+          },
+          {
+            "channel": "L",
+            "material": 46,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_37_On"
+          },
+          {
+            "channel": "L",
+            "material": 47,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_38_On"
+          },
+          {
+            "channel": "L",
+            "material": 48,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_39_On"
+          },
+          {
+            "channel": "L",
+            "material": 49,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_40_On"
+          },
+          {
+            "channel": "L",
+            "material": 50,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_41_On"
+          },
+          {
+            "channel": "L",
+            "material": 51,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_42_On"
+          },
+          {
+            "channel": "L",
+            "material": 52,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_43_On"
+          },
+          {
+            "channel": "L",
+            "material": 53,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_44_On"
+          },
+          {
+            "channel": "L",
+            "material": 54,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_45_On"
+          },
+          {
+            "channel": "L",
+            "material": 55,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_46_On"
+          },
+          {
+            "channel": "L",
+            "material": 56,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_47_On"
+          },
+          {
+            "channel": "L",
+            "material": 57,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_48_On"
+          },
+          {
+            "channel": "L",
+            "material": 58,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_49_On"
+          },
+          {
+            "channel": "L",
+            "material": 59,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_50_On"
+          },
+          {
+            "channel": "L",
+            "material": 60,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_51_On"
+          },
+          {
+            "channel": "L",
+            "material": 61,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_52_On"
+          },
+          {
+            "channel": "L",
+            "material": 62,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_53_On"
+          },
+          {
+            "channel": "L",
+            "material": 63,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_54_On"
+          },
+          {
+            "channel": "L",
+            "material": 64,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_54_Dim"
+          },
+          {
+            "channel": "L",
+            "material": 65,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_55_Dim"
+          },
+          {
+            "channel": "L",
+            "material": 66,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_56_Dim"
+          },
+          {
+            "channel": "L",
+            "material": 67,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_57_Dim"
+          },
+          {
+            "channel": "L",
+            "material": 68,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_58_Dim"
+          },
+          {
+            "channel": "L",
+            "material": 69,
+            "name": "GemMeter_Ivory_L_Spectrum_Export_59_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 70,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_0_On"
+          },
+          {
+            "channel": "R",
+            "material": 71,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_1_On"
+          },
+          {
+            "channel": "R",
+            "material": 72,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_2_On"
+          },
+          {
+            "channel": "R",
+            "material": 73,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_3_On"
+          },
+          {
+            "channel": "R",
+            "material": 74,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_4_On"
+          },
+          {
+            "channel": "R",
+            "material": 75,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_5_On"
+          },
+          {
+            "channel": "R",
+            "material": 76,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_6_On"
+          },
+          {
+            "channel": "R",
+            "material": 77,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_7_On"
+          },
+          {
+            "channel": "R",
+            "material": 78,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_8_On"
+          },
+          {
+            "channel": "R",
+            "material": 79,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_9_On"
+          },
+          {
+            "channel": "R",
+            "material": 80,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_10_On"
+          },
+          {
+            "channel": "R",
+            "material": 81,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_11_On"
+          },
+          {
+            "channel": "R",
+            "material": 82,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_12_On"
+          },
+          {
+            "channel": "R",
+            "material": 83,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_13_On"
+          },
+          {
+            "channel": "R",
+            "material": 84,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_14_On"
+          },
+          {
+            "channel": "R",
+            "material": 85,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_15_On"
+          },
+          {
+            "channel": "R",
+            "material": 86,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_16_On"
+          },
+          {
+            "channel": "R",
+            "material": 87,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_17_On"
+          },
+          {
+            "channel": "R",
+            "material": 88,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_18_On"
+          },
+          {
+            "channel": "R",
+            "material": 89,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_19_On"
+          },
+          {
+            "channel": "R",
+            "material": 90,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_20_On"
+          },
+          {
+            "channel": "R",
+            "material": 91,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_21_On"
+          },
+          {
+            "channel": "R",
+            "material": 92,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_22_On"
+          },
+          {
+            "channel": "R",
+            "material": 93,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_23_On"
+          },
+          {
+            "channel": "R",
+            "material": 94,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_24_On"
+          },
+          {
+            "channel": "R",
+            "material": 95,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_25_On"
+          },
+          {
+            "channel": "R",
+            "material": 96,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_26_On"
+          },
+          {
+            "channel": "R",
+            "material": 97,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_27_On"
+          },
+          {
+            "channel": "R",
+            "material": 98,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_28_On"
+          },
+          {
+            "channel": "R",
+            "material": 99,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_29_On"
+          },
+          {
+            "channel": "R",
+            "material": 100,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_30_On"
+          },
+          {
+            "channel": "R",
+            "material": 101,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_31_On"
+          },
+          {
+            "channel": "R",
+            "material": 102,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_32_On"
+          },
+          {
+            "channel": "R",
+            "material": 103,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_33_On"
+          },
+          {
+            "channel": "R",
+            "material": 104,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_34_On"
+          },
+          {
+            "channel": "R",
+            "material": 105,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_35_On"
+          },
+          {
+            "channel": "R",
+            "material": 106,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_36_On"
+          },
+          {
+            "channel": "R",
+            "material": 107,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_37_On"
+          },
+          {
+            "channel": "R",
+            "material": 108,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_38_On"
+          },
+          {
+            "channel": "R",
+            "material": 109,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_39_On"
+          },
+          {
+            "channel": "R",
+            "material": 110,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_40_On"
+          },
+          {
+            "channel": "R",
+            "material": 111,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_41_On"
+          },
+          {
+            "channel": "R",
+            "material": 112,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_42_On"
+          },
+          {
+            "channel": "R",
+            "material": 113,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_43_On"
+          },
+          {
+            "channel": "R",
+            "material": 114,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_44_On"
+          },
+          {
+            "channel": "R",
+            "material": 115,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_45_On"
+          },
+          {
+            "channel": "R",
+            "material": 116,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_46_On"
+          },
+          {
+            "channel": "R",
+            "material": 117,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_47_On"
+          },
+          {
+            "channel": "R",
+            "material": 118,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_48_On"
+          },
+          {
+            "channel": "R",
+            "material": 119,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_49_On"
+          },
+          {
+            "channel": "R",
+            "material": 120,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_50_On"
+          },
+          {
+            "channel": "R",
+            "material": 121,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_50_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 122,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_51_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 123,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_52_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 124,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_53_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 125,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_54_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 126,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_55_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 127,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_56_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 128,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_57_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 129,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_58_Dim"
+          },
+          {
+            "channel": "R",
+            "material": 130,
+            "name": "GemMeter_Ivory_R_Spectrum_Export_59_Dim"
+          }
+        ]
+      }
+    }
+  ],
+  "source_sha256": {
+    "ControlEngraving/GemButton_Rewind.glb": "6b0287958c7d47d927b4b4ab560d43a8056a6ef39d1a2db13ae2ace28dc13cd8",
+    "ControlEngraving/GemButton_Stop.glb": "94b460cc91a722369505fa58420533567636c5684a845a479fdfc12c41ed5723",
+    "ControlEngraving/GemButton_Record.glb": "7dd9c4f52780441c404b5c32ca02614b67887f1aa9ec6670541be11a5c6dd8b7",
+    "ControlEngraving/GemButton_Play.glb": "3daac2f77b883720bea54b8d40505cfb167b98d00106312946228fad8fbc3ea9",
+    "ControlEngraving/GemFader_Ivory.glb": "9d323d15e80c115dc7e4fc9554470c0aed7278ee53e6553bcc39dbd52f3151be",
+    "GemFadersMeters/GemMeter_Ivory.glb": "704b7569cb399a9585f484b7a06b18d2171eba8e9bcfffa87d915a6c8dccd3d2"
+  },
+  "interior_acceleration": [
+    {
+      "asset": "GemButton_Rewind",
+      "material": 0,
+      "planes": 0,
+      "triangles": 76
+    },
+    {
+      "asset": "GemButton_Stop",
+      "material": 1,
+      "planes": 0,
+      "triangles": 76
+    },
+    {
+      "asset": "GemButton_Record",
+      "material": 2,
+      "planes": 0,
+      "triangles": 76
+    },
+    {
+      "asset": "GemButton_Play",
+      "material": 3,
+      "planes": 0,
+      "triangles": 76
+    },
+    {
+      "asset": "GemFader_Ivory",
+      "material": 4,
+      "planes": 0,
+      "triangles": 108
+    },
+    {
+      "asset": "GemFader_Ivory",
+      "material": 5,
+      "planes": 0,
+      "triangles": 76
+    },
+    {
+      "asset": "GemMeter_Ivory",
+      "material": 7,
+      "planes": 0,
+      "triangles": 108
+    },
+    {
+      "asset": "GemMeter_Ivory",
+      "material": 131,
+      "planes": 10,
+      "triangles": 28
+    }
+  ],
+  "meter_band_acceleration_enabled": false,
+  "control_engraving_manifest_sha256": "d7c3ae43d296d957aae791b224e7789b58ac8dfcc6579e4afb25a5ab03a825ae",
+  "dynamic_reserved_ranges": {
+    "editor": [
+      40992,
+      43152
+    ],
+    "mixer": [
+      43152,
+      43664
+    ],
+    "track_io": [
+      44288,
+      44592
+    ],
+    "instance_bvh": [
+      44812,
+      45312
+    ]
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "embedding_checks": [
+    {
+      "host": "GemButton_Rewind_Cap",
+      "vertices_checked": 27648,
+      "max_outer_halfspace_excess_m": -0.0015528035582974553,
+      "highest_fracture_z_m": -0.0015528035582974553,
+      "local_surface_z_m": 0.0,
+      "all_vertices_embedded": true
+    },
+    {
+      "host": "GemButton_Stop_Cap",
+      "vertices_checked": 34848,
+      "max_outer_halfspace_excess_m": -0.0015528035582974553,
+      "highest_fracture_z_m": -0.0015528035582974553,
+      "local_surface_z_m": 0.0,
+      "all_vertices_embedded": true
+    },
+    {
+      "host": "GemButton_Record_Cap",
+      "vertices_checked": 32328,
+      "max_outer_halfspace_excess_m": -0.0015528035582974553,
+      "highest_fracture_z_m": -0.0015528035582974553,
+      "local_surface_z_m": 0.0,
+      "all_vertices_embedded": true
+    },
+    {
+      "host": "GemButton_Play_Cap",
+      "vertices_checked": 23760,
+      "max_outer_halfspace_excess_m": -0.0015528035582974553,
+      "highest_fracture_z_m": -0.0015528035582974553,
+      "local_surface_z_m": 0.0,
+      "all_vertices_embedded": true
+    },
+    {
+      "host": "GemFader_Ruby_Housing",
+      "vertices_checked": 749304,
+      "max_outer_halfspace_excess_m": -0.003352803410962224,
+      "highest_fracture_z_m": -0.003352803410962224,
+      "local_surface_z_m": -0.0018,
+      "all_vertices_embedded": true
+    },
+    {
+      "host": "GemFader_Ivory_Housing",
+      "vertices_checked": 749304,
+      "max_outer_halfspace_excess_m": -0.003352803410962224,
+      "highest_fracture_z_m": -0.003352803410962224,
+      "local_surface_z_m": -0.0018,
+      "all_vertices_embedded": true
+    }
+  ],
+  "source_kits_unchanged": true,
+  "unchanged_component_checks": 12,
+  "patterns": 5,
+  "assets": 6,
+  "density_rows": 131076
+}

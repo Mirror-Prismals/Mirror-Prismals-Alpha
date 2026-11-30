@@ -1,0 +1,38 @@
+[package]
+name = "wormwood"
+version = "0.1.0"
+edition = "2024"
+# Proprietary product package. Historical license grants remain unchanged;
+# third-party components keep their own licenses. No SPDX grant is made here.
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "wormwood"
+path = "main.rs"
+
+[dependencies]
+mirror-mod-api = { path = "Modding/API" }
+serde = { version = "=1.0.229", features = ["derive", "rc"] }
+serde_json = { version = "=1.0.145", features = ["raw_value"] }
+libloading = "=0.8.9"
+naga = { version = "=27.0.3", features = ["wgsl-in", "glsl-out", "spv-out"] }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+mirror-stock-api = { path = "Modding/StockEffects/api" }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+mirror-stock-effects = { path = "Modding/StockEffects", features = ["real-tape","starried","hyacinth","color-distortion","vinyl-sim"] }
+
+[build-dependencies]
+bindgen = { version = "=0.72.1", default-features = false, features = ["runtime"] }
+
+[profile.release]
+lto = "thin"
+
+# Base source distribution has no Prismals dependency or bundled iOS mod.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("bundled-prismals"))'] }

@@ -1,0 +1,21 @@
+{
+  "first_party_license_grant": null,
+  "generated_binaries_are_release_assets": true,
+  "mirror_standalone_does_not_bundle_prismals_ios": true,
+  "products": {
+    "mirror": {
+      "source_directory": "Wormwood",
+      "standalone_lock": "Wormwood/Cargo.standalone.lock",
+      "standalone_manifest": "Wormwood/Cargo.standalone.toml"
+    },
+    "prismals": {
+      "shared_interface": "Wormwood/Modding/API",
+      "source_directory": "Prismals",
+      "standalone_lock": "Prismals/Cargo.standalone.lock",
+      "standalone_manifest": "Prismals/Cargo.standalone.toml"
+    }
+  },
+  "repository": "Mirror-Prismals/Mirror-Prismals-Alpha",
+  "schema_version": 1,
+  "source_archive_command": "python3 tools/mirror-release/export_source.py archives --repository . --commit HEAD --tag TAG --output output/source"
+}

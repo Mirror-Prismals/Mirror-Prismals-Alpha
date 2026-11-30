@@ -1,0 +1,15 @@
+{
+  "frames": 144,
+  "fps": 24,
+  "duration_seconds": 6,
+  "render_engine": "Cycles",
+  "device": "GPU",
+  "idle_comparison_frames": [
+    96,
+    144
+  ],
+  "idle_changed_pixel_fraction": 0.045344034830729164,
+  "idle_mean_absolute_rgb_change": 0.0016289509367197752,
+  "geometry_settled_during_idle_comparison": true,
+  "note": "Rendered optical study; real-time engine integration remains separate"
+}

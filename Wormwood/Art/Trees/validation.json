@@ -1,0 +1,26 @@
+[
+  {
+    "name": "white_oak",
+    "vertices": 2074840,
+    "faces": 86710,
+    "height": 24.957963943481445
+  },
+  {
+    "name": "red_maple",
+    "vertices": 1210840,
+    "faces": 86710,
+    "height": 24.806215286254883
+  },
+  {
+    "name": "eastern_white_pine",
+    "vertices": 2450720,
+    "faces": 54080,
+    "height": 30.390363693237305
+  },
+  {
+    "name": "eastern_hemlock",
+    "vertices": 2025120,
+    "faces": 54080,
+    "height": 26.008092880249023
+  }
+]

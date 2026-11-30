@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "source": "Offline Blender Cycles; approved workflow concepts",
+  "entries": [
+    {
+      "name": "loop",
+      "offset": 0,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "learn",
+      "offset": 65536,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "drum_rack",
+      "offset": 131072,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "faders",
+      "offset": 196608,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "follow",
+      "offset": 262144,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "audio_rays",
+      "offset": 327680,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "keyboard",
+      "offset": 393216,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "input_monitoring",
+      "offset": 458752,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "meters",
+      "offset": 524288,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "arming",
+      "offset": 589824,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "theatre",
+      "offset": 655360,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "headset_view",
+      "offset": 720896,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "settings",
+      "offset": 786432,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "load",
+      "offset": 851968,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "save",
+      "offset": 917504,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "origami",
+      "offset": 983040,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "noise_canceling",
+      "offset": 1048576,
+      "width": 256,
+      "height": 256
+    }
+  ]
+}

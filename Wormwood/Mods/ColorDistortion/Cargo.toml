@@ -1,0 +1,9 @@
+[package]
+name = "color-distortion-mod"
+version = "0.6.0"
+edition = "2024"
+publish = false
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+mirror-mod-api = { path = "../../Modding/API" }
