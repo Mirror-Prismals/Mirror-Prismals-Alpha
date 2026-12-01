@@ -22,6 +22,7 @@ impl Worker {
             .name("mirror-terrain-scene".into())
             .stack_size(16 * 1024 * 1024)
             .spawn(move || {
+                let _workers = super::ThreadWorkerScope;
                 while let Ok(input) = rx.recv() {
                     let _scope = crate::host::performance_telemetry::Scope::new(
                         crate::host::performance_telemetry::Category::GameGraphics,

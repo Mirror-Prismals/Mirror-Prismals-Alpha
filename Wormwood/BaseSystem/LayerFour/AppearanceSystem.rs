@@ -12,6 +12,17 @@ thread_local! { static SCENE_BUFFER: RefCell<Vec<[f32;24]>> = const { RefCell::n
 thread_local! { static INSTANCE_EXPOSURE: RefCell<std::collections::HashMap<[u32;3],f32>> = RefCell::new(std::collections::HashMap::new()); }
 pub(crate) const MAX_SCENE_INSTANCES: usize = 14;
 
+/// Scene release and the application boundary both stop current-thread work.
+/// The final scope also covers a failed setup or early return before Release.
+pub(crate) struct ThreadWorkerScope;
+impl Drop for ThreadWorkerScope {
+    fn drop(&mut self) { close_thread_workers(); }
+}
+pub(crate) fn close_thread_workers() {
+    terrain_worker::close();
+    environment_geometry::close_workers();
+}
+
 fn shade_instance(vertices:&mut [[f32;6]],camera:[f64;3],deep:bool) {
     // Posed models repeat shared positions for normals/UV seams. Their sky
     // query depends only on position, so evaluate the exact terrain function
@@ -109,7 +120,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
         }
         "Release" => {
             if host.scene_preparation.as_ref().is_some_and(|w|Some(w.entity)==input["entity"].as_u64()){host.scene_preparation=None;}
-            terrain_worker::close();host.invoke("GraphicsConnectionSystem.Release", input.clone())},
+            close_thread_workers();host.invoke("GraphicsConnectionSystem.Release", input.clone())},
         _ => Err("unknown appearance hook".into()),
     }
 }
@@ -611,6 +622,7 @@ impl Worker {
  fn start(entity:u64)->Result<Self,String>{
   let(tx,rx)=std::sync::mpsc::sync_channel::<(Prepared,u64,Option<u64>)>(1);let(done_tx,done_rx)=std::sync::mpsc::sync_channel(2);
   let thread=std::thread::Builder::new().name("mirror-prepare-scene".into()).stack_size(16*1024*1024).spawn(move||{
+   let _workers=ThreadWorkerScope;
    while let Ok((prepared,sequence,audicle))=rx.recv(){
     let _scope=crate::host::performance_telemetry::Scope::new(crate::host::performance_telemetry::Category::GameGraphics);
     let start=std::time::Instant::now();let capture=prepared.view["capture"]==true;

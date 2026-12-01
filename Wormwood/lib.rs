@@ -22,6 +22,9 @@ pub(crate) mod pause_menu;
 #[path="Worlds/mod.rs"]
 pub(crate) mod worlds;
 pub fn run_cli(args: &[String]) -> Result<(), String> {
+    // Join renderer workers before main returns (including failed startup),
+    // rather than from main-thread TLS during operating-system teardown.
+    let _workers = base_system::layer_four::appearance_system::ThreadWorkerScope;
     desktop::run(args)
 }
 

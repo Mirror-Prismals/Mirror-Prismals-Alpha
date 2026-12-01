@@ -1567,6 +1567,68 @@ impl GeometryWorker{
 }
 impl Drop for GeometryWorker{fn drop(&mut self){self.input.take();if let Some(thread)=self.thread.take(){let _=thread.join();}}}
 thread_local!{static GEOMETRY_WORKER:RefCell<Option<GeometryWorker>>=const{RefCell::new(None)};}
+/// Join the current scene thread's workers while the process can still run
+/// them. Windows process teardown terminates other threads before destroying
+/// main-thread TLS, so relying on the TLS destructors to join is too late.
+pub(super) fn close_workers(){
+ let geometry=GEOMETRY_WORKER.with(|slot|slot.borrow_mut().take());
+ drop(geometry);
+ let projection=PROJECTION_POOL.with(|slot|std::mem::take(&mut *slot.borrow_mut()));
+ drop(projection);
+}
+
+#[cfg(test)] mod worker_shutdown_tests {
+ use super::*;
+ fn start_workers_with_pending_projection(){
+  GEOMETRY_WORKER.with(|slot|*slot.borrow_mut()=Some(GeometryWorker::new().unwrap()));
+  let camera=[0.,terrain::RADIUS,0.];
+  let input=Arc::new(ProjectionInput{geometries:Vec::new(),view:json!({"position":camera,"yaw":0.,"pitch":0.,"aspect":1.6,"day_night":{"fraction":0.5}}),camera,deep:false,
+   canopy:Arc::new(crate::vegetation::canopy::Canopy::default())});
+  PROJECTION_POOL.with(|slot|{
+   let mut pool=slot.borrow_mut();
+   for _ in 0..3 {
+    let worker=ProjectionWorker::new().unwrap();
+    worker.input.as_ref().unwrap().send((input.clone(),0..0,Vec::new())).unwrap();
+    pool.push(worker);
+   }
+  });
+ }
+ fn assert_stopped(){
+  GEOMETRY_WORKER.with(|slot|assert!(slot.borrow().is_none()));
+  PROJECTION_POOL.with(|slot|assert!(slot.borrow().is_empty()));
+ }
+ #[test] fn scene_release_joins_pending_workers_and_can_restart(){
+  for _ in 0..2 {
+   start_workers_with_pending_projection();
+   super::super::close_thread_workers();
+   assert_stopped();
+   super::super::close_thread_workers();
+   assert_stopped();
+  }
+ }
+ #[test] fn cli_error_joins_workers_before_returning(){
+  // The unoptimized full desktop entry reserves a large debug stack before
+  // parsing; this test does not use libtest's small default thread stack.
+  std::thread::Builder::new().stack_size(64*1024*1024).spawn(||{
+   start_workers_with_pending_projection();
+   assert!(crate::run_cli(&["--style".into()]).is_err());
+   assert_stopped();
+  }).unwrap().join().unwrap();
+ }
+ #[test] fn nested_scene_owner_joins_before_thread_exit(){
+  let(done_tx,done_rx)=mpsc::channel();
+  let owner=std::thread::spawn(move||{
+   {
+    let _workers=super::super::ThreadWorkerScope;
+    start_workers_with_pending_projection();
+   }
+   assert_stopped();
+   done_tx.send(()).unwrap();
+  });
+  done_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+  owner.join().unwrap();
+ }
+}
 fn stream_geometry(cache:&mut Cache,view:&Value,surface:&Value,camera:V,altitude:f64,lod:i32,anchor:[u64;3],deep:bool)->Result<(),String>{
  GEOMETRY_WORKER.with(|slot|{
   let mut slot=slot.borrow_mut();if slot.is_none(){*slot=Some(GeometryWorker::new()?);}

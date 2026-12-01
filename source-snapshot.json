@@ -11585,9 +11585,9 @@
       "sha256": "1fa0d05424218dbbfa0c184ba1c70133498c4edb7e23e90720595eabbd866728"
     },
     {
-      "bytes": 51373,
+      "bytes": 51802,
       "path": "Wormwood/BaseSystem/LayerFour/AppearanceSystem.rs",
-      "sha256": "f98069136254107f34036b8faedf37c5470df6665ebe30230c1d0cd0011a1c38"
+      "sha256": "baf8218788c1d3b507bc54915a31cfeaa9aa93e3f49c68183c5e996b8f85895c"
     },
     {
       "bytes": 12902,
@@ -11625,9 +11625,9 @@
       "sha256": "d5e26acb946b4d7f443ead93005e0e7a98763df4ab913631050ef8364c57ea61"
     },
     {
-      "bytes": 83719,
+      "bytes": 86133,
       "path": "Wormwood/BaseSystem/LayerFour/EnvironmentGeometry.rs",
-      "sha256": "1ef90c0b0f1286e1f5fb2cdbbc842cbf9927726927ddfb722fca4598e74b65d8"
+      "sha256": "5af1c1fdea607f9bcf5c544fbdc167972bef870eb72354717761ea4c9e4ea82f"
     },
     {
       "bytes": 2993,
@@ -11685,9 +11685,9 @@
       "sha256": "c3404a168c8cc2473aad2afea7b36de4898e7ddbcc121ec6f8211a29c5e0c609"
     },
     {
-      "bytes": 3814,
+      "bytes": 3871,
       "path": "Wormwood/BaseSystem/LayerFour/TerrainProjectionWorker.rs",
-      "sha256": "2e0e8d8f5067a359e24cefd45eadcdebbf14e2580b9b566d5e724f4270cc32cd"
+      "sha256": "e429ae3c7a9ed8b229e775913dc751525d5d892dfee587d390c83db7c6e0287c"
     },
     {
       "bytes": 4307,
@@ -18925,9 +18925,9 @@
       "sha256": "037519c8b8596fedcd9af1eed8f9c4fd8b4d0a328da02c3026282e7862dacb40"
     },
     {
-      "bytes": 1995,
+      "bytes": 2228,
       "path": "Wormwood/lib.rs",
-      "sha256": "6b258b22ca2e47e5d327610012e8199a0e2fba438aabcd5d33593ef980503398"
+      "sha256": "fb978c5607fb28ad52265c0b78687d62555523d17cd2c320c9f29d2c423803f2"
     },
     {
       "bytes": 870,
