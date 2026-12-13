@@ -17640,9 +17640,9 @@
       "sha256": "1fbcd732df87fb61324e35db739ed779acd21685cdc0a305cc9e821a113b4a85"
     },
     {
-      "bytes": 201687,
+      "bytes": 201564,
       "path": "Wormwood/Render/webgpu.rs",
-      "sha256": "2a80cb1081493db05162c345fbaecb8674e83ce15f98ee91e7d6b67223d952a9"
+      "sha256": "76bf15187b91dc0192b23b945b4951ace5b46e31b4d92b725b4f7d2c30dc9ce1"
     },
     {
       "bytes": 62926,

@@ -1574,11 +1574,9 @@ impl Client {
         };
         let options = WGPURequestAdapterOptions {
             featureLevel: WGPUFeatureLevel_Core,
-            backendType: if cfg!(target_os = "windows") {
-                // FXC cannot compile an array assignment in the shared world
-                // shader. Vulkan runs the same WGSL without changing the DAW.
-                if workstation { WGPUBackendType_D3D12 } else { WGPUBackendType_Vulkan }
-            } else if cfg!(target_os = "linux") {
+            // The embedded workstation also compiles the live world camera.
+            // Windows FXC rejects its fragment shader with X3500.
+            backendType: if cfg!(target_os = "windows") || cfg!(target_os = "linux") {
                 WGPUBackendType_Vulkan
             } else {
                 WGPUBackendType_Metal
