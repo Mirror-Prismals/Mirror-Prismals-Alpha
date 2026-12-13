@@ -16,6 +16,79 @@ fn text(v: &Value) -> bool {
     v.as_str()
         .is_some_and(|s| s.len() <= 1024 && !s.chars().any(char::is_control))
 }
+fn bounded_number(v: &Value, min: f64, max: f64) -> bool {
+    v.as_f64().is_some_and(|n| n.is_finite() && (min..=max).contains(&n))
+}
+fn pair_of_rects(v: &Value) -> bool {
+    v.as_array().is_some_and(|a| a.len() == 2 && a.iter().all(rect))
+}
+fn pair_of_texts(v: &Value) -> bool {
+    v.as_array().is_some_and(|a| a.len() == 2 && a.iter().all(text))
+}
+fn graph_base(g: &Value) -> bool {
+    ["rect", "plot", "bypass", "remove"].iter().all(|k| rect(&g[*k]))
+        && g["gem_surface"] == true
+        && g["bypassed"].is_boolean()
+        && bounded_number(&g["scale"], f64::MIN_POSITIVE, 32768.)
+        && text(&g["title"])
+        && text(&g["hint"])
+}
+fn valid_graph(g: &Value) -> bool {
+    if g["vu_meter"] == true {
+        return graph_base(g) && bounded_number(&g["position"],0.,1.) && text(&g["reading"]);
+    }
+    if g["sidechain"] == true {
+        return graph_base(g)
+            && g["controls"].as_array().is_some_and(|controls| {
+                !controls.is_empty()
+                    && controls.len() <= 9
+                    && controls
+                        .iter()
+                        .all(|control| rect(&control["rect"]) && text(&control["label"]))
+            });
+    }
+    if g["balance_pan"] == true {
+        return graph_base(g)
+            && pair_of_rects(&g["slopes"])
+            && pair_of_texts(&g["slope_labels"])
+            && bounded_number(&g["position"], -1., 1.)
+            && text(&g["reading"])
+            && matches!(g["mode"].as_str(), Some("PAN" | "BALANCE"));
+    }
+    if g["tuner"] == true {
+        return graph_base(g)
+            && pair_of_rects(&g["slopes"])
+            && pair_of_texts(&g["slope_labels"])
+            && bounded_number(&g["position"], -0.5, 0.5)
+            && bounded_number(&g["note_size"], f64::MIN_POSITIVE, 128.)
+            && g["valid"].is_boolean()
+            && text(&g["note"])
+            && text(&g["reading"]);
+    }
+
+    // The existing equalizer graph contract remains strict. Keep its schema
+    // separate from the other stock insert surfaces so they cannot be
+    // accidentally validated as (or rendered like) an EQ.
+    ["rect", "plot", "bypass", "remove"]
+        .iter()
+        .all(|k| rect(&g[*k]))
+        && g["slopes"]
+            .as_array()
+            .is_some_and(|s| s.len() == 2 && s.iter().all(rect))
+        && numbers(&g["edges"], 2)
+        && text(&g["title"])
+        && (g["phase"].is_null()
+            || (rect(&g["phase"]) && matches!(g["phase_label"].as_str(), Some("Minimum" | "Linear"))))
+        && pair_of_texts(&g["slope_labels"])
+        && ["gain_y", "zero_y", "scale"].iter().all(|k| {
+            g[*k]
+                .as_f64()
+                .is_some_and(|n| n.is_finite() && n.abs() <= 32768.)
+        })
+        && g["response"]
+            .as_array()
+            .is_some_and(|s| s.len() <= 97 && s.iter().all(|p| numbers(p, 2)))
+}
 pub(crate) fn valid(v: &Value) -> bool {
     if v.is_null() {
         return true;
@@ -69,7 +142,7 @@ pub(crate) fn valid(v: &Value) -> bool {
                                 })
                         }))
                     && (g["preview_artwork"].is_null() || g["preview_artwork"].as_array().is_some_and(|art| {
-                        art.len()<=32 && art.iter().all(|a|rect(&a["rect"]) && matches!(a["preview"].as_str(),Some("audio"|"midi"|"cc"|"cc3d"|"comp"|"matrix"|"mix"|"eq"|"tape"))
+                        art.len()<=32 && art.iter().all(|a|rect(&a["rect"]) && matches!(a["preview"].as_str(),Some("audio"|"midi"|"cc"|"cc3d"|"meter"|"comp"|"matrix"|"mix"|"eq"|"tape"))
                             && (a["preview"]!="tape" || ((a["waveform_rows"].is_null() || a["waveform_rows"].as_array().is_some_and(|rows|rows.len()<=512&&rows.iter().all(|r|numbers(r,10)))) && matches!(a["clip_finish"].as_str(),Some("liquid-ink"|"porcelain"|"porcelain-bare"|"classic-tape"|"aluminum"|"black-aluminum"))))
                             && (a["preview"]!="eq" || valid(&serde_json::json!({"groups":[{"clip":a["rect"],"labels":[],"graphs":[a["eq"]]}]}))))
                     }))
@@ -81,28 +154,7 @@ pub(crate) fn valid(v: &Value) -> bool {
                     && (g["graphs"].is_null()
                         || g["graphs"].as_array().is_some_and(|graphs| {
                             graphs.len() <= 16
-                                && graphs.iter().all(|a| {
-                                    ["rect", "plot", "bypass", "remove"]
-                                        .iter()
-                                        .all(|k| rect(&a[*k]))
-                                        && a["slopes"]
-                                            .as_array()
-                                            .is_some_and(|s| s.len() == 2 && s.iter().all(rect))
-                                        && numbers(&a["edges"], 2)
-                                        && text(&a["title"])
-                                        && (a["phase"].is_null() || (rect(&a["phase"]) && matches!(a["phase_label"].as_str(),Some("Minimum"|"Linear"))))
-                                        && a["slope_labels"]
-                                            .as_array()
-                                            .is_some_and(|s| s.len() == 2 && s.iter().all(text))
-                                        && ["gain_y", "zero_y", "scale"].iter().all(|k| {
-                                            a[*k]
-                                                .as_f64()
-                                                .is_some_and(|n| n.is_finite() && n.abs() <= 32768.)
-                                        })
-                                        && a["response"].as_array().is_some_and(|s| {
-                                            s.len() <= 97 && s.iter().all(|p| numbers(p, 2))
-                                        })
-                                })
+                                && graphs.iter().all(valid_graph)
                         }))
             })
     })

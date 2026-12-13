@@ -173,15 +173,19 @@ pub(super) fn replace_source(
 /// Waveform is the original source, exactly as the old WAVEFORM/WARP view;
 /// spectrogram is processed PCM, exactly as EnsureSpectrogram.
 pub(super) fn preview(state: &State, input: &Value) -> Result<Value, String> {
-    let (id, source_id) = audio_source(state, input)?;
-    let source = state
-        .sources
-        .get(source_id)
-        .ok_or("decoded source required")?;
-    let Content::Audio{offset,duration,..}=&state.clips.get(id).or_else(||state.audio_playlists.clip(id)).ok_or("unknown audio clip")?.content else{unreachable!()};
-    let start=(*offset*source.sample_rate as f64).round() as usize;
-    let timeline_frames=(*duration*source.sample_rate as f64).round() as usize;
-    let clip_frames=if input["warp_view"]==true {state.warp.entries.get(id).map(|e|(e.map.markers().last().unwrap().source-start as f64).max(0.).round() as usize).unwrap_or(timeline_frames)}else{timeline_frames};
+    let pad=if let Some(track)=input["pad_track"].as_str(){
+        Some(state.drum_rack.channels.iter().find(|c|c.track==track).ok_or("unknown sample pad")?)
+    }else{None};
+    if pad.is_some() && (input["spectrogram"]==true || input["warp_view"]==true){return Err("pad viewer supports waveform editing".into());}
+    let (id,source_id)=if let Some(pad)=pad{(pad.track.as_str(),pad.source.as_deref().ok_or("pad has no sample")?)}else{audio_source(state,input)?};
+    let source=state.sources.get(source_id).ok_or("decoded source required")?;
+    let (start,timeline_frames,clip_frames)=if pad.is_some(){let n=source.samples.len()/source.channels;(0,n,n)}else{
+        let Content::Audio{offset,duration,..}=&state.clips.get(id).or_else(||state.audio_playlists.clip(id)).ok_or("unknown audio clip")?.content else{unreachable!()};
+        let start=(*offset*source.sample_rate as f64).round()as usize;
+        let timeline_frames=(state.clips.get(id).or_else(||state.audio_playlists.clip(id)).unwrap().duration()*source.sample_rate as f64).round()as usize;
+        let frames=if input["warp_view"]==true{state.warp.entries.get(id).map(|e|(e.map.markers().last().unwrap().source-start as f64).max(0.).round()as usize).unwrap_or(timeline_frames)}else{timeline_frames};
+        (start,timeline_frames,frames)
+    };
     let frames=clip_frames.min((source.samples.len()/source.channels).saturating_sub(start));
     if frames == 0
         || start
@@ -190,7 +194,7 @@ pub(super) fn preview(state: &State, input: &Value) -> Result<Value, String> {
     {
         return Err("clip exceeds decoded source frames".into());
     }
-    let columns = input["columns"].as_u64().unwrap_or(240).clamp(1, if input["pcm24_rgb"]==true || input["cardinal_fft"]==true {512}else if input["spectrogram"]==true {1000}else{2048}) as usize;
+    let columns = input["columns"].as_u64().unwrap_or(240).clamp(1, if input["pcm24_rgb"]==true || input["cardinal_fft"]==true {2048}else if input["spectrogram"]==true {1000}else{2048}) as usize;
     let view = input.get("wave_view").and_then(Value::as_array);
     let lo = view.and_then(|v|v.first()).and_then(Value::as_f64).unwrap_or(0.);
     let hi = view.and_then(|v|v.get(1)).and_then(Value::as_f64).unwrap_or(1.);
@@ -210,7 +214,7 @@ pub(super) fn preview(state: &State, input: &Value) -> Result<Value, String> {
     let mut stereo = Vec::with_capacity(columns);
     let optimized = if input["pcm24_rgb"]==true {Some(super::amplitude_rgb::analyze_preview(source,start+first,start+last,columns))}else if input["fft_waveform"]==true && input["cardinal_fft"]==true {Some(super::fft_waveform::analyze_cardinal(source,start+first,start+last,columns))}else{None};
     for x in 0..columns {
-        if let Some((rows,mono))=&optimized {let row=&rows[x.min(511)];let v=std::array::from_fn::<_,4,_>(|i|row[i].as_f64().unwrap_or(0.)as f32);wave.push(mono[x]);stereo.push(v);continue;}
+        if let Some((rows,mono))=&optimized {let row=&rows[x];let v=std::array::from_fn::<_,4,_>(|i|row[i].as_f64().unwrap_or(0.)as f32);wave.push(mono[x]);stereo.push(v);continue;}
         let begin = first + x * visible / columns;
         let end = (first + (x + 1) * visible / columns).max(begin + 1).min(frames);
         let mut lo = 1f32;
@@ -230,16 +234,17 @@ pub(super) fn preview(state: &State, input: &Value) -> Result<Value, String> {
     let masks = state
         .clip_treatments
         .get(id)
-        .map(|t| t.edits.masks().iter().map(mask_json).collect::<Vec<_>>())
+        .filter(|_|pad.is_none()).map(|t| t.edits.masks().iter().map(mask_json).collect::<Vec<_>>())
         .unwrap_or_default();
     let mut loop_fft = None;
-    let clip=state.clips.get(id).or_else(||state.audio_playlists.clip(id)).unwrap();
-    if let Some([a,b])=clip.loop_range {
+    let clip=if pad.is_some(){None}else{state.clips.get(id).or_else(||state.audio_playlists.clip(id))};
+    if let Some([a,b])=clip.and_then(|c|c.loop_range) {
         let a=(a*source.sample_rate as f64).round()as usize;let b=(b*source.sample_rate as f64).round()as usize;let period=b.saturating_sub(a).max(1);
         let mut rows=Vec::with_capacity(columns);wave.clear();stereo.clear();
+        let phase=clip.and_then(|c|c.window.as_ref()).map_or(0.,|w|w.offset)*source.sample_rate as f64;
         for x in 0..columns {
-            let first=(lo*timeline_frames as f64+(hi-lo)*timeline_frames as f64*x as f64/columns as f64).floor()as usize;
-            let end=(lo*timeline_frames as f64+(hi-lo)*timeline_frames as f64*(x+1)as f64/columns as f64).ceil()as usize;
+            let first=(phase+lo*timeline_frames as f64+(hi-lo)*timeline_frames as f64*x as f64/columns as f64).floor()as usize;
+            let end=(phase+lo*timeline_frames as f64+(hi-lo)*timeline_frames as f64*(x+1)as f64/columns as f64).ceil()as usize;
             let span=end.saturating_sub(first).max(1);
             let offset=first%period;
             let (from,to)=if span>=period || offset+span>period{(start+a,start+b)}else{(start+a+offset,start+a+offset+span)};
@@ -249,7 +254,7 @@ pub(super) fn preview(state: &State, input: &Value) -> Result<Value, String> {
         }
         loop_fft=Some(json!(rows));
     }
-    let mut result = json!({"id":id,"revision":state.revision,"sample_rate":source.sample_rate,"source_start_frame":start,"frames":frames,"clip_frames":clip_frames,"timeline_frames":timeline_frames,"waveform":wave,"spectral_masks":masks,"warp":super::warp_treatment::snapshot(state)});
+    let mut result = json!({"id":id,"revision":state.revision,"sample_rate":source.sample_rate,"source_start_frame":start,"frames":frames,"clip_frames":clip_frames,"timeline_frames":timeline_frames,"waveform":wave,"spectral_masks":masks,"warp":if pad.is_some(){json!([])}else{super::warp_treatment::snapshot(state)}});
     result["wave_view"]=json!([lo,hi]);
     result["stereo_waveform"]=json!(stereo);
     if input["pcm24_rgb"]==true {result["pcm_rgb_waveform"]=optimized.as_ref().unwrap().0.clone();result["pcm_rgb_smooth"]=json!(super::amplitude_rgb::smooth(first,last,columns));}

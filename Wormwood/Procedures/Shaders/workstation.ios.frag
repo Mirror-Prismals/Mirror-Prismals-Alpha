@@ -1829,10 +1829,12 @@ vec3 gemBottomSurfaceColor(vec3 point){
         bool stereo=info.y>1.5&&info.y<2.5&&full.z>1.5;
         if(info.y>1.5&&info.y<2.5){height=0.42;if(stereo){center=0.73;height=0.20;}halfColumn=max(0.55*pixel.x*float(columns),0.42);}
         float amplitude=(uv.y-center)/height;
-        if(amplitude>=low-pixel.y/height&&amplitude<=high+pixel.y/height&&abs(uv.x*float(columns)-float(x)-0.5)<=halfColumn){color=vec3(0.35,0.82,0.95);}
+        vec3 waveColor=vec3(0.35,0.82,0.95);
+        if(info.y>2.5&&full.z>3.5){float rgb=gemRow(int(full.x)+120+x/4)[x%4];waveColor=gemPcmRgb(rgb);}
+        if(amplitude>=low-pixel.y/height&&amplitude<=high+pixel.y/height&&abs(uv.x*float(columns)-float(x)-0.5)<=halfColumn){color=waveColor;}
         if(abs(uv.y-center)<pixel.y*0.5){color=mix(color,vec3(0.2),0.5);}
         if(stereo){vec4 right=gemRow(wave+120+x/2);float rightLow=right[(x%2)*2];float rightHigh=right[(x%2)*2+1];float a=(uv.y-0.27)/0.20;
-            if(a>=rightLow&&a<=rightHigh&&abs(uv.x*float(columns)-float(x)-0.5)<=halfColumn){color=mix(vec3(0.35,0.82,0.95),vec3(0.35,0.72,0.95),0.45);}
+            if(a>=rightLow&&a<=rightHigh&&abs(uv.x*float(columns)-float(x)-0.5)<=halfColumn){color=mix(waveColor,vec3(0.35,0.72,0.95),0.45);}
             if(abs(uv.y-0.27)<pixel.y*0.5){color=mix(color,vec3(0.2),0.5);}
         }
         for(int i=0;i<64;i++){if(float(i)>=extra.y){break;}float marker=gemRow(base+263+i/4)[i%4];if(abs(uv.x-marker)<pixel.x*1.5){color=vec3(0.85,0.68,0.12);}}

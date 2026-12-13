@@ -1,0 +1,85 @@
+{
+  "format": "salamander_theme_preset",
+  "version": 6,
+  "name": "Porcelain Ink",
+  "builtin": true,
+  "month": 9,
+  "description": "Preserved two-tone ink finish: black chrome casing with a pale ivory ink raised center.",
+  "presentation": "3d",
+  "element_dimensions": {
+    "text:text": "2d",
+    "button:*": "2d"
+  },
+  "gem_name": "Ink",
+  "element_emissive": {},
+  "element_gloss": {},
+  "element_grain": {},
+  "element_specular": {},
+  "emissive_intensity": 0.0,
+  "panel_material": "original",
+  "button_material": "original",
+  "fader_material": "original",
+  "timeline_material": "original",
+  "track_handle_material": "original",
+  "element_materials": {
+    "panel:*": "liquid-ink",
+    "button:*": "liquid-ink"
+  },
+  "element_geometry": {
+    "panel:*": "porcelain",
+    "button:*": "porcelain"
+  },
+  "element_shapes": {
+    "button:*": "modern"
+  },
+  "background": "07090CFF",
+  "piano_roll": "10151BFF",
+  "piano_roll_accent": "49D6C8FF",
+  "gem_color": "2E3C46FF",
+  "button_colors": {},
+  "surface_colors": {},
+  "text_colors": {"text": "E9E5DFFF"},
+  "gradients": {},
+  "glyph_colors": {"button:*": "F1EEE8FF"},
+  "panel": "20262CFF",
+  "panel_top": "252C33FF",
+  "panel_bottom": "161B20FF",
+  "panel_left": "1B2126FF",
+  "panel_right": "1B2126FF",
+  "button": "1B2126FF",
+  "lane": "10151BFF",
+  "transport_rewind_button": "1B2126FF",
+  "transport_rewind_glyph": "F1EEE8FF",
+  "transport_stop_button": "1B2126FF",
+  "transport_stop_glyph": "F1EEE8FF",
+  "transport_record_button": "1B2126FF",
+  "transport_record_glyph": "F07B72FF",
+  "transport_play_button": "1B2126FF",
+  "transport_play_glyph": "49D6C8FF",
+  "meter_palettes": [
+    ["1B2126FF", "49D6C8FF", "8BE28BFF", "F4D35EFF", "F39A5AFF", "F07B72FF"],
+    ["18242AFF", "45B8C7FF", "7DE0C2FF", "F4D35EFF", "E998B0FF", "B27EE8FF"],
+    ["11161AFF", "304753FF", "596F78FF", "F07B72FF", "E8B56AFF", "49D6C8FF"]
+  ],
+  "midi_pitch_palette": [
+    "77AADAFF", "2198A5FF", "76AA4CFF", "849E05FF", "FDEB02FF", "FD9804FF",
+    "FD9027FF", "FC7711FF", "FC6A66FF", "EE80A4FF", "8248B1FF", "6062B3FF"
+  ],
+  "waveform_fft_palette": ["10151BFF", "385C68FF", "49D6C8FF", "D6E7DEFF", "F1EEE8FF"],
+  "visual_layers": {
+    "version": 1,
+    "palette": [[0.90, 0.88, 0.84], [0.29, 0.84, 0.78], [0.25, 0.34, 0.39], [0.08, 0.10, 0.12]],
+    "panels": [
+      {"border": 0, "inset": 8.0, "opacity": 0.96, "channel": 0, "stripes": 0, "face": 0, "corner": 24, "border_style": 2, "geometry": 2, "surface": 3},
+      {"border": 0, "inset": 8.0, "opacity": 0.96, "channel": 0, "stripes": 0, "face": 0, "corner": 24, "border_style": 2, "geometry": 2, "surface": 3},
+      {"border": 0, "inset": 8.0, "opacity": 0.96, "channel": 0, "stripes": 0, "face": 0, "corner": 24, "border_style": 2, "geometry": 2, "surface": 3},
+      {"border": 0, "inset": 8.0, "opacity": 0.96, "channel": 0, "stripes": 0, "face": 0, "corner": 24, "border_style": 2, "geometry": 2, "surface": 3}
+    ],
+    "stickers": [],
+    "motion": false
+  },
+  "text_style": "flat",
+  "artwork_source": "September",
+  "workspace_background": "plain",
+  "plain_background_color": "080E1AFF"
+}

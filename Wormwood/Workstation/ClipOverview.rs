@@ -1,5 +1,6 @@
 //! A bounded, unlit thumbnail of the owning timeline. It never changes audio
-//! or the document: the red window is the visible time interval, not a loop.
+//! or the document: the red window is the visible time interval; a separate
+//! amber band marks the loop range.
 use serde_json::{json,Value};
 
 pub(crate) fn extent(clips:&[Value], include_zero:bool)->[f64;2] {
@@ -46,6 +47,7 @@ pub(crate) fn clip_to_opening(mut group:Value,opening:[f64;4])->Value {
 pub(crate) fn surface(bars:&Value,clips:&[Value],tracks:&[Value])->Value {
     let Some(mut r)=rect(&bars["overview"])else{return Value::Null;};
     let Some(mut window)=rect(&bars["overview_window"])else{return Value::Null;};
+    let overview_bounds=r;
     let Some(lo)=bars["overview_start_seconds"].as_f64()else{return Value::Null;};
     let Some(hi)=bars["overview_end_seconds"].as_f64().filter(|n|n.is_finite()&&*n>lo)else{return Value::Null;};
     // Reserve the upper part of this slot for the engraved seconds ruler.
@@ -59,7 +61,8 @@ pub(crate) fn surface(bars:&Value,clips:&[Value],tracks:&[Value])->Value {
     face(r,[8.,10.,14.],0.32);
     let row_count=tracks.len().max(1);let row_height=(r[3]-6.)/row_count as f64;
     let budget=(3000/clips.len().max(1)).clamp(2,48);
-    for c in clips.iter().take(512) {
+    for source_clip in clips.iter().take(512) {
+        let mut projected=source_clip.clone();super::clip_editing::display_notes(&mut projected,lo,hi);let c=&projected;
         let Some(start)=c["start_seconds"].as_f64()else{continue;};
         let Some(duration)=c["duration_seconds"].as_f64().filter(|n|*n>0.)else{continue;};
         let a=x(start);let b=x(start+duration);if b<=a{continue;}
@@ -92,6 +95,19 @@ pub(crate) fn surface(bars:&Value,clips:&[Value],tracks:&[Value])->Value {
             }
         }
     }
+    // Keep the loop range visible in miniature even when it is disabled, as
+    // the full-size loop bar remains visible in that state. The amber range
+    // stays distinct from the red viewport outline.
+    if let (Some(loop_start),Some(loop_end))=(bars["loop_start_seconds"].as_f64(),bars["loop_end_seconds"].as_f64()) {
+        if loop_start.is_finite()&&loop_end.is_finite()&&loop_end>loop_start {
+            let a=x(loop_start);let b=x(loop_end);
+            if b>a {
+                let enabled=bars["loop_enabled"]==true;
+                face([a,r[1],b-a,r[3]],[255.,184.,72.],if enabled{0.13}else{0.06});
+                for edge in [a,b] {face([edge-0.6,r[1],1.2,r[3]],[255.,184.,72.],if enabled{0.95}else{0.42});}
+            }
+        }
+    }
     // The moving/resizing window is the red hologram outline. Never paint an
     // ivory gem under it or fill the viewport so opaquely it hides the content.
     let [a,b,w,h]=window;let red=super::cardinal_theme::indicator_color(3).map(|c|[c[0]as f64*255.,c[1]as f64*255.,c[2]as f64*255.]).unwrap_or([255.,40.,48.]);
@@ -99,7 +115,23 @@ pub(crate) fn surface(bars:&Value,clips:&[Value],tracks:&[Value])->Value {
         let t=thickness.min(h*0.5).min(w*0.5);
         for bounds in [[a,b,w,t],[a,b+h-t,w,t],[a,b,t,h],[a+w-t,b,t,h]]{face(bounds,red,alpha);}
     }
-    json!({"clip":r,"labels":[],"browser_faces":faces})
+    let mut labels=time_labels(lo,hi-lo,r[2]).into_iter().map(|(fraction,text)|{
+        let x=r[0]+fraction*r[2];
+        json!({"text":text,"rect":[x-22.,overview_bounds[1]+1.,44.,12.],"size":9.,"center":true,"color":[255.,222.,171.]})
+    }).collect::<Vec<_>>();
+    if let Some(playhead)=bars["playhead_seconds"].as_f64().filter(|t|t.is_finite()&&*t>=lo&&*t<=hi){
+        let px=x(playhead);
+        face([px-0.7,r[1],1.4,r[3]],[255.,82.,72.],0.95);
+        face([px-3.,r[1]-2.,6.,2.],[255.,82.,72.],0.95);
+    }
+    let mut bounds=overview_bounds;
+    if let Some(zoom)=rect(&bars["zoom"]).filter(|z|*z!=overview_bounds){
+        let start=bars["view_start_seconds"].as_f64().unwrap_or(lo);
+        let span=bars["view_span_seconds"].as_f64().unwrap_or(hi-lo);
+        for (fraction,text) in time_labels(start,span,zoom[2]){labels.push(json!({"text":text,"rect":[zoom[0]+fraction*zoom[2]-22.,zoom[1]+7.,44.,12.],"size":9.,"center":true,"color":[65.,36.,40.]}));}
+        let left=bounds[0].min(zoom[0]);let top=bounds[1].min(zoom[1]);let right=(bounds[0]+bounds[2]).max(zoom[0]+zoom[2]);let bottom=(bounds[1]+bounds[3]).max(zoom[1]+zoom[3]);bounds=[left,top,right-left,bottom-top];
+    }
+    json!({"clip":bounds,"labels":labels,"browser_faces":faces})
 }
 #[cfg(test)]mod tests {
  use super::*;

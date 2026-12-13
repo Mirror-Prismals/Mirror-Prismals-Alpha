@@ -35,7 +35,7 @@ fn audible_paths(s:&State,ids:&[&str],outputs:&[&str],edges:&[Option<usize>])->V
         for _ in 0..ids.len(){
             if let Some(next)=edges[at]{at=next;continue;}
             return if outputs[at].is_empty(){
-                s.tracks.get(ids[at]).is_some_and(|t|!matches!(t.kind.as_str(),"cc"|"cc3d")&&(t.route.left.is_some()||t.route.right.is_some()))
+                s.tracks.get(ids[at]).is_some_and(|t|!matches!(t.kind.as_str(),"cc"|"cc3d"|"meter")&&(t.route.left.is_some()||t.route.right.is_some()))
             }else{
                 outputs[at]==PLATE_OUTPUT||s.buses.rows.iter().any(|b|b.kind=="matrix"&&b.id==outputs[at])
             };
@@ -60,6 +60,7 @@ pub(super) fn validate_clip(s: &State, c: &Clip) -> Result<(), String> {
         }
         validate_output(s, "", &c.output, false)
     } else if s.tracks.get(&c.track).is_none_or(|t| match &c.content {
+        Content::Meter { .. } => t.kind != "meter",
         Content::Audio { .. } => t.kind != "audio",
         Content::Midi { .. } => t.kind != "midi",
         Content::Cc { .. } => t.kind != "cc",
@@ -84,7 +85,7 @@ pub(super) fn validate_output(
         .rows
         .iter()
         .any(|b| b.id == out && matches!(b.kind.as_str(), "matrix" | "channel"))
-        || (allow_track && s.tracks.get(out).is_some_and(|t| !matches!(t.kind.as_str(),"cc"|"cc3d")));
+        || (allow_track && s.tracks.get(out).is_some_and(|t| !matches!(t.kind.as_str(),"cc"|"cc3d"|"meter")));
     if !valid {
         return Err("Choose an available matrix, channel bus or audio/MIDI track".into());
     }
@@ -204,7 +205,7 @@ impl PreparedChannels {
         let mut ids: BTreeMap<String, usize> = tracks
             .iter()
             .enumerate()
-            .filter(|(_, track)| !matches!(track.kind.as_str(),"cc"|"cc3d"))
+            .filter(|(_, track)| !matches!(track.kind.as_str(),"cc"|"cc3d"|"meter"))
             .map(|(i, track)| (track.id.clone(), i))
             .collect();
         for (i, channel) in channels.iter().enumerate() {
@@ -494,6 +495,26 @@ mod tests {
             "RenderRange",
             json!({"sample_rate":8000,"start_frame":0,"frames":4,"publish_visualization":true}),
         )
+    }
+    #[test]
+    #[ignore = "Requires a built Real Summer mod and an isolated test process"]
+    fn timeline_summer_replaces_monitor_with_selected_track() {
+        let root = std::env::var_os("MIRROR_SUMMER_TEST_PACKAGES").expect("package directory");
+        let mut mods = crate::modding::Manager::discover(&[root.into()], &["real-summer".into()]).unwrap();
+        mods.activate().unwrap();
+        let mut s = State::default();
+        for id in ["selected", "other"] {
+            track(&mut s, id);
+            let pcm = if id == "selected" { [0.125, 0.25] } else { [0.5, 0.5] };
+            edit(&mut s, "PutSource", json!({"id":id, "sample_rate":48000, "channels":2,
+                "samples":pcm.repeat(4800)}));
+            edit(&mut s, "PutClip", json!({"id":id,"track":id,"kind":"audio","source":id,
+                "start_seconds":0.0,"source_offset_seconds":0.0,"duration_seconds":0.1}));
+        }
+        let routing = json!({"enabled":true,"serial":false,"tracks":{"selected":0},"matrix":[null,null,null,null]});
+        s.timeline_summer = crate::timeline_summer::Summer::from_state(json!([routing,[{"bypass":1.0},{}]])).into();
+        let out = edit(&mut s, "RenderRange", json!({"sample_rate":48000, "start_frame":0, "frames":4096}));
+        assert_eq!(out["master_stereo"][4095], json!([0.125, 0.25]));
     }
     #[test]
     fn prepared_mix_releases_downstream_after_commit_and_preserves_mix_order() {

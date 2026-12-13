@@ -130,11 +130,14 @@ pub(super) fn process_latency_clocked_with(
  if rate==0 || pcm.len()!=clock.frames{return Err("Plug-in input does not match its render clock".into());}
  let frame=|s:f64|(s*rate as f64).round().max(0.)as u64;
  let mut notes=Vec::new();let mut bends=Vec::new();let mut note_edges=Vec::new();
- for id in &state.clip_order {let clip=&state.clips[id];if !timeline_playing||clip.track!=track{continue;}
+ let mut delays=vec![0,input_latency];for row in state.plugins.status()["inserts"].as_array().into_iter().flatten(){if row["track"]==track{if let Some(id)=row["id"].as_u64(){delays.push(input_latency.saturating_add(state.plugins.latency_before_insert(id)));}}}delays.sort_unstable();delays.dedup();
+ let windows=delays.iter().flat_map(|d|history_segments(clock,*d)).map(|(_,len,start)|(start as f64/rate as f64,(start+len as u64+1)as f64/rate as f64)).collect::<Vec<_>>();
+ for id in &state.clip_order {let clip=&state.clips[id];if !timeline_playing||clip.track!=track||super::rhythm_performance::suppressed(track){continue;}
   if let Content::Midi{bpm,notes:source,..}=&clip.content{
    note_edges.extend([frame(clip.start),frame(clip.start+clip.duration())]);
-   for note in source.iter().filter(|n|n.velocity>0.){
-    let on=frame(clip.start+note.quarter*60./bpm);let off=frame(clip.start+(note.quarter+note.length)*60./bpm).max(on+1);
+   let mut scheduled=Vec::new();for &(lo,hi) in &windows{scheduled.extend(clip.midi_events(lo,hi)?);}scheduled.sort_by(|a,b|a.0.total_cmp(&b.0).then_with(||a.2.id.cmp(&b.2.id)));scheduled.dedup_by(|a,b|a.0==b.0&&a.1==b.1&&a.2.id==b.2.id);
+   for (on_seconds,off_seconds,note) in scheduled{
+    let on=frame(on_seconds);let off=frame(off_seconds).max(on+1);
     if note.bend!=0.{bends.push((on,off,note.bend));}
     notes.push((on,off,note.pitch,note.velocity as f32,note.tuning_cents,voice_id(&clip.id,&note.id,on)));
     note_edges.extend([on,off]);

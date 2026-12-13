@@ -28,7 +28,8 @@ extern bool ww_accessibility_press(double x,double y);
 @property(nonatomic,strong) CAShapeLayer *focusRing;
 @property(nonatomic,strong) NSSpeechSynthesizer *speech;
 @property(nonatomic,strong) NSDictionary *config;
-@property(nonatomic,copy) NSString *focusID,*signature;
+@property(nonatomic,copy) NSString *focusID,*signature,*hoverID;
+@property(nonatomic) NSUInteger hoverGeneration;
 @end
 @implementation WWAccessibilityController
 -(void)dealloc{if(_monitor)[NSEvent removeMonitor:_monitor];[_speech stopSpeaking];}
@@ -36,13 +37,35 @@ extern bool ww_accessibility_press(double x,double y);
  for(WWAccessibleControl *old in self.items)[old setAccessibilityFocused:NO];
  self.focusID=item.spec[@"id"];NSArray *r=item.spec[@"rect"];CGPathRef path=CGPathCreateWithRect(NSMakeRect([r[0]doubleValue],[r[1]doubleValue],[r[2]doubleValue],[r[3]doubleValue]),NULL);self.focusRing.path=path;CGPathRelease(path);
  self.focusRing.hidden=NO;[item setAccessibilityFocused:YES];
- NSAccessibilityPostNotification(item,NSAccessibilityFocusedUIElementChangedNotification);
+ if([self.config[@"reader"]boolValue])NSAccessibilityPostNotification(item,NSAccessibilityFocusedUIElementChangedNotification);
  if([self.config[@"speech"]boolValue]&&![NSWorkspace.sharedWorkspace isVoiceOverEnabled]){
   [self.speech stopSpeaking];NSString *language=[self.config[@"language"]isKindOfClass:NSString.class]?self.config[@"language"]:@"en";
   NSString *wanted=[language isEqual:@"yue-Hant"]?@"zh_HK":[language isEqual:@"zh-Hans"]?@"zh_CN":[language stringByReplacingOccurrencesOfString:@"-" withString:@"_"];
   NSString *choice=nil,*fallback=nil;for(NSString *voice in NSSpeechSynthesizer.availableVoices){NSDictionary *attributes=[NSSpeechSynthesizer attributesForVoice:voice];NSString *locale=attributes[NSVoiceLocaleIdentifier];if([locale hasPrefix:wanted]){choice=voice;break;}if(!fallback&&[locale hasPrefix:[[wanted componentsSeparatedByString:@"_"]firstObject]])fallback=voice;}[self.speech setVoice:choice?:fallback];
   [self.speech startSpeakingString:item.accessibilityLabel];
  }
+}
+// Pointer exploration never moves keyboard focus or activates the control.
+-(WWAccessibleControl*)controlAt:(NSPoint)point {
+ WWAccessibleControl *best=nil;double area=DBL_MAX;
+ for(WWAccessibleControl *item in self.items){NSArray *r=item.spec[@"rect"];NSRect rect=NSMakeRect([r[0]doubleValue],[r[1]doubleValue],[r[2]doubleValue],[r[3]doubleValue]);
+  if(NSPointInRect(point,rect)){double candidate=rect.size.width*rect.size.height;if(!best||(![item.spec[@"role"]isEqual:@"text"]&&[best.spec[@"role"]isEqual:@"text"])||([item.spec[@"role"]isEqual:best.spec[@"role"]]&&candidate<area)){best=item;area=candidate;}}
+ }return best;
+}
+-(void)announceHover:(WWAccessibleControl*)item {
+ NSString *value=[item.spec[@"role"]isEqual:@"slider"]?[NSString stringWithFormat:@", %.0f percent",[item.spec[@"value"]doubleValue]*100.]:@"";
+ if([item.accessibilityRole isEqual:NSAccessibilityCheckBoxRole])value=[item.accessibilityValue boolValue]?@", checked":@", unchecked";
+ NSString *message=[NSString stringWithFormat:@"%@%@%@",item.accessibilityLabel,value,item.isAccessibilityEnabled?@"":@", unavailable"];
+ if([self.config[@"reader"]boolValue]&&NSWorkspace.sharedWorkspace.isVoiceOverEnabled)
+  NSAccessibilityPostNotificationWithUserInfo(self.view,NSAccessibilityAnnouncementRequestedNotification,@{NSAccessibilityAnnouncementKey:message,NSAccessibilityPriorityKey:@(NSAccessibilityPriorityMedium)});
+ else if([self.config[@"speech"]boolValue]&&!NSWorkspace.sharedWorkspace.isVoiceOverEnabled){[self.speech stopSpeaking];[self.speech startSpeakingString:message];}
+}
+-(void)pointer:(NSPoint)point {
+ WWAccessibleControl *item=([self.config[@"reader"]boolValue]||[self.config[@"speech"]boolValue])?[self controlAt:point]:nil;
+ NSString *key=item.spec[@"id"];if((!key&&!self.hoverID)||[key isEqual:self.hoverID])return;
+ self.hoverID=key;NSUInteger generation=++self.hoverGeneration;if(!item)return;
+ __weak WWAccessibilityController *weak=self;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.18*NSEC_PER_SEC)),dispatch_get_main_queue(),^{WWAccessibilityController *c=weak;if(c&&c.hoverGeneration==generation&&c.view.window.isKeyWindow&&!c.view.hidden){WWAccessibleControl *current=c.cache[key];if(current&&([c.config[@"reader"]boolValue]||[c.config[@"speech"]boolValue]))[c announceHover:current];}});
 }
 -(void)update:(NSDictionary*)payload {
  self.config=[payload[@"accessibility_config"]isKindOfClass:NSDictionary.class]?payload[@"accessibility_config"]:@{};NSMutableArray *items=[NSMutableArray new];NSMutableSet *keys=[NSMutableSet new];
@@ -60,23 +83,31 @@ extern bool ww_accessibility_press(double x,double y);
   }
  }
  for(NSString *key in self.cache.allKeys)if(![keys containsObject:key])[self.cache removeObjectForKey:key];
- NSMutableArray *identity=[NSMutableArray new];for(WWAccessibleControl *item in items)[identity addObject:@[item.spec[@"id"],item.spec[@"label"]]];NSString *signature=identity.description;BOOL changed=![self.signature isEqual:signature];self.signature=signature;
- self.items=items;[self.view setAccessibilityElement:NO];[self.view setAccessibilityRole:NSAccessibilityGroupRole];[self.view setAccessibilityLabel:@"Wormwood"];[self.view setAccessibilityChildren:items];
+ NSMutableArray *identity=[NSMutableArray new];for(WWAccessibleControl *item in items)[identity addObject:@[item.spec[@"id"],item.spec[@"label"]]];NSString *signature=[NSString stringWithFormat:@"%@:%@",self.config[@"reader"],identity.description];BOOL changed=![self.signature isEqual:signature];self.signature=signature;
+ self.items=items;[self.view setAccessibilityElement:NO];[self.view setAccessibilityRole:NSAccessibilityGroupRole];[self.view setAccessibilityLabel:@"Wormwood"];[self.view setAccessibilityChildren:[self.config[@"reader"]boolValue]?items:@[]];
+ if(![self.config[@"keyboard"]boolValue]){self.focusID=nil;self.focusRing.hidden=YES;}
+ if(self.hoverID&&!self.cache[self.hoverID]){self.hoverID=nil;self.hoverGeneration++;}
  if(!items.count){[self.speech stopSpeaking];self.focusRing.hidden=YES;}
  if(changed)NSAccessibilityPostNotification(self.view,NSAccessibilityLayoutChangedNotification);
- if(changed&&!self.focusID&&[NSWorkspace.sharedWorkspace isVoiceOverEnabled]){for(WWAccessibleControl *item in items)if(![item.spec[@"role"]isEqual:@"text"]){[self focus:item];break;}}
+ if(changed&&!self.focusID&&[self.config[@"keyboard"]boolValue]&&[self.config[@"reader"]boolValue]&&[NSWorkspace.sharedWorkspace isVoiceOverEnabled]){for(WWAccessibleControl *item in items)if(![item.spec[@"role"]isEqual:@"text"]){[self focus:item];break;}}
  if(self.focusID){WWAccessibleControl *focused=self.cache[self.focusID];if(!focused){self.focusID=nil;self.focusRing.hidden=YES;}else{NSArray *r=focused.spec[@"rect"];CGPathRef path=CGPathCreateWithRect(NSMakeRect([r[0]doubleValue],[r[1]doubleValue],[r[2]doubleValue],[r[3]doubleValue]),NULL);self.focusRing.path=path;CGPathRelease(path);}}
 }
 -(NSEvent*)event:(NSEvent*)event {
- if(self.view.hidden||event.window!=self.view.window||![self.config[@"reader"]boolValue]||event.modifierFlags&(NSEventModifierFlagControl|NSEventModifierFlagOption|NSEventModifierFlagCommand)||[self.view.window.firstResponder isKindOfClass:NSTextView.class])return event;
- if(event.keyCode==48){NSMutableArray<WWAccessibleControl*> *controls=[NSMutableArray new];for(WWAccessibleControl *item in self.items)if(![item.spec[@"role"]isEqual:@"text"])[controls addObject:item];if(!controls.count)return event;NSInteger current=-1;for(NSUInteger i=0;i<controls.count;i++)if([controls[i].spec[@"id"]isEqual:self.focusID]){current=i;break;}BOOL reverse=(event.modifierFlags&NSEventModifierFlagShift)!=0;NSInteger next=current<0?(reverse?(NSInteger)controls.count-1:0):(current+(reverse?-1:1)+(NSInteger)controls.count)%(NSInteger)controls.count;[self focus:controls[next]];return nil;}
+ if(event.type==NSEventTypeMouseMoved||event.type==NSEventTypeLeftMouseDragged){if(event.window==self.view.window&&!self.view.hidden)[self pointer:[self.view convertPoint:event.locationInWindow fromView:nil]];return event;}
+ NSEventModifierFlags modifiers=event.modifierFlags;
+ if(self.view.hidden||event.window!=self.view.window||![self.config[@"keyboard"]boolValue]||modifiers&(NSEventModifierFlagOption|NSEventModifierFlagCommand)||[self.view.window.firstResponder isKindOfClass:NSTextView.class])return event;
+ // Plain Tab is a DAW shortcut (piano roll/timeline), including with reader
+ // support enabled. Control-Tab cycles the semantic controls instead.
+ if(event.keyCode==48){if(!(modifiers&NSEventModifierFlagControl)){self.focusID=nil;self.focusRing.hidden=YES;return event;}NSMutableArray<WWAccessibleControl*> *controls=[NSMutableArray new];for(WWAccessibleControl *item in self.items)if(![item.spec[@"role"]isEqual:@"text"])[controls addObject:item];if(!controls.count)return event;NSInteger current=-1;for(NSUInteger i=0;i<controls.count;i++)if([controls[i].spec[@"id"]isEqual:self.focusID]){current=i;break;}BOOL reverse=(modifiers&NSEventModifierFlagShift)!=0;NSInteger next=current<0?(reverse?(NSInteger)controls.count-1:0):(current+(reverse?-1:1)+(NSInteger)controls.count)%(NSInteger)controls.count;[self focus:controls[next]];return nil;}
+ if(modifiers&NSEventModifierFlagControl)return event;
  WWAccessibleControl *focused=self.focusID?self.cache[self.focusID]:nil;if(focused){if(event.keyCode==36||event.keyCode==49){[focused accessibilityPerformPress];return nil;}if([focused.spec[@"role"]isEqual:@"slider"]){if(event.keyCode==123||event.keyCode==125){[focused accessibilityPerformDecrement];return nil;}if(event.keyCode==124||event.keyCode==126){[focused accessibilityPerformIncrement];return nil;}}}
  if(event.keyCode!=48){self.focusID=nil;self.focusRing.hidden=YES;}return event;
 }
 @end
 static void WWUpdateAccessibilityImpl(NSView *view,NSDictionary *payload){
  static char key;WWAccessibilityController *controller=objc_getAssociatedObject(view,&key);
- if(!controller){controller=[WWAccessibilityController new];controller.view=view;controller.cache=[NSMutableDictionary new];controller.speech=[NSSpeechSynthesizer new];controller.focusRing=[CAShapeLayer layer];controller.focusRing.fillColor=NSColor.clearColor.CGColor;controller.focusRing.strokeColor=NSColor.systemYellowColor.CGColor;controller.focusRing.lineWidth=3;controller.focusRing.hidden=YES;[view.layer addSublayer:controller.focusRing];__weak WWAccessibilityController *weak=controller;controller.monitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent*(NSEvent *event){@try{return weak?[weak event:event]:event;}@catch(NSException *error){fprintf(stderr,"Wormwood accessibility input: %s\n",error.reason.UTF8String);return event;}}];objc_setAssociatedObject(view,&key,controller,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+ if(!controller){controller=[WWAccessibilityController new];controller.view=view;controller.cache=[NSMutableDictionary new];controller.speech=[NSSpeechSynthesizer new];controller.focusRing=[CAShapeLayer layer];controller.focusRing.fillColor=NSColor.clearColor.CGColor;controller.focusRing.strokeColor=NSColor.systemYellowColor.CGColor;controller.focusRing.lineWidth=3;controller.focusRing.hidden=YES;[view.layer addSublayer:controller.focusRing];__weak WWAccessibilityController *weak=controller;controller.monitor=[NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskKeyDown|NSEventMaskMouseMoved|NSEventMaskLeftMouseDragged) handler:^NSEvent*(NSEvent *event){@try{return weak?[weak event:event]:event;}@catch(NSException *error){fprintf(stderr,"Wormwood accessibility input: %s\n",error.reason.UTF8String);return event;}}];objc_setAssociatedObject(view,&key,controller,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+ view.window.acceptsMouseMovedEvents=YES;
  [controller update:payload?:@{@"groups":@[]}];
 }
 

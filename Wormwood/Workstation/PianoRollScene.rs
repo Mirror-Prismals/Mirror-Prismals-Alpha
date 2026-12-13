@@ -16,20 +16,10 @@ pub(crate) fn canvas(view: Viewport, motion: &Snapshot, options: Options) -> Res
     Ok(canvas_from_bounds(view, panels, options))
 }
 
-/// Unfitted desktop timelines keep their horizontal extent and lower boundary.
-/// Their header follows the physical top panel at every scale, just as the
-/// fitted header does; native-scale headers must not remain behind that panel.
-/// Mobile pages and fullscreen workspaces keep their existing visibility rules.
+/// Fit uses the visible opening. Unfitted bars stay anchored to the viewport.
 pub(crate) fn timeline_canvas(view: Viewport, motion: &Snapshot, options: Options, unfitted: bool, render: bool) -> Result<Rect, String> {
     if unfitted && motion.mobile_page.is_none() && motion.timeline_visible() {
-        let width = view.width * view.canvas_scale;
-        let height = view.height * view.canvas_scale;
-        let bottom=(view.height-height)*0.5+8.+(height-16.).max(0.);
-        let panels=panel_layout::visual_bounds(view,motion,options)?;
-        let panel=panels[if options.swap_horizontal {1}else{0}];
-        let top=(panel.y+panel.height).clamp(0.,view.height)+8.;
-        return Ok(Rect { left:(view.width-width)*0.5, top,
-            width, height:(bottom-top).max(0.) });
+        return Ok(Rect { left:0., top:0., width:view.width, height:view.height });
     }
     let mut rect=if render { render_canvas(view,motion,options)? } else { canvas(view,motion,options)? };
     // The timeline uses the complete opening, without piano-room side padding.
@@ -53,9 +43,9 @@ pub(super) fn canvas_from_bounds(view: Viewport, panels: [panel_layout::Rect;4],
     let (top, bottom) = if options.swap_horizontal {(1,0)} else {(0,1)};
     let (left, right) = if options.swap_sides {(3,2)} else {(2,3)};
     let x = (panels[left].x + panels[left].width).max(0.).min(view.width);
-    let end = panels[right].x.max(0.).min(view.width);
-    let y = (panels[top].y + panels[top].height).max(0.).min(view.height);
-    let lower = panels[bottom].y.max(0.).min(view.height);
+    let end = if panels[right].x + panels[right].width <= 0. {view.width} else {panels[right].x.clamp(0.,view.width)};
+    let y = if panels[top].x + panels[top].width <= 0. {0.} else {(panels[top].y + panels[top].height).clamp(0.,view.height)};
+    let lower = if panels[bottom].x + panels[bottom].width <= 0. {view.height} else {panels[bottom].y.clamp(0.,view.height)};
     // A fully expanded panel can cover the editor. Keep a finite transform but
     // return a zero-area hit region instead of drawing through a panel.
     Rect {left:x+8.,top:y+8.,width:(end-x-16.).max(0.),height:(lower-y-16.).max(0.)}
@@ -87,6 +77,7 @@ pub(crate) fn input(value: &Value) -> Input {
 }
 pub(crate) fn presentation(editor: &Editor, rect: Rect, view: Viewport) -> Value {
     if !editor.is_open() || rect.width<=1. || rect.height<=1. {return Value::Null;}
+    if editor.is_cc(){return Value::Null;}
     let clock=editor.viewport();
     let mpp=1.3/view.height;
     let height=(rect.height/clock.key_span())*super::piano_key_layout::WHITE_HEIGHT*mpp;
@@ -124,17 +115,15 @@ pub(crate) fn presentation(editor: &Editor, rect: Rect, view: Viewport) -> Value
 
 #[cfg(test)] mod mobile_canvas_tests {
     use super::*;use super::super::panel_motion::{MobilePage,Edge};
-    #[test] fn unfitted_timeline_keeps_width_and_bottom_while_header_follows_panel() {
+    #[test] fn unfitted_timeline_keeps_all_four_edges_when_panels_open() {
         let view=Viewport{width:1000.,height:600.,canvas_scale:1.};
         let mut state=super::super::panel_motion::State::default();
         let before=timeline_canvas(view,&state.snapshot(),Options::default(),true,false).unwrap();
         state.set_all_open(true); state.advance(1.);
         let after=timeline_canvas(view,&state.snapshot(),Options::default(),true,true).unwrap();
-        assert_eq!([before.left,before.top,before.width,before.height],[0.,8.,1000.,584.]);
+        assert_eq!([before.left,before.top,before.width,before.height],[0.,0.,1000.,600.]);
         assert_eq!([before.left,before.width,before.top+before.height],[after.left,after.width,after.top+after.height]);
-        let panel=panel_layout::visual_bounds(view,&state.snapshot(),Options::default()).unwrap()[0];
-        assert_eq!(after.top,panel.y+panel.height+8.);
-        assert!(after.top>before.top);
+        assert_eq!(after.top,before.top);
         let fitted=timeline_canvas(view,&state.snapshot(),Options::default(),false,false).unwrap();
         assert!(fitted.width<after.width && fitted.height<after.height);
     }
@@ -205,15 +194,13 @@ pub(crate) fn presentation(editor: &Editor, rect: Rect, view: Viewport) -> Value
                             let panel=panel_layout::visual_bounds(view,&motion,options).unwrap()[if swap_horizontal {1}else{0}];
                             let edge=(panel.y+panel.height).clamp(0.,view.height);
                             close(zoom[1],input.top+offset);
-                            close(zoom[1],edge+8.+offset);
+                            let edge=if unfitted{0.}else{edge+8.};
+                            close(zoom[1],edge+offset);
                             if let Some((old_zoom,old_edge))=previous {close(zoom[1]-old_zoom,edge-old_edge);}
                             previous=Some((zoom[1],edge));
-                            close(loop_face[1]-zoom[1],36.);
+                            close(loop_face[1]-zoom[1],72.);
                             assert!(loop_face[1]+loop_face[3]<=input.top+input.height);
-                            if scale==0.61 {
-                                let top=height*scale*0.3*if swap_horizontal {1.5}else{1.}+8.;
-                                close(zoom[1],top+offset);
-                            } else if scale==1. {
+                            if scale==1. {
                                 if let Some(first)=first {assert_eq!(zoom,first);}else {first=Some(zoom);}
                             }
                         }
@@ -261,7 +248,7 @@ pub(crate) fn presentation(editor: &Editor, rect: Rect, view: Viewport) -> Value
     }
 
     #[test]
-    fn unfitted_overview_header_follows_visible_and_parked_top_panels_continuously() {
+    fn unfitted_header_stays_at_window_edge_during_panel_motion() {
         for swap_horizontal in [false,true] {
             let options=Options{swap_horizontal,..Options::default()};
             let top_index=if swap_horizontal {1}else{0};
@@ -272,29 +259,20 @@ pub(crate) fn presentation(editor: &Editor, rect: Rect, view: Viewport) -> Value
                     motion.extensions[top_index]=if native_open {1.}else{0.};
                     motion.overview_hide[top_index]=hidden;
                     let view=Viewport{width:1280.,height:720.,canvas_scale:0.61};
-                    let panel=panel_layout::visual_bounds(view,&motion,options).unwrap()[top_index];
                     let canvas=timeline_canvas(view,&motion,options,true,false).unwrap();
-                    close(canvas.top,(panel.y+panel.height).clamp(0.,view.height)+8.);
-                    close(canvas.top+canvas.height,(view.height+view.height*view.canvas_scale)*0.5-8.);
-                    close(canvas.left,(view.width-view.width*view.canvas_scale)*0.5);
-                    close(canvas.width,view.width*view.canvas_scale);
+                    assert_eq!(rect_values(canvas),[0.,0.,view.width,view.height]);
                 }
                 let mut motion=opened();
                 motion.open[top_index]=native_open;
                 motion.extensions[top_index]=if native_open {1.}else{0.};
-                let mut previous=None;
                 for scale in [1.,0.999,0.9,0.8,0.7,0.61] {
                     let view=Viewport{width:1280.,height:720.,canvas_scale:scale};
                     let next=Viewport{canvas_scale:scale-0.000001,..view};
                     let a=timeline_canvas(view,&motion,options,true,false).unwrap();
                     let b=timeline_canvas(next,&motion,options,true,true).unwrap();
-                    let panel=panel_layout::visual_bounds(view,&motion,options).unwrap()[top_index];
-                    let edge=(panel.y+panel.height).clamp(0.,view.height);
-                    close(a.top,edge+8.);
-                    if let Some((old_top,old_edge))=previous {close(a.top-old_top,edge-old_edge);}
-                    previous=Some((a.top,edge));
-                    assert!((a.top-b.top).abs()<0.01,"header jumped at scale {scale}");
-                    if scale==1. {assert_eq!([a.left,a.width,a.top+a.height],[0.,1280.,712.]);}
+                    close(a.top,0.);
+                    close(b.top,0.);
+                    assert_eq!(rect_values(a),rect_values(b));
                 }
             }
         }

@@ -78,7 +78,7 @@ pub(crate) struct Label {
 pub(crate) const MARGIN_PX: f64 = 9.6;
 // Cardinal Vst3BrowserSystem.cpp:2072 and componentLabel:1392-1394.
 // This is the supported component subset, not the full file/plugin library.
-pub(crate) const LABELS: [Label; 11] = [
+pub(crate) const LABELS: [Label; 12] = [
     Label { text: "DAW COMPONENTS", font_size_px: 14.4, baseline_px: [0.,14.4], action: None },
     Label { text: "Audio Track", font_size_px: 16.8, baseline_px: [0.,55.2], action: Some(Action::NewTrack("audio")) },
     Label { text: "Midi Track", font_size_px: 16.8, baseline_px: [0.,98.4], action: Some(Action::NewTrack("midi")) },
@@ -90,6 +90,7 @@ pub(crate) const LABELS: [Label; 11] = [
     Label { text: "Channel Bus", font_size_px: 16.8, baseline_px: [0.,357.6], action: Some(Action::NewTrack("channel")) },
     Label { text: "Varispeed Track", font_size_px: 16.8, baseline_px: [0.,400.8], action: Some(Action::NewTrack("varispeed")) },
     Label { text: "Mida Track", font_size_px: 16.8, baseline_px: [0.,444.], action: Some(Action::NewTrack("mida")) },
+    Label { text: "Meter Track", font_size_px: 16.8, baseline_px: [0.,487.2], action: Some(Action::NewTrack("meter")) },
 ];
 
 pub(crate) fn component_name(kind:&str)->Option<&'static str>{
@@ -258,7 +259,7 @@ mod tests {
 
     #[test]
     fn cardinal_component_rows_exclude_clip_commands() {
-        assert_eq!(LABELS.map(|l|l.text), ["DAW COMPONENTS","Audio Track","Midi Track","CC Track","3D CC Track","Comp Lane","Matrix Bus","Mix Bus","Channel Bus","Varispeed Track","Mida Track"]);
+        assert_eq!(LABELS.map(|l|l.text), ["DAW COMPONENTS","Audio Track","Midi Track","CC Track","3D CC Track","Comp Lane","Matrix Bus","Mix Bus","Channel Bus","Varispeed Track","Mida Track","Meter Track"]);
         assert!(LABELS[0].action.is_none());
         assert_eq!(LABELS[2].baseline_px[1]-LABELS[1].baseline_px[1],43.2);
     }
@@ -349,7 +350,7 @@ mod tests {
  fn input(down:bool)->Input{Input{pointer:Some([100.,100.]),left:down,..Default::default()}}
  #[test]fn selection_does_not_create_and_valid_release_commits_once(){let mut s=Selection::default();assert_eq!(s.update(&input(true),Some(Action::NewTrack("midi")),None,4,rect(),false),None);assert_eq!(s.status()["selected_component"],"midi");for _ in 0..4{assert_eq!(s.update(&input(true),None,Some(2),4,rect(),false),None);}assert_eq!(s.update(&input(false),None,Some(2),4,rect(),false),Some(Action::InsertTrack("midi",2)));assert_eq!(s.update(&input(false),None,Some(2),4,rect(),false),None);}
  #[test]fn double_click_inserts_each_component_once(){
-  for kind in ["audio","midi","cc","cc3d","comp","matrix","mix"] {
+  for kind in ["audio","midi","cc","cc3d","meter","comp","matrix","mix"] {
    let mut s=Selection::default();let hit=Some(Action::NewTrack(kind));
    s.update(&input(true),hit,None,4,rect(),false);
    assert_eq!(s.update(&input(false),hit,None,4,rect(),false),None);

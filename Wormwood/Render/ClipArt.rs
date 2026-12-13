@@ -3,6 +3,8 @@ use serde_json::Value;
 use std::{io::Read, path::Path};
 
 pub(super) struct Bank {
+    pub pairs: Vec<(String,String,f32,[f32;4])>,
+    pub gem_surface: [[f32;4];3],
     pub images: [[f32; 4]; 2],
     pub panel_base: [[f32;4];2],
     pub panel_grain: [[f32;4];2],
@@ -88,7 +90,28 @@ impl Bank {
             }
         }
         data.extend_from_slice(&pixels);
-        Ok((Self{images,panel_base,panel_grain,perforation,liquid:liquid_images[0],ink_response:liquid_images[1]},data))
+        let gem_dir=root.join("Art/AudioWorkstation/CardinalThemes/Baked/Emerald");
+        let manifest:Value=serde_json::from_slice(&read(&gem_dir.join("manifest.json"),1024*1024)?).map_err(|e|e.to_string())?;
+        let source=read(&gem_dir.join("images.rgba8"),64*1024*1024)?;
+        let mut gem_surface=[[0.;4];3];
+        for (i,aspect) in [0.25,1.0,4.0].iter().enumerate(){
+            let e=manifest["entries"].as_array().ok_or("Gem surface entries")?.iter().find(|e|e["key"]=="panel:panel_top" && e["aspect"].as_f64()==Some(*aspect)).ok_or("Gem surface aspect")?;
+            let offset=e["offset"].as_u64().ok_or("Gem offset")? as usize;let edge=e["edge"].as_u64().ok_or("Gem edge")? as usize;let stride=e["stride"].as_u64().ok_or("Gem stride")? as usize;
+            if edge==0 || offset.checked_add((edge-1)*stride+edge).is_none_or(|v|v>source.len()/4){return Err("Invalid gem surface bounds".into());}
+            gem_surface[i]=[(base+data.len()/4)as f32,edge as f32,edge as f32,0.];
+            for y in 0..edge {data.extend_from_slice(&source[(offset+y*stride)*4..(offset+y*stride+edge)*4]);}
+        }
+        let dir=root.join("Art/AudioWorkstation/Baked/PanelMaterialPairs");
+        let manifest:Value=serde_json::from_slice(&read(&dir.join("manifest.json"),1024*1024)?).map_err(|e|e.to_string())?;
+        let pair_pixels=read(&dir.join("images.rgba8"),64*1024*1024)?;
+        let pair_base=base+data.len()/4;let mut pairs=Vec::new();
+        for e in manifest["entries"].as_array().ok_or("Material pair entries")? {
+          let offset=e["offset"].as_u64().ok_or("Pair offset")? as usize;let w=e["width"].as_u64().ok_or("Pair width")? as usize;let h=e["height"].as_u64().ok_or("Pair height")? as usize;
+          if w==0||h==0||offset.checked_add(w*h).is_none_or(|v|v>pair_pixels.len()/4){return Err("Invalid material pair bounds".into());}
+          pairs.push((e["geometry"].as_str().ok_or("Pair geometry")?.into(),e["material"].as_str().ok_or("Pair material")?.into(),e["aspect"].as_f64().ok_or("Pair aspect")? as f32,[(pair_base+offset)as f32,w as f32,h as f32,0.]));
+        }
+        data.extend_from_slice(&pair_pixels);
+        Ok((Self{pairs,gem_surface,images,panel_base,panel_grain,perforation,liquid:liquid_images[0],ink_response:liquid_images[1]},data))
     }
     /// Finish selection changes immutable images only, never source audio.
     pub fn finish(&self,selector:f32)->([f32;4],[f32;4],f32){

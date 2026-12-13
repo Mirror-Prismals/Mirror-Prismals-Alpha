@@ -135,6 +135,7 @@ pub(crate) struct Output {
     reflection_target: f32,
     plate_epoch: u64,
     microphone_sample: f32,
+    capture_matrix: [f32; 4],
     preview_generation:u64,preview_fade_left:u64,preview_fade_total:u64,
     generation: u64,
     pending: Option<Frame>,
@@ -198,6 +199,7 @@ pub(crate) fn prepare(rate: u32) -> Result<(Producer, Output), String> {
             reflection_target: 0.,
             plate_epoch: 1,
             microphone_sample: 0.,
+            capture_matrix: [0.; 4],
             preview_generation:0,preview_fade_left:0,preview_fade_total:0,
             generation: 1,
             pending: None,
@@ -246,7 +248,7 @@ impl Producer {
     pub fn catch_up(&mut self){let consumed=self.shared.consumed_sequence.load(Ordering::Acquire);if self.shared.played_generation.load(Ordering::Acquire)==self.generation&&consumed>self.sequence{self.next=self.position();self.sequence=consumed;}}
     fn publish_capture_clock(&self){
         self.shared.generation_start.store(self.start,Ordering::Relaxed);self.shared.generation_sequence.store(self.generation_sequence,Ordering::Relaxed);
-        let(a,b)=self.loop_range.unwrap_or((0,0));self.shared.loop_start.store(a,Ordering::Relaxed);self.shared.loop_end.store(b,Ordering::Relaxed);self.shared.loop_enabled.store(self.loop_enabled,Ordering::Relaxed);
+        let(a,b)=self.loop_range.unwrap_or((0,0));self.shared.loop_start.store(a,Ordering::Relaxed);self.shared.loop_end.store(b,Ordering::Relaxed);self.shared.loop_enabled.store(self.loop_active(),Ordering::Relaxed);
     }
     pub fn playing(&self) -> bool {
         self.shared.playing.load(Ordering::Acquire)
@@ -293,12 +295,8 @@ impl Producer {
             .ok_or("transport generation exhausted")?;
         if preserve_plate { self.plate_generation=self.generation; }
         else { self.reset_plate_tail(); }
-        // Cardinal AudioSystem.cpp:2565: an explicit discontinuity beyond
-        // the loop end resumes at its start; modulo is for natural advance.
-        let frame = match (self.loop_enabled,self.loop_range) {
-            (true,Some((start,end))) if frame>=end => start,
-            _=>frame,
-        };
+        // Explicit seeks stay at the requested frame. A generation starting
+        // beyond the loop end runs outside that loop until the next seek.
         self.next = frame;
         self.start = frame;
         self.generation_sequence = self.sequence;
@@ -312,8 +310,9 @@ impl Producer {
             .store(self.generation, Ordering::Release);
         Ok(())
     }
+    fn loop_active(&self)->bool{self.loop_enabled && self.loop_range.is_some_and(|(_,end)|self.start<end)}
     fn wrap_frame(&self, frame:u64)->u64 {
-        if self.loop_enabled {
+        if self.loop_active() {
             if let Some((start,end))=self.loop_range {
                 if frame>=end {return start+(frame-start)%(end-start);}
             }
@@ -373,14 +372,14 @@ impl Producer {
     }
     pub fn needed(&self)->usize{
         let mut needed=self.batch_needed();
-        if self.loop_enabled {
+        if self.loop_active() {
             if let Some((_,end))=self.loop_range {needed=needed.min(end.saturating_sub(self.next) as usize);}
         }
         needed
     }
     pub fn render_clock(&self)->serde_json::Value{
         let mut result=serde_json::json!({"playback_clock":{"generation":self.generation,"sequence":self.sequence}});
-        if self.loop_enabled{if let Some((a,b))=self.loop_range{result["loop_range"]=serde_json::json!({"start_frame":a,"end_frame":b});}}result
+        if self.loop_active(){if let Some((a,b))=self.loop_range{result["loop_range"]=serde_json::json!({"start_frame":a,"end_frame":b});}}result
     }
     pub fn enqueue(&mut self,frames:&[[f32;4]])->Result<(),String>{self.enqueue_inner(frames,false,true)}
     pub fn enqueue_wrapped(&mut self,frames:&[[f32;4]])->Result<(),String>{self.enqueue_inner(frames,true,true)}
@@ -408,7 +407,7 @@ impl Producer {
             .next
             .checked_add(frames.len() as u64)
             .ok_or("playback clock overflow")?;
-        if advance && !wrapped && self.loop_enabled && self.loop_range.is_some_and(|(_,limit)|end>limit) {
+        if advance && !wrapped && self.loop_active() && self.loop_range.is_some_and(|(_,limit)|end>limit) {
             return Err("PCM submission crosses loop boundary; render the next segment from loop start".into());
         }
         let sequence_end=self.sequence.checked_add(frames.len() as u64).ok_or("transport sequence exhausted")?;
@@ -602,6 +601,7 @@ impl Output {
     }
     fn output_frame(&mut self) -> [f32; 2] {
         self.microphone_sample=0.;
+        self.capture_matrix=[0.; 4];
         let step = 1. / (self.rate * 0.01);
         self.reflection_gain += (self.reflection_target-self.reflection_gain).clamp(-step,step);
         let mut preview=[0.;2];
@@ -667,6 +667,8 @@ impl Output {
                 self.shared.played_generation.store(self.generation,Ordering::Release);
             }
         }
+        // Capture the four actual transport buses before room/monitor folding.
+        self.capture_matrix=buses.map(|v|if v.is_finite(){v}else{0.});
         // Independent receiver of the same physical cabinet buses. Never add
         // this mix to player output or feed it into a world emitter.
         if self.world && self.speakers {
@@ -719,6 +721,7 @@ impl Output {
             self.shared.peaks[i].store(level.to_bits(), Ordering::Relaxed);
         }
     }
+    pub(crate) fn capture_matrix(&self)->[f32;4] { self.capture_matrix }
 }
 #[cfg(test)]
 mod tests {
@@ -832,10 +835,11 @@ mod cardinal_loop_tests {
         p.enqueue(&[[2.,0.,0.,2.];6]).unwrap();out.begin_block();for _ in 0..6{assert_eq!(out.frame(),[2.,2.]);}
         assert_eq!(p.position(),7);
     }
-    #[test] fn seek_beyond_end_wraps_and_invalid_loop_does_not_change_state() {
-        let (mut p,_)=prepare(8000).unwrap();p.set_loop(true,3,7).unwrap();p.seek(10).unwrap();assert_eq!(p.position(),3);
+    #[test] fn seek_beyond_end_stays_outside_and_invalid_loop_does_not_change_state() {
+        let (mut p,_)=prepare(8000).unwrap();p.set_loop(true,3,7).unwrap();p.seek(10).unwrap();assert_eq!(p.position(),10);assert!(p.needed()>0);assert!(p.render_clock()["loop_range"].is_null());
         let before=p.snapshot();assert!(p.set_loop(true,4,4).is_err());assert_eq!(p.snapshot(),before);
-        assert!(p.enqueue(&[[0.;4];5]).is_err());assert_eq!(p.next_frame(),3);
+        p.enqueue(&[[0.;4];5]).unwrap();assert_eq!(p.next_frame(),15);
+        p.seek(4).unwrap();assert!(p.render_clock()["loop_range"].is_object());assert!(p.needed()<=3);
     }
 }
 
@@ -883,6 +887,13 @@ mod cardinal_loop_tests {
 
 #[cfg(test)] mod output_bus_tests {
  use super::*;
+ #[test] fn capture_tap_keeps_matrix_channels_before_stereo_fold(){
+  let (mut p,mut o)=prepare(8000).unwrap();p.set_world(false);
+  p.enqueue_outputs(&[[0.1,0.2,0.3,0.4]],Some(&[[0.7,0.8]]),true,true).unwrap();
+  p.set_playing(true);o.begin_block();assert_eq!(o.frame(),[0.7,0.8]);
+  assert_eq!(o.capture_matrix(),[0.1,0.2,0.3,0.4]);
+  p.set_playing(false);o.begin_block();o.frame();assert_eq!(o.capture_matrix(),[0.;4]);
+ }
  #[test] fn prepared_monitor_is_independent_of_physical_matrices(){
   let (mut p,mut o)=prepare(8000).unwrap();p.set_world(false);
   p.enqueue_outputs(&[[9.,8.,7.,6.]],Some(&[[0.25,-0.5]]),true,true).unwrap();p.set_playing(true);o.begin_block();assert_eq!(o.frame(),[0.25,-0.5]);
@@ -998,4 +1009,13 @@ mod cardinal_loop_tests {
         p.seek(0).unwrap();output.begin_block();output.reflection_target=1.;
         for _ in 0..512{assert_eq!(output.frame(),[0.;2]);assert_eq!(output.microphone_sample(),0.);}
     }
+}
+
+#[cfg(test)]mod explicit_seek_loop_tests{
+ use super::*;
+ #[test]fn seek_past_loop_plays_linearly_then_seek_inside_wraps_again(){
+  let(mut player,mut output)=prepare(8000).unwrap();player.set_world(false);player.set_loop(true,3,7).unwrap();player.seek(10).unwrap();player.set_playing(true);
+  player.enqueue(&[[1.,0.,0.,1.];5]).unwrap();output.begin_block();for _ in 0..5{assert_eq!(output.frame(),[1.,1.]);}output.end_block(5);assert_eq!(player.position(),15);assert_eq!(player.snapshot()["loop_enabled"],true);
+  player.seek(5).unwrap();player.enqueue(&[[2.,0.,0.,2.];2]).unwrap();output.begin_block();for _ in 0..2{assert_eq!(output.frame(),[2.,2.]);}output.end_block(2);assert_eq!(player.position(),3);
+ }
 }

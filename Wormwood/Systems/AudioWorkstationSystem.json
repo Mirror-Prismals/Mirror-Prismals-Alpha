@@ -38,7 +38,8 @@
         "WorkstationDataSystem.RemoveBus",
         "WorkstationDataSystem.ProjectOpen",
         "AudioWorkstationSystem.SleepHost",
-        "WorkstationDataSystem.ProjectSave"
+        "WorkstationDataSystem.ProjectSave",
+        "ApplicationSystem.SaveWorld"
       ]
     },
     "Begin": {
@@ -141,7 +142,8 @@
         "WorkstationDataSystem.MixPreview",
         "EnvironmentAudioSystem.PreviewAudio",
         "WorkstationDataSystem.ProjectSave",
-        "WorkstationDataSystem.ProjectOpen"
+        "WorkstationDataSystem.ProjectOpen",
+        "WorkstationDataSystem.EditClip"
       ]
     },
     "SetPanel": {
@@ -282,7 +284,8 @@
         "WorkstationDataSystem.SetBus",
         "WorkstationDataSystem.RemoveBus",
         "GraphicsConnectionSystem.InputMode",
-        "AudioWorkstationSystem.SleepHost"
+        "AudioWorkstationSystem.SleepHost",
+        "ApplicationSystem.SaveWorld"
       ]
     },
     "ComputerKeyboard": {
@@ -345,6 +348,12 @@
         "WorkstationDataSystem.ProjectOpen",
         "EnvironmentAudioSystem.Status",
         "EnvironmentAudioSystem.Transport"
+      ]
+    },
+    "ConfirmQuit": {
+      "calls": [
+        "EnvironmentAudioSystem.Transport",
+        "WorkstationDataSystem.ProjectSave"
       ]
     }
   },
@@ -803,19 +812,19 @@
           {
             "id": "cardinal_midi_double_click",
             "kind": "behavior",
-            "expectation": "Single press/release on a track handle or its empty lane selects the same track and clears clip selection, including the gutter between handle and clip body. A second unmoved release on the same audio clip within a strict0.35s monotonic-wall interval selects the clip and opens the bottom Waveform editor. The same gesture on a MIDI clip selects that clip and opens the full piano workspace used by Tab navigation without creating notes. Option/Alt-double-click retains the same piano-roll destination. The same gesture on a lane or track handle selects its track and reveals the bottom Plugins page with Edison inserts. Author revision November 14, 2026: CC clip double-click opens the CC piano workspace, retiring its channel-strip shortcut. Author revision November 14, 2026: plain MIDI double-click now opens the piano workspace, retiring the MIDI-clip channel-strip shortcut. Existing horizontal drag/commit threshold is preserved; vertical displacement greater than3 logical points also excludes a click. Escape, focus/pointer loss, layout or document changes clear the candidate. Audio never opens a piano editor; CC opens its own value-editing mode. Timeline Enter and N opening are retired; Enter inside the open piano roll still places notes.",
+            "expectation": "Single press/release on a track handle or its empty lane selects the same track and clears clip selection, including the gutter between handle and clip body. A second unmoved release on the same audio clip within a strict0.35s monotonic-wall interval selects the clip and opens the bottom Waveform editor. The same gesture on a MIDI clip selects that clip and opens the full piano workspace used by Tab navigation without creating notes. Option/Alt-double-click retains the same piano-roll destination. The same gesture on a lane or track handle selects its track and reveals the bottom Plugins page with Edison inserts. Author revision November 14, 2026: CC clip double-click opens the CC piano workspace, retiring its channel-strip shortcut. Author revision November 14, 2026: plain MIDI double-click now opens the piano workspace, retiring the MIDI-clip channel-strip shortcut. Existing horizontal drag/commit threshold is preserved; vertical displacement greater than3 logical points also excludes a click. Escape, focus/pointer loss, layout or document changes clear the candidate. Audio never opens a piano editor; CC opens its own value-editing mode. Author revision December 2: CC presentation is a dedicated connected automation curve with point handles and a pitch-reference keyboard. MIDI bubble artwork and the MIDI tempo, meter, tuning, arp and spectrum toolbar are excluded; automation has Timeline, Point, Draw Curve, Snap and Loop controls. Timeline Enter and N opening are retired; Enter inside the open piano roll still places notes.",
             "procedure": "Read Salamander137/BaseSystem/MidiLaneSystem.cpp:867-880 and :1023-1029. Run deterministic timing/boundary/identity/movement/cancellation tests, Host editor-opening/no-note tests and existing keyboard/drag/browser regressions, then compile normal app. Actual native clicks are verified manually; no GUI automation."
           },
           {
             "id": "cardinal_range_selection",
             "kind": "behavior",
-            "expectation": "Current seconds-based timeline uses preserved Cardinal free-time grid, not its musical tempo-map branch. Audio centers select and place an unsnapped edit cursor or time range; audio lips, fade handles and other clip/handle/ruler picking retain priority. Empty-body drag clamps endpoints and normalizes reverse selection. Store completed range across browser masking; cancel unfinished gesture on focus/pointer/layout/document changes. Native macOS fill and vertical edges exclude foreground tape rectangles except the selected audio tape; no optical rebake for endpoint motion. Command-Shift-M uses registered atomic per-kind backend. Restore the original platform Command-Shift-M rising chord. Buffer short presses and modifiers-last order, discard on focus loss, block when other views/gestures own input; command-modified Shift does not activate overview.",
+            "expectation": "Author revision December 9, 2026: apply Audiopint\u2019s clear tint only to existing track rows: RGB 230/247/255 at alpha 20/255 and 0.5 pixel white lane separators at alpha 65/255. Composite beneath authored clip artwork. There is no whole-timeline wash, rounded container or enclosing outline; empty timeline space stays untouched. This retires the mistaken outer-container treatment. No timeline grid is added, and presentation does not request optical rebaking. Author revision December 8, 2026: normal left drag on empty timeline space or an audio center is a view-only desktop rectangle selecting intersecting clips, including free clips. It does not seek. Selected clips are highlighted; Delete removes the set atomically in one undo step. Direct clip movement, resize/fade handles, MIDI double-click and audio double-click retain priority. Right-click or Shift-left-click positions the playhead independently of selection; Option-right-click opens clip menus, and track-handle right-click retains its menu. Negative seeks use the existing sample-accurate timeline rebase. Command-left drag retains the time-and-track range used by Command-Shift-M. Escape, focus/pointer/layout/document changes cancel unfinished selection without editing content. Persistent baked artwork is unchanged. This retires left-click seek and the former audio-center time-range default.",
             "procedure": "Run range/controller/Host/overlay payload and existing drag/double-click/browser tests; build normal app. User manually checks overlay picking, range and creation; no GUI autolaunch."
           },
           {
             "id": "free_canvas_attachment_editor_seek",
             "kind": "behavior",
-            "expectation": "Unassigned audio previews and commits attachment to an audio track. Free-space movement retains fractional placement; empty-canvas clicks seek; double-click unassigned audio opens the waveform editor.",
+            "expectation": "Unassigned audio previews and commits attachment to an audio track. Free-space movement retains fractional placement; empty-canvas left drag selects clips without seeking, right-click or Shift-left-click seeks; double-click unassigned audio opens the waveform editor.",
             "procedure": "Run free_canvas tests and native drag/double-click review."
           },
           {
@@ -927,6 +936,12 @@
             "kind": "behavior",
             "expectation": "Color Distortion exposes a removable faceplate inside the existing plugin panel. The compact board exposes operations and output routing; the expanded board exposes all module inputs, feedback and knob assignments. The BENT indicator reflects only non-default firmware, never normal sound parameters. Per-instance board/preset gestures redraw immediately without opening an external editor. Presets capture current controls and firmware through the native host; project saves keep authored automation baselines. Failed preset restore leaves an error on the same card. Normal Build.command packages the updated mod into the canonical Mirror.app and uses the existing user project and settings.",
             "procedure": "Run ColorDistortion tests for real 360x132 compact geometry, complete expanded firmware controls, BENT defaults and preset roundtrip/rejection. Run native_firmware_probe against the updated packaged VST3s: verify 22 firmware controls/defaults, finite original/MIDI output, edited firmware state restoration, distinct current-preset and authored-project saving, rejected identity and no external window. Inspect actual native front and board renders. Build only through Build.command; interactive verification uses the canonical app."
+          },
+          {
+            "id": "separate_zoom_bar_restored",
+            "kind": "behavior",
+            "expectation": "Author revision December 8, 2026: retain separate zoom, clip overview and loop rows in arrangement and piano room, with restored zoom/pan/edge gestures and Shift repositioning. Both zoom and loop use their exact existing ruby artwork and individual dimensions. Apply the approved Ruby Dye end treatment to both: drain saturation near the ends using the soft dye reflection profile; retain original pixel values, facets, coverage and unchanged center RGB. No white caps, recolored center, separate end material or brightness gain. Use normalized local coordinates so each bar retains its own height and width. Explicit theme material choices remain independent. This supersedes the ivory, hue-only, white-overlay and separate-end-material trials. No live optics.",
+            "procedure": "Run ruby_tips, timeline_bars and timeline_bar_scene tests and the no-live-optics shader check. GPU-render both bar proportions and compare against untreated ruby: center RGB and full-bar HSV value/coverage must match. Run parity and canonical Build.command; native interaction is a separate check."
           }
         ]
       },
@@ -934,7 +949,7 @@
         "id": "cardinal_actual_keyboard_midi_sender",
         "description": "Send the original22-key computer MIDI mapping and piano-roll editing audition to the native-clock MIDI input queue. Preserve default-disabled KEYBOARD toggle, Z/X octave bounds, selected MIDI target priority, modifier/focus/modal release and fixed attack velocity 0.80.",
         "retention": "experimental",
-        "selection": "ComputerKeyboard toggle/set binds the preserved computer_midi_keyboard_toggle control. Step consumes the native GLFW held-key snapshot and sends final piano-roll audition. A successfully queued event is acknowledged; failed releases remain pending. New hooks create no visual control or alternate layout. Author revision November 23, 2026: the existing button cycles off, piano, chords, off. Chord mode maps QWERTYUIO to major, ASDFGHJKL to minor, and ZXCVBNM./ to seventh, with roots Eb Bb F C G D A E B. Nominal roots are 63 58 65 60 55 62 57 64 59; seventh replaces the fifth with ten semitones. P is an additional B-major key. Author revision November 23: SHOW KEYS opens a movable nonmodal performance panel. Piano and Chords tabs select the existing sender mode. Chord roots label nine columns and qualities label three rows; buttons display their QWERTY mappings and highlight held keys. The piano reuses the authored key mesh, baked offline and arranged horizontally with keycap labels. Pointer performance feeds the same keyboard MIDI queue and recording path. Closing the panel releases its pointer notes without disabling computer input. No runtime lighting is performed. The pop-out panel and chord controls use the selected panel/button theme, including gradients, shape and text color. Microphone-derived keyboard velocity is retired; computer and pointer performance always uses velocity 0.80. Chord mode uses the existing MIDI destination and fixed 0.80 velocity without synthesis or Z/X octave shifting.",
+        "selection": "ComputerKeyboard toggle/set binds the preserved computer_midi_keyboard_toggle control. Step consumes the native GLFW held-key snapshot and sends final piano-roll audition. A successfully queued event is acknowledged; failed releases remain pending. New hooks create no visual control or alternate layout. Author revision December 8, 2026: the existing baked piano-icon button toggles the performance window and enables input when opened; no separate SHOW KEYS overlay remains. Input on/off and Piano/Chords selection live inside the window. Closing releases pointer notes while retaining computer input and the selected mode. Chord mode maps QWERTYUIO to major, ASDFGHJKL to minor, and ZXCVBNM./ to seventh, with roots Eb Bb F C G D A E B. Nominal roots are 63 58 65 60 55 62 57 64 59; seventh replaces the fifth with ten semitones. P is an additional B-major key. The unified keyboard button opens a movable nonmodal performance panel. Piano and Chords tabs select the existing sender mode. Chord roots label nine columns and qualities label three rows; buttons display their QWERTY mappings and highlight held keys. The piano reuses the authored key mesh, baked offline and arranged horizontally with keycap labels. Pointer performance feeds the same keyboard MIDI queue and recording path. Closing the panel releases its pointer notes without disabling computer input. No runtime lighting is performed. The pop-out panel and chord controls use the selected panel/button theme, including gradients, shape and text color. The 3D Ruby theme reuses immutable Panel0 and mini gem button artwork with the same AgX display conversion as the DAW; other themes retain their paint and shape. Author revision December 8: the mouse-selected QWERTY tab adds 50 distinct consecutive semitones from C2 through C#6, ascending left-to-right from the bottom typing row upward. Tab, Enter and Backspace are included; Caps Lock and modifiers are excluded. Mouse octave buttons shift within -3..3 octaves without MIDI pitch collisions. While enabled, mapped typing suppresses DAW editing, tab navigation, camera, record and comma-pause shortcuts; mouse controls and Escape remain available. Text entry, loading and modal owners continue to block MIDI. Input Off or closing this mode disables typing and releases notes; mode changes and focus loss release through the existing acknowledged MIDI queue. Microphone-derived keyboard velocity is retired; computer and pointer performance always uses velocity 0.80. Chord mode uses the existing MIDI destination and fixed 0.80 velocity without synthesis or Z/X octave shifting.",
         "implements": [
           "ComputerKeyboard",
           "Step",
@@ -1043,7 +1058,7 @@
       },
       {
         "id": "cardinal_drum_rack",
-        "description": "Present one sixteen-pad sampler and step-sequencer surface in the docked drum-rack page. Pads mode selects and auditions loaded sounds; Steps mode edits the selected sound's sixteen-step pattern. Slight extension lays pads out 1x16, normal extension 2x8, and three-quarter/full extension 4x4. Compact layouts reclaim the resolved panel's unused vertical gutters to keep pads comfortably sized; four-row placement and sizing stay unchanged. Share exact rectangles for images, labels and pointer targets; preserve pad identities across reflow and cancel an active paint stroke on layout changes. A-D select four saved pattern pages. Show offline Blender-authored milky silicone pads with eight selectable LED colors and pressed states; labels and playhead indications remain unlit display data. The old four-row bubble sequencer presentation is explicitly retired by the November 29 user request. Add pads explicitly, load WAV samples through the existing chooser, change selected-pad volume/mute/color, preview a pattern, and drag it onto its linked MIDI lane.",
+        "description": "Present one sixteen-pad sampler and step-sequencer surface in the docked drum-rack page. Pads mode selects and auditions loaded sounds; Steps mode edits the selected sound's sixteen-step pattern. Slight extension lays pads out 1x16, normal extension 2x8, and three-quarter/full extension 4x4. Author revision December 2: all three grid shapes center horizontally and vertically on the physical front facet, before page-tab and content gutters, at every panel size. Centering translates the grid and matching pointer targets without changing the established pad dimensions or spacing. Share exact rectangles for images, labels and pointer targets; preserve pad identities across reflow and cancel an active paint stroke on layout changes. A-D select four saved pattern pages. Show offline Blender-authored milky silicone pads with eight selectable LED colors and pressed states; labels and playhead indications remain unlit display data. The old four-row bubble sequencer presentation is explicitly retired by the November 29 user request. Author revision December 2: the rack is a standalone groovebox. Assigning or auditioning pads creates no timeline tracks or clips. Persist sample assignments and independent sixteen-step patterns per pad. A right-side holographic display and four arrows navigate Launcher and Sequencer pages and select the sequenced pad. Sample drops bind directly to pads. The old linked-lane pattern drag workflow is retired from the UI; legacy explicit pattern export remains readable. Author revision December 8: loading/dropping/selecting a sample pad follows its stable track/source in the waveform viewer without adding a timeline clip or leaving the sequencer. Double-click or Edit Sample opens the pad target; the Sequencer action returns to the retained selected pad, steps mode and bank. The old S/E sequencer controls are retired. The waveform viewer shows full source PCM, explicit pad/name context and nondestructive sample-accurate START/END handles. Trim/reset routes only to that pad with revision, expected track and source guards. Shared-source pads and timeline clips retain independent ranges. Timeline waveform selection remains available and clears pad ownership. No runtime optical work is added.",
         "retention": "experimental",
         "selection": "The docked drum-rack page is selected by its panel tab, explicit DrumRack entry or the DRUM RACK control. Pads and Steps are views of the same rack. Empty next-slot selection or + PAD explicitly creates a channel, up to sixteen; no sample, playback or channel is created at startup. Pattern pages A-D share the rack's sounds and retain independent steps. WebGPU uses the baked pad artwork; OpenGL/Vulkan legacy optical paths explicitly report this presentation unsupported.",
         "implements": [
@@ -1051,6 +1066,9 @@
           "Step"
         ],
         "sources": [
+          "Workstation/PadSampleEditor.rs",
+          "Workstation/BottomPanelRuntime.rs",
+          "Workstation/ClipTreatment.rs",
           "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
           "Workstation/DrumRackUi.rs",
           "Workstation/BottomPanel.rs",
@@ -1078,7 +1096,7 @@
         "id": "hands_on_workstation_tutorial",
         "description": "Language and accessibility preferences precede first-run setup and are also available in Settings > Keyboard & mouse. Initial draft localization catalogs provide core navigation and settings labels in English plus 28 requested languages; untranslated text remains English and is identified as such. Native macOS accessibility elements expose setup/settings/tutorial buttons, panel tabs, browser rows, transport and mixer controls. VoiceOver actions and Tab/Enter navigation use bounded pointer commands through the existing controllers, including slider increment/decrement. Optional spoken focus hints use available system voices and avoid speaking over VoiceOver. This does not claim complete nonvisual arrangement editing or third-party plug-in accessibility. First-run onboarding offers preset or guided custom theme creation, independently skippable right-panel preferences, and the existing hands-on audio and MIDI lessons. Preserve the current project. Skipping a lesson action does not claim it was performed or heard. Fit Timeline and Origami are taught one at a time with independent Skip/Back and looping default-Ruby Off/On examples. Origami previews panel corner sharing and saves its selected mode; input monitoring remains available in the workstation but is excluded from onboarding. Follow Playhead is excluded from onboarding. Accepting audio setup permits output playback even when microphone authorization is denied; capture stays disabled. A Play request can retry postponed or failed audio setup. Settings provides real input/output device selection, rate, buffer size, test sound and audio restart; double-clicking the unavailable-audio browser notice opens it. Device changes preserve the project and are blocked during recording. Each accepted preference is saved without discarding earlier steps. Onboarding stage choreography retracts panels for background selection, animates their reveal, activates the relevant configured panel page, and dims outside the current target with unlit overlays. Piano appearance uses the real piano renderer with a temporary read-only MIDI preview; original panel visibility, active pages and editor view are restored on exit without editing the project. Animation uses existing images and UI guides only. Theme previews reuse compatible loaded artwork, and rejected replacements retain the previous renderer and report an inline error. Author revision November 23: use frosted glass, a docked interactive custom-theme guide, live in-memory DAW appearance updates, clip-style and waveform-palette steps, and actual soundtrack-derived clip previews. Classic Minimal uses original projected front/top/left button faces for all ordinary buttons, with 10-pixel depth and pressure compression; transport retains 15-pixel depth and its original glyphs. The custom guide starts with workspace shapes before palette mixing. Save theme & continue persists and selects a uniquely named theme in the user Themes directory; final onboarding completion commits that saved panel/button/material snapshot with the chosen background parameters and piano appearance. Theme selection in Settings previews the complete saved appearance (with clean defaults for omitted fields), and Apply persists it; Cancel restores the prior appearance.  both theme galleries include these saved files. The custom guide provides continuous HSV color pickers, per-family Ruby/CandyShell/Classic Minimal/Modern Minimal/Pill styles, 2D gradients and grain/specular/gloss controls, and etched/flat/outlined text. Liquid Ink is an independent waveform style; Porcelain names its former clip carrier. The full compiled background catalog is shown together in onboarding and Settings; Plain is white studio shading without a dark camera fallback. Background selection follows theme setup: Plain is the initial choice, Passthrough is explicit, and editable custom WGSL sources include audio-input visualizations and looping file video. Continue persists selection; Skip selects Plain. Settings exposes the same library with edit, duplicate, validated reload and input pickers. Author revision: background is first; panel styles/gradients/anchors and up to four 2D colored light shapes are independent for top/bottom/left/right panels. Pill is omitted for faders and zoom/loop. Gradient endpoint colors follow the gradient enable decision. Classic Tape and white ceramic/colored-inset porcelain with an authored filled-body color are clip choices. Pinwheel has one picker entry with Modern/Classic and Show pinwheel toggles plus independent sky and hills hue sliders directly in onboarding. Red Wave, Gem, Layered Glass, Water, True Color, Mira, Oscilloscope, Aurora and Reuben expose hue sliders on the same screen. Background parameters preview live and persist on release/Continue. Classic preserves original palette/geometry; Modern retains the prior adaptation. Alternating Color is retired; saved selections fall back to Plain. The native source editor exposes visibility and independent sky/hill hue. Binary Waterfall is removed. Sound setup sits before lessons and presents all eight DAW cues independently, with On/Off, a sound audition synchronized with an unlit action animation, extensible supplied variants, audio/script import and an editable user copy. Continue commits one cue; Skip restores its previous choice. All sounds off persists the entire set muted. The onboarding music fades out before auditions. Piano appearance is a separate skippable step before sound setup, with Bubble/Gem/Classic/Modern/Candy/Pill notes and independent Plain/custom background or explicit workspace inheritance. Note edit geometry and source MIDI stay unchanged. Custom theme onboarding includes four independently saved live indicator colors: playhead laser, playhead chevron, routing hologram, and clip overview hologram. Panel and button families can independently choose silver or black brushed aluminum using persistent baked clip-material pixels without perforations or runtime optics. Panel pages have a persistent user placement map and per-panel navigation, including Browser and Properties in the standard layout with no special left-panel switcher; side-mounted mixer controls use horizontal faders/meters with shared hit and draw geometry, independent of editor pages. Waveform/capture/drum editors remain horizontal. Track handle material is an independent theme target; Thin versus Fixed square is a separate saved workstation preference with matching drawing/picking bounds and an onboarding resize demonstration. Square sides are three quarters of default lane height and do not scale with lane resizing. Dark Tech is a bundled 2D theme restored from the supplied Cardinal preset, including cyan text, black panels and a dark plain background. Settings > Keyboard & mouse > Cursor icons & trails provides the Cardinal icon catalog, custom image import, seven trail presets, width, fade, glow, colors and cursor size. Cursor changes preview on the control thread, persist separately on Apply, restore on Cancel, and release cursor hiding when the DAW closes or loses focus. The native overlay is bounded to 128 samples and never requests optical scene refreshes.",
         "retention": "experimental",
-        "selection": "First desktop DAW opening until setup is completed or skipped; Settings > Redo onboarding closes Settings and reopens the complete setup; LEARN on right-panel page two also reopens setup when the lesson is closed. Each setup page and lesson action has an explicit skip. Completed setup is recorded in the normal settings file.",
+        "selection": "Onboarding opens for each new world, including the temporary world created at app startup, unless the explicit future-new-world opt-out is checked. Completion history alone does not suppress future onboarding. Re-entering the theatre DAW or changing sessions in the same world does not restart it. Every setup page has Skip all onboarding and a persistent future-new-world opt-out checkbox, in addition to Skip this step. Skip all keeps completed choices, discards active unsaved previews, stops onboarding audio and does not launch a lesson. Normal settings saves preserve the opt-out. Settings > Redo onboarding and LEARN can still reopen setup manually, including while automatic onboarding is disabled.",
         "implements": [
           "Step",
           "Status",
@@ -1086,6 +1104,7 @@
         ],
         "sources": [
           "Workstation/Tutorial.rs",
+          "BaseSystem/LayerFive/ApplicationSystem.rs",
           "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
           "Host/AudioLibraryIntegrationTests.rs",
           "Workstation/Onboarding.rs",
@@ -1125,7 +1144,7 @@
           {
             "id": "guided_live_appearance",
             "kind": "behavior",
-            "expectation": "Custom theme controls preview real DAW colors, dimensions, clip finish and waveform colors without writing a theme file until Continue. Guide input owns its card only. Skip restores saved appearance then chooses Ruby. Settings and guide preview cards use actual soundtrack PCM and production analyzers over existing baked clip artwork. Native frosted glass composites the existing scene without optical refresh.",
+            "expectation": "Custom theme controls preview real DAW colors, dimensions, clip finish and waveform colors without writing a theme file until Continue. Theme Studio includes a bounded 16-light plan editor with linked fixture/aim movement, independent aim dragging, depth hue cues, selected-light parameters and lighting-only preset swaps embedded in saved themes. Baked shading and base ambient brightness remain independent of the projected stage-light envelope. The editor diagram is an unlit open-beam luminance approximation, excludes gobo and baked relief, and never starts optical captures. Guide input owns its card only. Skip restores saved appearance then chooses Ruby. Settings and guide preview cards use actual soundtrack PCM and production analyzers over existing baked clip artwork. Native frosted glass composites the existing scene without optical refresh.",
             "procedure": "Build the canonical application; manually compare previews to timeline clips, change each guided choice, interact outside the guide, test Back/Skip/Continue, and reopen saved settings. Verify the native frosted surfaces visually."
           }
         ]
@@ -1370,7 +1389,7 @@
           {
             "id": "review_controls_regression",
             "kind": "behavior",
-            "expectation": "Right-panel bus rows show only white routing and mute engravings; the duplicate grey default-name overlay is explicitly retired by the author. Initial and re-created buses use the same presentation. Matrix L/S/FF/R are routing choices, not row names. Quick down/up clicks draw drum steps and select mixer tracks; fader grabs select without changing stationary gain. Delete removes selected track content in one reversible revision. Shift alone leaves view unchanged, wheel transition persists after release. Plain physical-screen gaps are opaque. UI edits do not advance the paused world.",
+            "expectation": "Right-panel bus rows show only white routing and mute engravings; the duplicate grey default-name overlay is explicitly retired by the author. Initial and re-created buses use the same presentation. Matrix L/S/FF/R are routing choices, not row names. Quick down/up clicks toggle and light drum sequence steps even before a sound is loaded; the first step initializes the selected pad state without creating an empty MIDI lane. Dragging paints or erases only while the button is held. Loading a sound later preserves programmed steps, pitches and pattern bank. Quick clicks select mixer tracks; fader grabs select without changing stationary gain. Delete removes selected track content in one reversible revision. Shift alone leaves view unchanged, wheel transition persists after release. Plain physical-screen gaps are opaque. UI edits do not advance the paused world.",
             "procedure": "Run focused click_regressions, track_delete_regressions, bottom_panel and navigation tests, inspect intent, and build the macOS bundle. Inspect native right/bottom label captures and real theatre-computer/VR transitions; listening and physical interaction require separate verification."
           }
         ]
@@ -1787,7 +1806,10 @@
           "Workstation/FilePicker.rs",
           "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
           "Audio/chuck.rs",
-          "Workstation/SoundSetup.rs"
+          "Workstation/SoundSetup.rs",
+          "Audio/FeedbackSampler.rs",
+          "Render/TitleMusic.m",
+          "Workstation/OnboardingAudio.rs"
         ],
         "checks": [
           {
@@ -1795,6 +1817,12 @@
             "kind": "behavior",
             "expectation": "Each cue uses its saved script, volume and mute state. Apply persists all choices; Cancel discards edits; category reset restores defaults. Preview uses the draft choice. Custom .ck paths are allowed only for feedback compilation; environmental scripts remain root constrained.",
             "procedure": "Build with ./Build.command. In the canonical Mirror.app, choose and preview a custom sound, adjust volume and mute, verify Apply and reopen, then verify Cancel and reset. Native listening remains a manual check."
+          },
+          {
+            "id": "polyphonic_hover_feedback",
+            "kind": "behavior",
+            "expectation": "Rapid hover cues overlap from prepared samples rather than waiting for previous cues or recompiling each trigger. Both native onboarding and the shared device callback support 64 active voices; saturation replaces the oldest voice, never queues a delayed burst. Gain and mute preferences remain applied.",
+            "procedure": "Run feedback sampler overlap/voice stealing tests, actual ChucK render and callback burst regression, onboarding feedback render test and native offline AVAudioEngine overlap fixture. Build canonical app; separately check rapid pointer traversal and user sound changes in the native UI."
           }
         ]
       },
@@ -1881,6 +1909,88 @@
             "procedure": "Run generate_sample_galaxy.py --check; cargo test --offline --locked --lib sample_galaxy; node --test Platform/Browser/SampleGalaxy.test.mjs; check_sample_galaxy_renderer.py; Build.command. Inspect matched Cardinal/Wormwood captures at default and changed camera, resize, selection and transitions; run browser device separately."
           }
         ]
+      },
+      {
+        "id": "headset_simulated_backgrounds",
+        "retention": "supported",
+        "description": "Passthrough VR is a headset-only simulated 3D DAW environment. Frutiger Aero hills and a tiny island use independent sky and bubble choices. The underlying player body and collisions remain in the game world; a relative observer drives independent unlit scenery. Existing baked DAW artwork remains unchanged.",
+        "selection": "Available in the background picker only while wearing in-game VR goggles. Scene, sky and bubble choices persist in the user background parameters. Leaving the wearable session disables simulated rendering.",
+        "implements": [
+          "Resume",
+          "Step",
+          "Close"
+        ],
+        "sources": [
+          "Workstation/Background.rs",
+          "Workstation/Settings.rs",
+          "Render/VRBackground.wgsl",
+          "Render/CustomBackground.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "headset_environment_boundary",
+            "kind": "behavior",
+            "expectation": "The VR shader validates. Only VR goggles expose the choice; sky and bubble choices compose with either scene. Simulated camera changes never move the player body or replace world collision. Panels keep their baked rendering and remain visible in front of the environment.",
+            "procedure": "Run focused VR shader tests, platform parity checks and Build.command. Exercise the ordinary game goggles, select both environments, move and turn, change settings, exit and re-enter, and verify physical-world collision separately; shader checks alone do not certify native interaction."
+          }
+        ]
+      },
+      {
+        "id": "unnamed_session_independent_of_world",
+        "retention": "supported",
+        "description": "A fresh theatre DAW session has no permanent project path or project lock until explicit session Save. Saving or quitting a session cannot promote its temporary world. Opening another session keeps the active world. Unsaved session changes are confirmed when leaving the application or exiting to the title from either the computer or game view. Canceling departure clears native restart requests.",
+        "selection": "Fresh normal launch and later project changes in any world.",
+        "implements": [
+          "Run",
+          "RunEmbedded",
+          "ConfirmQuit"
+        ],
+        "sources": [
+          "Workstation/Project.rs",
+          "Worlds/mod.rs",
+          "Platform/NativeServices.rs",
+          "Render/PauseMenu.m",
+          "BaseSystem/LayerFive/ApplicationSystem.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "independent_save_and_cancel",
+            "kind": "behavior",
+            "expectation": "The session runtime detaches from scratch storage without becoming dirty solely from detachment. Saved sessions use their own lock and path. World-save promotion does not write the unnamed document. Quit cancellation retains the application and cancels its pending title restart.",
+            "procedure": "Run project, world and pause-menu tests, native build-entry tests and platform checks. Exercise save/discard/cancel and project switching through the actual application separately."
+          }
+        ]
+      },
+      {
+        "id": "clip_content_windows",
+        "description": "Stored MIDI/audio content, visible duration and repetition are independent. Retire destructive MIDI edge trimming and the requirement to enable loop merely to extend MIDI or reveal more recorded audio.",
+        "selection": "Normal timeline edges resize without changing speed. Option/Alt-drag the right edge explicitly stretches audio through the existing pitch-preserving warp DSP, or changes MIDI timing. Command/Control+Option/Alt-drag adjusts source start inside fixed boundaries. Option/Alt-right-click a clip offers editor, loop toggle, duplicate, source start and half/double stretch. Source-start menu increments are 1 ms, 10 ms, 100 ms or one second. MIDI loops and warped audio loops repeat within the visible span; content outside a MIDI window remains available. Main-timeline duplication preserves source sharing, MIDI metadata, spectral treatment and warp. CC/meter resizing retains its existing semantics. Splitting enabled loops retains its existing explicit restriction.",
+        "implements": [
+          "Step"
+        ],
+        "sources": [
+          "Workstation/ClipEditing.rs",
+          "Workstation/Document.rs",
+          "Workstation/Playback.rs",
+          "Workstation/PluginRender.rs",
+          "Workstation/DrumRack.rs",
+          "Workstation/PianoRoll.rs",
+          "Workstation/WarpTreatment.rs",
+          "Workstation/Project.rs",
+          "Workstation/Arrangement.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "clip_windows_playback_and_persistence",
+            "kind": "behavior",
+            "expectation": "Window edits preserve PCM and hidden MIDI, repeat source events consistently for builtin/hosted instruments and sampler pads, keep explicit stretching separate from revealing source, reject out-of-range edits without mutation, preserve project metadata and support one content undo per edit. Clip artwork and optical caches remain unchanged.",
+            "procedure": "Run clip_editing tests, timeline clip gesture tests, source-loop playback tests, project/piano-roll preservation tests, intent inspection, platform parity and Build.command. Native drag feel and listening remain separate."
+          }
+        ],
+        "retention": "supported"
       }
     ]
   },

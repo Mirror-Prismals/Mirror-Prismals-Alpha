@@ -270,6 +270,12 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
         }
         "PluginSurface"=>{
             if host.graphics.entity!=Some(id){return Err("plugin surface Entity is not prepared".into());}
+            // Finite screenshot diagnostics composite the same UI payload into
+            // the GPU frame; native Cocoa overlays are outside GPU readback.
+            if std::env::var("WORMWOOD_CAPTURE_LIGHTBOX").as_deref()==Ok("1") {
+                host.graphics.session.as_mut().ok_or("graphics session missing")?.portable_workstation_surface(&input["surface"]);
+                return Ok(Value::Null);
+            }
             #[cfg(test)]if host.graphics.test_driver{host.graphics.plugin_surface=input["surface"].clone();return Ok(Value::Null);}
             #[cfg(any(target_os="macos",target_os="ios",target_arch="wasm32"))] {
                 let font=host.root().join("Procedures/Fonts/AlegreyaSans-Regular.ttf");

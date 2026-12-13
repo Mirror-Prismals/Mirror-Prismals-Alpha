@@ -51,6 +51,7 @@ def stage_runtime_assets(root: Path, assets: Path):
     if not (candy_bank/'images.rgba32f').is_file() or (candy_bank/'images.rgba32f').stat().st_size != candy_bytes:
         raise ValueError('CandyShell baked image bank is missing or incomplete; restore its matching images.rgba32f before building')
     shutil.copytree(candy_bank,assets/'Art/AudioWorkstation/CandyShell/Baked')
+    shutil.copytree(root/"Art/AudioWorkstation/VuMeter",assets/"Art/AudioWorkstation/VuMeter")
     stage_drum_pads(root, assets)
     studio=Path('Art/AudioWorkstation/StudioBackdrop')
     (assets/studio).mkdir(parents=True)
@@ -58,6 +59,9 @@ def stage_runtime_assets(root: Path, assets: Path):
         shutil.copy2(root/studio/image,assets/studio/image)
     # Monthly and Cardinal presets; July retains the default red ruby artwork.
     shutil.copytree(root/'Art/AudioWorkstation/CardinalThemes',assets/'Art/AudioWorkstation/CardinalThemes',ignore=shutil.ignore_patterns('Reference'))
+    # Lighting-only rigs are shared by themes and the visual stage editor.
+    rigs=Path('Art/AudioWorkstation/LightRigs')
+    shutil.copytree(root/rigs,assets/rigs)
     cursor_path=Path('Art/AudioWorkstation/Cursors')
     shutil.copytree(root/cursor_path,assets/cursor_path)
     if not (assets/cursor_path/'trails.json').is_file() or not any((assets/cursor_path/'outline').glob('*.png')):

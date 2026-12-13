@@ -24,11 +24,7 @@ impl Drop for Engine {
 }
 impl Engine {
     pub(crate) fn new(id: &str, rate: u32) -> Result<Self, String> {
-        let package = if id == "color-distortion-midi" {
-            "color-distortion"
-        } else {
-            id
-        };
+        let package = id.strip_suffix("-midi").unwrap_or(id);
         let root = crate::modding::active_package_root(package)
             .ok_or_else(|| format!("Enable the {package} mod in this instance first"))?;
         #[cfg(target_os = "macos")]
@@ -65,7 +61,7 @@ impl Engine {
             _library: library,
         })
     }
-    fn control(&self, op: u32, input: &[u8]) -> Result<Vec<u8>, String> {
+    pub(crate) fn control(&self, op: u32, input: &[u8]) -> Result<Vec<u8>, String> {
         let mut buffer = abi::Buffer::empty();
         let ok = unsafe {
             (self.api.control)(

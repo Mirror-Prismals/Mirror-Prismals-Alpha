@@ -9,9 +9,9 @@ impl Bank {
   if manifest.len()>16384{return Err("Workflow artwork manifest too large".into());}
   let value:Value=serde_json::from_slice(&manifest).map_err(|e|e.to_string())?;
   if value["schema"]!=1{return Err("Invalid workflow artwork schema".into());}
-  let mut pixels=Vec::new();std::fs::File::open(dir.join("images.rgba8")).map_err(|e|e.to_string())?.take(8*1024*1024+1).read_to_end(&mut pixels).map_err(|e|e.to_string())?;
-  if pixels.is_empty()||pixels.len()%4!=0||pixels.len()>8*1024*1024{return Err("Invalid workflow image storage".into());}
-  let entries=value["entries"].as_array().filter(|a|a.len()==17).ok_or("Expected 17 workflow objects")?;
+  let mut pixels=Vec::new();std::fs::File::open(dir.join("images.rgba8")).map_err(|e|e.to_string())?.take(16*1024*1024+1).read_to_end(&mut pixels).map_err(|e|e.to_string())?;
+  if pixels.is_empty()||pixels.len()%4!=0||pixels.len()>16*1024*1024{return Err("Invalid workflow image storage".into());}
+  let entries=value["entries"].as_array().filter(|a|a.len()==35).ok_or("Expected 35 workflow objects")?;
   let mut images=BTreeMap::new();
   for e in entries {
    let name=e["name"].as_str().ok_or("Missing workflow name")?;
@@ -24,11 +24,15 @@ impl Bank {
   for name in ["follow","learn","loop","drum_rack","audio_rays","keyboard","input_monitoring","meters","faders","arming","theatre","headset_view","settings","load","save","origami","noise_canceling"]{if !images.contains_key(name){return Err(format!("Missing workflow image: {name}"));}}
   Ok((Self{images},pixels))
  }
+ pub fn piano(&self,index:usize)->Option<[f32;4]>{
+  let names=["timeline","draw","paint","snap","tempo","meter","tuning","scale","root","arp","direction","count","harmony","play","spectrum_source","spectrum_type","default_sound","piano_loop"];
+  self.images.get(&format!("piano_{}",names.get(index)?)).copied()
+ }
  pub fn image(&self,label:&str)->Option<[f32;4]>{
   let name=match label {
    "LEARN"=>"learn","LOOP"=>"loop","DRUM RACK"=>"drum_rack","KEYBOARD"|"PIANO"|"CHORDS"=>"keyboard",
    "LANE METERS"=>"meters","LANE FADERS"=>"faders","LANE ARMING"=>"arming",
-   "CAMERAS"|"PLAYER VIEW"=>"headset_view","SETTINGS"=>"settings","LOAD"=>"load","SAVE"=>"save","ORIGAMI"=>"origami",
+   "CAMERAS"|"PLAYER VIEW"=>"headset_view","SETTINGS"=>"settings","LOAD"=>"load","SAVE"=>"save",s if s.starts_with("ORIGAMI")=>"origami",
    s if s.starts_with("FOLLOW ")=>"follow",s if s.starts_with("RAYS ")=>"audio_rays",
    s if s.starts_with("INPUT ")=>"input_monitoring",s if s.starts_with("SPEAKERS ")=>"theatre",
    s if s.starts_with("NOISE CANCEL")=>"noise_canceling",_=>return None,

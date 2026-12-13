@@ -11,11 +11,13 @@ pub(super) struct TrackIo {
     pub physical_input_index: usize,
     pub stereo_input_pair_12: bool,
     pub use_virtual_input: bool,
+    #[serde(default)]
+    pub desktop_audio: bool,
 }
 impl TrackIo {
     pub fn new(kind: &str) -> Self {
         Self { arm_mode: 0, input_monitor_mode: if kind == "midi" {2} else {0},
-            physical_input_index: 0, stereo_input_pair_12: false, use_virtual_input: false }
+            physical_input_index: 0, stereo_input_pair_12: false, use_virtual_input: false, desktop_audio:false }
     }
     pub fn monitors_input(self) -> bool {
         self.input_monitor_mode == 2 || (self.input_monitor_mode == 1 && self.arm_mode > 0)
@@ -24,7 +26,7 @@ impl TrackIo {
     pub fn snapshot(self) -> Value {
         json!({"arm_mode":self.arm_mode,"input_monitor_mode":self.input_monitor_mode,
             "physical_input_index":self.physical_input_index,"stereo_input_pair_12":self.stereo_input_pair_12,
-            "use_virtual_input":self.use_virtual_input})
+            "desktop_audio":self.desktop_audio,"use_virtual_input":self.use_virtual_input})
     }
     pub fn from_patch(input: &Value, old: Self, kind: &str) -> Result<Self,String> {
         let mut next=old;
@@ -34,15 +36,16 @@ impl TrackIo {
         };
         next.arm_mode=mode("arm_mode",3,old.arm_mode)?;
         next.input_monitor_mode=mode("input_monitor_mode",2,old.input_monitor_mode)?;
-        for key in ["physical_input_index","stereo_input_pair_12","use_virtual_input"] {
+        for key in ["physical_input_index","stereo_input_pair_12","use_virtual_input","desktop_audio"] {
             if input.get(key).is_some() && kind!="audio" {return Err("physical input selection requires an audio track".into());}
         }
         if let Some(v)=input.get("physical_input_index") {
             next.physical_input_index=v.as_u64().filter(|n|*n<=256).ok_or("physical_input_index exceeds 256")? as usize;
         }
-        for (key,target) in [("stereo_input_pair_12",&mut next.stereo_input_pair_12),("use_virtual_input",&mut next.use_virtual_input)] {
+        for (key,target) in [("desktop_audio",&mut next.desktop_audio),("stereo_input_pair_12",&mut next.stereo_input_pair_12),("use_virtual_input",&mut next.use_virtual_input)] {
             if let Some(v)=input.get(key){*target=v.as_bool().ok_or_else(||format!("{key} must be boolean"))?;}
         }
+        if next.desktop_audio && (next.use_virtual_input || next.stereo_input_pair_12) {return Err("Desktop Audio is a separate stereo source".into());}
         if next.stereo_input_pair_12 && (next.use_virtual_input || next.physical_input_index!=0) {
             return Err("IN1+2 requires physical inputs 1/2 and cannot select VM1".into());
         }
@@ -51,15 +54,17 @@ impl TrackIo {
     pub fn cycle_input(self, physical_count:usize) -> Self {
         let count=physical_count.min(256);
         let stereo=count+1;
-        let states=count+1+usize::from(count>=2);
-        let current=if self.stereo_input_pair_12 {stereo} else {self.physical_input_index.min(count)};
+        let desktop=count+1+usize::from(count>=2);
+        let states=desktop+1;
+        let current=if self.desktop_audio {desktop} else if self.stereo_input_pair_12 {stereo} else {self.physical_input_index.min(count)};
         let next=(current+1)%states;
-        Self { physical_input_index:if count>=2&&next==stereo {0}else{next},
+        Self { physical_input_index:if next==desktop||(count>=2&&next==stereo) {0}else{next},
             stereo_input_pair_12:count>=2&&next==stereo,
-            use_virtual_input:next==count,..self }
+            use_virtual_input:next==count,desktop_audio:next==desktop,..self }
     }
     pub fn input_label(self, physical_count:usize) -> String {
-        if self.stereo_input_pair_12 && physical_count>=2 {"IN1+2".into()}
+        if self.desktop_audio {"Desktop Audio".into()}
+        else if self.stereo_input_pair_12 && physical_count>=2 {"IN1+2".into()}
         else if !self.use_virtual_input && self.physical_input_index<physical_count {format!("IN{}",self.physical_input_index+1)}
         else {"VM1".into()}
     }
@@ -137,14 +142,18 @@ pub(crate) struct Ui {
     pressed_control:Option<(String,&'static str)>,
     pending_control:Option<(String,&'static str)>,
     presentation:Value,
+    pub options_scroll:f64,
     last_context:Option<(usize,[f64;4])>,
     virtual_mic_available:bool,
+    desktop_available:bool,
+    desktop_error:Option<String>,
     theatre:Option<bool>,
     audio_rays:bool,
     pub noise_canceling_off:bool,
     panel_animations_off:bool,
     loop_enabled:bool,
     headset_view:Option<bool>,
+    origami_mode:Option<super::origami_control::Mode>,
     parameter_picker:super::cc_parameter_picker::State,
     picker_key:Option<&'static str>,
 }
@@ -155,6 +164,7 @@ impl Ui {
     pub fn set_audio_rays(&mut self,enabled:bool){self.audio_rays=enabled;}
     pub fn set_headset_view(&mut self,camera:Option<bool>){self.headset_view=camera;}
     pub fn set_theatre(&mut self,enabled:Option<bool>){self.theatre=enabled;}
+    pub fn set_origami_mode(&mut self,mode:super::origami_control::Mode){self.origami_mode=Some(mode);}
     fn controls(&self,tracks:&[Value],rect:[f64;4],physical_inputs:usize,scale:f64)->Vec<Control>{
         if self.page!=1 {return self.unscaled_controls(tracks,rect,physical_inputs);}
         let mut controls=self.unscaled_controls(tracks,rect.map(|v|v/scale),physical_inputs);
@@ -182,23 +192,28 @@ impl Ui {
                     "audio_rays" => 4, "input_monitoring" => 6,
                     "noise_canceling" => 17, "panel_animations" => 18, "theatre" => 10, "headset_view" => 11, _ => unreachable!(),
                 };
-                let cell = super::keyboard_toggle::option_rect(panel, slot);
+                let mut cell = super::keyboard_toggle::option_rect(panel, slot);
+                cell.y -= self.options_scroll;
                 control.rect = [cell.x, cell.y, cell.width, cell.height];
-                cell.y + cell.height <= rect[1] + rect[3] - if rect[2] < 276. { 138. } else { 81.6 }
+                super::keyboard_toggle::visible(panel,cell)
             });
             controls.sort_by(|a,b| a.rect[1].total_cmp(&b.rect[1]).then(a.rect[0].total_cmp(&b.rect[0])));
-            if rect[2]>=120. && rect[3]>=100. {
-                let width = (78.*1.2_f64).min(rect[2]-24.);
-                let footer = if rect[2]>=276. {
-                    [rect[0]+rect[2]-12.-width,rect[1]+rect[3]-62.4,width,43.2]
-                } else {
-                    [rect[0]+(rect[2]-width)*0.5,rect[1]+rect[3]-118.,width,43.2]
-                };
+            let mut cell=super::keyboard_toggle::option_rect(panel,20);
+            cell.y-=self.options_scroll;
+            if super::keyboard_toggle::visible(panel,cell) {
+                let footer=[cell.x,cell.y,cell.width,cell.height];
                 controls.push(Control{rect:footer,track:String::new(),key:"lane_layout",text:format!("TRACK {}",["TOP","BOTTOM","FREE"][self.lane_layout.min(2)]),active:false,arm:0,crosswalk:false});
             }
-            for (key,text) in [("settings","SETTINGS"),("load","LOAD"),("save","SAVE"),("origami","ORIGAMI")] {
-                if let Some(cell)=super::keyboard_toggle::settings_rect(panel,text) {
-                    controls.push(Control{rect:[cell.x,cell.y,cell.width,cell.height],track:String::new(),key,text:text.into(),active:false,arm:0,crosswalk:false});
+            // Settings moved to the global gear. Retaining the old synthetic
+            // control sends it through track I/O, where it has no track ID and
+            // terminates the workstation with "track I/O target disappeared".
+            for (key,text) in [("load","LOAD"),("save","SAVE"),("origami","ORIGAMI")] {
+                if let Some(mut cell)=super::keyboard_toggle::settings_rect(panel,text) {
+                    cell.y-=self.options_scroll;
+                    if !super::keyboard_toggle::visible(panel,cell){continue;}
+                    let mode=self.origami_mode;
+                    let display=if key=="origami"{mode.map_or(text,|m|m.caption())}else{text};
+                    controls.push(Control{rect:[cell.x,cell.y,cell.width,cell.height],track:String::new(),key,text:display.into(),active:key=="origami"&&mode.is_some_and(|m|m!=super::origami_control::Mode::Off),arm:0,crosswalk:false});
                 }
             }
             return controls;
@@ -209,6 +224,7 @@ impl Ui {
 
     pub fn owns_pointer(&self)->bool {self.captured||self.pending_control.is_some()||self.parameter_picker.is_open()||self.rack.selected()}
     pub fn presentation(&self)->Value {self.presentation.clone()}
+    pub fn set_desktop_status(&mut self,available:bool,error:Option<String>){self.desktop_available=available;self.desktop_error=error;}
     pub fn set_virtual_mic_available(&mut self,available:bool){self.virtual_mic_available=available;}
     pub fn input_notice(&self)->Option<&str>{self.presentation["input_notice"].as_str()}
     pub fn cancel(&mut self){self.previous_left=false;self.captured=false;self.pressed_control=None;self.pending_control=None;self.last_context=None;self.parameter_picker.close();self.rack.cancel();}
@@ -282,8 +298,7 @@ impl Ui {
         if let Some((target,key))=activation.filter(|(_,key)|!super::routing_rack::is_port(key)) {
             if let Some(control)=controls.iter().find(|c|c.track==target&&c.key==key) {
                 if matches!(key,"load"|"save") {action=Some(json!({"project_save":key=="save"}));
-                } else if key=="origami" {
-                    // Settings/Origami retain their dedicated handlers.
+                } else if key=="origami" {action=Some(json!({"origami_cycle":true}));
                 } else if key=="lane_layout" {action=Some(json!({"lane_layout_cycle":true}));
                 } else if key=="import_audio" {action=Some(json!({"import_audio_files":true}));
                 } else if key=="import_plugins" {action=Some(json!({"import_plugin_files":true}));
@@ -300,7 +315,12 @@ impl Ui {
                 } else if key=="theatre" {
                     action=Some(json!({"theatre_output":!self.theatre.unwrap_or(false)}));
                 } else {
-                let track=tracks.iter().find(|t|t["id"]==control.track).ok_or("track I/O target disappeared")?;
+                let Some(track)=tracks.iter().find(|t|t["id"]==control.track) else {
+                    // A removed track can leave a delayed click in flight.
+                    // Drop it instead of closing the entire workstation.
+                    self.present(snapshot,rect,&controls,recording,time);
+                    return Ok(action);
+                };
                 let mut patch=json!({"document_revision":snapshot["revision"],"id":control.track});
                 if matches!(track["kind"].as_str(),Some("matrix"|"mix"|"channel")) {
                     patch["bus_edit"]=json!(true);
@@ -343,10 +363,12 @@ impl Ui {
         let rack=if self.page==0 {self.rack.presentation(snapshot,rect,self.scroll,controls,self.matrix_colors)}else{Value::Null};
         let input_notice=(self.page==0&&!self.virtual_mic_available&&tracks.is_some_and(|tracks|tracks.iter().any(|t|t["kind"]=="audio"&&io(t).input_label(0)=="VM1")))
             .then_some("VM1 unavailable: no virtual microphone input");
-        self.presentation=json!({"rack":rack,"page":self.page,"input_notice":input_notice,"panel":rect,"parameter_picker":self.parameter_picker.presentation(super::cc_parameter_picker::Theme::default()),"controls":controls.iter().map(|c|json!({
+        let desktop_notice=tracks.is_some_and(|ts|ts.iter().any(|t|t["desktop_audio"]==true))&&!self.desktop_available;
+        let notice=if desktop_notice {Some(self.desktop_error.as_deref().unwrap_or("Desktop Audio: waiting for macOS capture permission / audio"))}else{input_notice};
+        self.presentation=json!({"rack":rack,"page":self.page,"input_notice":notice,"panel":rect,"parameter_picker":self.parameter_picker.presentation(super::cc_parameter_picker::Theme::default()),"controls":controls.iter().map(|c|json!({
             "rect":c.rect,"track":c.track,"key":c.key,"text":c.text,"active":c.active,"crosswalk":c.crosswalk,
-            "source_available":if c.key=="input"{Some(c.text!="VM1"||self.virtual_mic_available)}else{None},
-            "unavailable_reason":if c.key=="input"&&c.text=="VM1"&&!self.virtual_mic_available{Some("No virtual microphone input")}else{None},
+            "source_available":if c.key=="input"{Some(if c.text=="Desktop Audio"{self.desktop_available}else{c.text!="VM1"||self.virtual_mic_available})}else{None},
+            "unavailable_reason":if c.key=="input"&&c.text=="Desktop Audio"&&!self.desktop_available{Some(self.desktop_error.as_deref().unwrap_or("Desktop audio capture pending"))}else if c.key=="input"&&c.text=="VM1"&&!self.virtual_mic_available{Some("No virtual microphone input")}else{None},
             "pressed":self.pressed_control.as_ref().is_some_and(|(track,key)|track==&c.track&&*key==c.key),
             "crosswalk_palette":crosswalk_palette(c.arm,recording&&snapshot["recording"]["record_enabled_tracks"].as_array().is_some_and(|ids|ids.iter().any(|id|id==&c.track)),time)
         })).collect::<Vec<_>>()});
@@ -443,8 +465,8 @@ mod tests {
     }
     #[test] fn physical_vm_stereo_cycle_and_bus_order(){
         let mut s=TrackIo::new("audio");let mut labels=Vec::new();for _ in 0..5{labels.push(s.input_label(2));s=s.cycle_input(2);}
-        assert_eq!(labels,["IN1","IN2","VM1","IN1+2","IN1"]);
-        let s=TrackIo::new("audio").cycle_input(0);assert!(s.use_virtual_input);assert_eq!(s.input_label(0),"VM1");
+        assert_eq!(labels,["IN1","IN2","VM1","IN1+2","Desktop Audio"]);
+        let s=TrackIo::new("audio").cycle_input(0);assert!(s.desktop_audio);assert_eq!(s.input_label(0),"Desktop Audio");
         assert!(!TrackIo::new("audio").cycle_input(1).stereo_input_pair_12);
         assert_eq!(["OFF","L","S","FF","R"].map(next_bus),["L","S","FF","R","OFF"]);
     }
@@ -478,6 +500,20 @@ mod tests {
         assert_eq!(ui.update(&doc,&input,view,&motion.snapshot(),options,0,false,false,0.).unwrap(),Some(json!({"loop_toggle":true})));
         ui.page=2;ui.update(&doc,&input,view,&motion.snapshot(),options,0,false,false,0.).unwrap();
         assert!(ui.presentation()["controls"].as_array().unwrap().is_empty());
+    }
+
+    #[test] fn page_two_settings_is_not_a_track_action() {
+        let mut ui=Ui::default();ui.page=1;
+        let mut motion=super::super::panel_motion::State::default();motion.set_all_open(true);motion.advance(1.);
+        let view=Viewport{width:1600.,height:1000.,canvas_scale:1.};let options=Options::default();
+        let doc=json!({"revision":0,"tracks":[]});
+        ui.update(&doc,&Input::default(),view,&motion.snapshot(),options,0,false,false,0.).unwrap();
+        assert!(ui.presentation()["controls"].as_array().unwrap().iter().all(|c|c["key"]!="settings"));
+        // Ignore a delayed activation retained across an old layout or a
+        // document change rather than treating it as a track edit.
+        ui.pending_control=Some((String::new(),"settings"));
+        let input=Input{pointer:Some([0.,0.]),..Default::default()};
+        assert!(ui.update(&doc,&input,view,&motion.snapshot(),options,0,false,false,0.).unwrap().is_none());
     }
 
     #[test] fn release_on_same_button_activates_and_other_page_cancels(){
@@ -778,7 +814,7 @@ mod page_two_layout_tests {
             let panel = super::super::panel_layout::Rect { x:20., y:18., width, height:900. };
             let mut rects: Vec<_> = ui.controls(&[], [panel.x,panel.y,width,panel.height], 0, 1.0)
                 .into_iter().map(|c|c.rect).collect();
-            for slot in [5,7,8,9,16,super::super::keyboard_toggle::POPOUT_SLOT] {
+            for slot in [5,7,8,9,16] {
                 let r = super::super::keyboard_toggle::option_rect(panel,slot);
                 rects.push([r.x,r.y,r.width,r.height]);
             }
@@ -846,3 +882,8 @@ mod panel_animation_option_tests {
         }
     }
 }
+
+#[cfg(test)]mod desktop_tests{use super::*;
+#[test]fn desktop_audio_selection_survives_saved_state_and_legacy_defaults(){let old=TrackIo::new("audio");let io=TrackIo::from_patch(&json!({"desktop_audio":true}),old,"audio").unwrap();assert_eq!(io.input_label(2),"Desktop Audio");assert_eq!(serde_json::from_value::<TrackIo>(serde_json::to_value(io).unwrap()).unwrap(),io);
+let mut legacy=serde_json::to_value(old).unwrap();legacy.as_object_mut().unwrap().remove("desktop_audio");assert!(!serde_json::from_value::<TrackIo>(legacy).unwrap().desktop_audio);
+assert!(!io.cycle_input(2).desktop_audio);assert!(TrackIo::from_patch(&json!({"desktop_audio":true}),old,"midi").is_err());}}

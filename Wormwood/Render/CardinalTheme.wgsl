@@ -215,8 +215,43 @@ fn cardinalCrystalPixel(spec:vec4<f32>,p:vec2<i32>)->vec4<f32>{
 
 // User-authored 2D light shapes are unlit paint, independent of physical scene lighting.
 fn cardinalPanelLights(rgb:vec3f,uv:vec2f,mode:vec4f)->vec3f {
+ if(bakedSprites.rows[133156u].w>0.5){return rgb;}
  if(mode.x!=0.0||mode.y<0.0||mode.y>3.0){return rgb;}
  let base=133156u+u32(mode.y)*16u;let count=u32(bakedSprites.rows[base].x);var color=rgb;
- for(var i=0u;i<min(count,4u);i++){let pos=bakedSprites.rows[base+1u+i*3u];let light=bakedSprites.rows[base+2u+i*3u];let shape=bakedSprites.rows[base+3u+i*3u].x;let q=abs((uv-pos.xy)/max(pos.zw*0.5,vec2f(0.015)));let distance=select(length(q),max(q.x,q.y),shape>0.5);let weight=(1.0-smoothstep(0.0,1.0,distance))*light.w; color=mix(color,light.xyz,weight);}
+ for(var i=0u;i<min(count,4u);i++){
+  let pos=bakedSprites.rows[base+1u+i*3u];let light=bakedSprites.rows[base+2u+i*3u];let fixture=bakedSprites.rows[base+3u+i*3u];
+  let direction=bakedSprites.rows[base+13u+i/2u];let azimuth=direction[(i%2u)*2u];let elevation=direction[(i%2u)*2u+1u];
+  let projected=uv-pos.xy-vec2f(cos(azimuth),sin(azimuth))*cos(elevation)*0.12;
+  let p=projected/max(pos.zw*0.5,vec2f(0.015));let c=cos(fixture.y);let s=sin(fixture.y);let q=vec2f(c*p.x+s*p.y,-s*p.x+c*p.y);
+  let distance=select(length(q),max(abs(q.x),abs(q.y)),fixture.x>0.5);var mask=1.0;
+  let tile=fract(q*max(fixture.w,1.0)*0.5)-0.5;
+  if(fixture.z==1.0){mask=1.0-smoothstep(0.20,0.27,abs(tile.x));}
+  if(fixture.z==2.0){mask=1.0-smoothstep(0.20,0.27,length(tile));}
+  if(fixture.z==3.0){mask=smoothstep(0.04,0.08,abs(q.x))*smoothstep(0.04,0.08,abs(q.y));}
+  let weight=(1.0-smoothstep(0.0,1.0,distance))*light.w*mask;color=mix(color,light.xyz,weight);
+ }
  return color;
+}
+// One shared DAW-space rig. Cheap display lighting only; no runtime tracing.
+fn paintedGlobalLight(paint:vec3f,point:vec2f,uv:vec2f)->vec3f{
+ let position=vec3f(point,0.0);var illumination=vec3f(bakedSprites.rows[133156u].y);
+ // Edge normals expose grazing/back lighting while keeping fixed baked relief.
+ let edge=0.06;let tilt=vec2f(select(0.0,-0.7,uv.x<edge)+select(0.0,0.7,uv.x>1.0-edge),select(0.0,0.7,uv.y<edge)+select(0.0,-0.7,uv.y>1.0-edge));let normal=normalize(vec3f(tilt,1.0));
+ for(var i=0u;i<min(u32(bakedSprites.rows[133156u].x),16u);i++){
+  let at=133157u+i*5u;let source=bakedSprites.rows[at];let aimPoint=bakedSprites.rows[at+1u];let color=bakedSprites.rows[at+2u];let pattern=bakedSprites.rows[at+3u];
+  let axis=normalize(aimPoint.xyz-source.xyz+vec3f(0.000001));let ray=position-source.xyz;let distance=max(length(ray),0.001);let direction=ray/distance;let cone=dot(direction,axis);let outer=cos(aimPoint.w*0.5);let inner=mix(outer,1.0,color.w);
+  let beam=smoothstep(outer,inner,cone);let helper=select(vec3f(0.,0.,1.),vec3f(0.,1.,0.),abs(axis.z)>0.95);let right=normalize(cross(axis,helper));let up=cross(right,axis);let q=vec2f(dot(ray,right),dot(ray,up))/max(dot(ray,axis)*tan(aimPoint.w*0.5),0.001);let c=cos(pattern.x);let s=sin(pattern.x);let rotated=vec2f(c*q.x+s*q.y,-s*q.x+c*q.y);let tile=fract(rotated*pattern.z)-0.5;var mask=1.0;
+  // Defocus integrates the projected pattern, independently of beam feather.
+  mask=0.0;
+  for(var sy=-2;sy<=2;sy++){for(var sx=-2;sx<=2;sx++){
+   let samplePoint=rotated+vec2f(f32(sx),f32(sy))*pattern.w*0.16;
+   let cell=fract(samplePoint*pattern.z)-0.5;var value=1.0;
+   if(pattern.y==1.0){value=1.0-smoothstep(0.2,0.27,abs(cell.x));}
+   if(pattern.y==2.0){value=1.0-smoothstep(0.2,0.27,length(cell));}
+   if(pattern.y==3.0){value=smoothstep(0.03,0.07,abs(samplePoint.x))*smoothstep(0.03,0.07,abs(samplePoint.y));}
+   let wx=select(select(1.,4.,abs(sx)==1),6.,sx==0);let wy=select(select(1.,4.,abs(sy)==1),6.,sy==0);mask+=value*wx*wy/256.;
+  }}
+  illumination+=color.rgb*source.w*beam*mask*max(dot(normal,-direction),0.0)/(1.0+distance*distance);
+ }
+ return clamp(paint*illumination,vec3f(0.),vec3f(1.));
 }

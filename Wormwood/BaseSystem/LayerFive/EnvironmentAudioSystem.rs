@@ -53,6 +53,11 @@ impl DocumentAccess for crate::host::AudioPreparationTransaction<'_> {
 const VISUALIZATION_PACKETS: usize = 128;
 #[derive(Default)]
 pub(crate) struct State {
+    desktop_capture:crate::audio::desktop_audio::Capture,
+    desktop_error:Option<String>,
+    desktop_available:bool,
+    desktop_revision:Option<u64>,
+    desktop_requested:bool,
     // The outer application owner holds this proxy; its inner State never does.
     worker: Option<preparation::Worker>,
     preparation_active: bool,
@@ -525,6 +530,13 @@ impl State {
             self.pump_capture(host,false)?;
         }
         let quantum = self.render_quantum();
+        let revision=host.document_revision()?;
+        if self.desktop_revision!=Some(revision){
+            let document=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+            self.desktop_requested=document["tracks"].as_array().is_some_and(|tracks|tracks.iter().any(|t|t["desktop_audio"]==true));
+            self.desktop_revision=Some(revision);
+        }
+        let desktop_enabled=self.desktop_requested;
         let Some(transport) = self.transport.as_mut() else {
             return Ok(());
         };
@@ -585,6 +597,13 @@ impl State {
     /// No document, JSON, allocation, plugin host, or file write enters JACK.
     fn pump_capture(&mut self, host:&mut impl DocumentAccess, render:bool)->Result<(),String> {
         let quantum = self.render_quantum();
+        let revision=host.document_revision()?;
+        if self.desktop_revision!=Some(revision){
+            let document=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+            self.desktop_requested=document["tracks"].as_array().is_some_and(|tracks|tracks.iter().any(|t|t["desktop_audio"]==true));
+            self.desktop_revision=Some(revision);
+        }
+        let desktop_enabled=self.desktop_requested;
         let Some(transport)=self.transport.as_mut() else{return Ok(());};
         let reader=self.capture.as_mut().ok_or("native capture reader missing")?;
         if reader.sample_rate() as u64!=self.rate{return Err("capture rate differs from output rate".into());}
@@ -612,7 +631,9 @@ impl State {
             let physical:Vec<Vec<f32>>=(0..first.physical_count as usize).map(|ch|frames.iter().map(|f|f.physical[ch]).collect()).collect();
             self.virtual_mic_available=first.virtual_mic_available;
             let virtual_mic=first.virtual_mic_available.then(||frames.iter().map(|f|f.virtual_mic).collect::<Vec<_>>());
-            let live=json!({"physical":physical,"virtual_mic":virtual_mic});
+            let desktop=match self.desktop_capture.read(desktop_enabled,self.rate as u32,count){Ok(pcm)=>{self.desktop_error=None;pcm},Err(error)=>{self.desktop_error=Some(error);None}};
+            self.desktop_available=desktop.is_some();
+            let live=json!({"physical":physical,"virtual_mic":virtual_mic,"desktop_audio":desktop});
             let capture_end=first.device_frame+count as u64;
             let midi:Vec<Value>=self.midi_pending.iter().take_while(|e|e["capture_frame"].as_u64().unwrap_or(0)<capture_end)
                 .map(|event|{let mut event=event.clone();if event["capture_frame"].as_u64().unwrap_or(0)<first.device_frame{event["capture_frame"]=json!(first.device_frame);}event}).collect();
@@ -621,6 +642,7 @@ impl State {
                 "capture_start_frame":first.device_frame,"timeline_start_frame":first.playback_position,"frames":count,
                 "playing":first.playing,"recording":first.recording,"live_inputs":live,
                 "player_audio":[frames.iter().map(|f|f.player_audio[0]).collect::<Vec<_>>(),frames.iter().map(|f|f.player_audio[1]).collect::<Vec<_>>()],
+                "matrix_audio":(0..4).map(|channel|frames.iter().map(|f|f.matrix[channel]).collect::<Vec<_>>()).collect::<Vec<_>>(),
                 "midi_events":midi});
             if speed_capture{
                 // Nonlinear audition is retained only in real/device time;
@@ -665,7 +687,7 @@ impl State {
         let mut request=json!({"document_revision":snapshot["revision"],"sample_rate":self.rate,
             "capture_start_frame":clock,"timeline_start_frame":position,"frames":0,"playing":playing,"recording":recording,"live_inputs":null});
         let status=self.transport.as_ref().ok_or("capture transport missing")?.snapshot();
-        if playing&&status["loop_enabled"]==true{request["loop_start_frame"]=status["loop_start_frame"].clone();request["loop_end_frame"]=status["loop_end_frame"].clone();}
+        if playing&&status["loop_enabled"]==true&&status["loop_end_frame"].as_u64().is_some_and(|end|position<end){request["loop_start_frame"]=status["loop_start_frame"].clone();request["loop_end_frame"]=status["loop_end_frame"].clone();}
         host.invoke("WorkstationDataSystem.CaptureInput",request)?;
         if !playing{self.midi_pending.retain(|e|e["source"]=="preview");self.retrospective.buffer.release_keyboard(clock);}
         self.recording=recording;
@@ -939,6 +961,10 @@ impl State {
         } else if let Err(error)=self.finish_capture_close(host) {
             first.get_or_insert(error);
         }
+        self.desktop_capture=Default::default();
+        self.desktop_available=false;
+        self.desktop_error=None;
+        self.desktop_revision=None;
         self.geometry_worker=None;
         self.microphone_geometry_worker=None;
         self.microphone_geometry=None;
@@ -984,7 +1010,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
     let mut deferred_native_start = None;
     let result: Result<Value, String> = (|| match hook {
         "Status" => Ok(
-            json!({"active":state.event.is_some(),"ambient":state.ambience.snapshot(),"sample_rate":state.rate,"transport":state.playback_status(),"theatre_audio":state.theatre_audio(),"physical_input_ports":state.physical_input_ports,"virtual_mic_available":state.capture.is_some()&&state.virtual_mic_available,"virtual_microphone":host.theatre.microphone_listener(),"browser_preview":state.transport.as_ref().map(|t|state.browser_preview.status(t))}),
+            json!({"active":state.event.is_some(),"ambient":state.ambience.snapshot(),"sample_rate":state.rate,"transport":state.playback_status(),"theatre_audio":state.theatre_audio(),"physical_input_ports":state.physical_input_ports,"desktop_audio_available":state.desktop_available,"desktop_audio_error":state.desktop_error,"virtual_mic_available":state.capture.is_some()&&state.virtual_mic_available,"virtual_microphone":host.theatre.microphone_listener(),"browser_preview":state.transport.as_ref().map(|t|state.browser_preview.status(t))}),
         ),
         "PreviewAudio" => {
             let transport=state.transport.as_mut().ok_or("Audio preview requires an active audio device")?;
@@ -992,10 +1018,13 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             Ok(state.browser_preview.status(transport))
         },
         "Retrospective" => {
+            state.retrospective.inputs=state.physical_input_ports.clone();
             state.retrospective.buffer.native_dropped_frames=state.capture.as_ref().map_or(0,|r|r.dropped_frames());
             let playback=state.playback_status();
             let playhead=playback["position_frame"].as_u64().unwrap_or(0);
-            state.retrospective.command(host,input,state.rate as u32,playhead,state.recording)
+            let mut result=state.retrospective.command(host,input,state.rate as u32,playhead,state.recording)?;
+            if input["action"]=="listeners"{result["capture_error"]=json!(state.retrospective_error);result["native_dropped_frames"]=json!(state.capture.as_ref().map_or(0,|r|r.dropped_frames()));}
+            Ok(result)
         },
         "DrainCapture" => Ok(json!({"blocks":state.capture_blocks.drain(..).collect::<Vec<_>>(),
             "dropped_blocks":state.capture_observer_dropped,"native_dropped_frames":state.capture.as_ref().map_or(0,|r|r.dropped_frames())})),
@@ -1056,9 +1085,9 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 return Err("nonintegral native audio rate".into());
             }
             state.rate = rate.round() as u64;
-            // The first accepted callback must not allocate/clear the entire
-            // retrospective ring while live output waits for prepared PCM.
-            state.retrospective.buffer.prepare(state.rate as u32)?;
+            // Independent histories allocate blocks only for opted-in listeners.
+            // The old 30-second MIC/PLAYER buffer is a dormant compatibility API.
+            state.retrospective.prepare(state.rate as u32);
             #[cfg(target_os = "wasi")]
             { state.browser_queue_preview = std::env::var("WORMWOOD_BROWSER_PLUGIN_QUEUE").as_deref() == Ok("1");
                 state.browser_deep_lookahead = std::env::var("WORMWOOD_BROWSER_DEEP_LOOKAHEAD").as_deref() == Ok("1"); }
@@ -1253,7 +1282,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
         "RefreshMix" => {
             let event=state.event.clone().ok_or("environment audio not prepared")?;
             host.invoke("AudicleSystem.Resume",event)?;
-            host.invoke("ChuckConnectionSystem.RefreshMix",Value::Null)
+            host.invoke("ChuckConnectionSystem.RefreshMix",input.clone())
         },
         "Frame" => {
             let event = state

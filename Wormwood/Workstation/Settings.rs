@@ -13,13 +13,14 @@ fn theme_clip_color(value:&Value)->u32 {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
+    SystemVst,
     Bind(usize), ClearBinding(usize), DefaultBinding(usize), BindingPage(bool), ResetBindings,
-    Accessibility,Language(usize),LanguagePage(bool),Reader,Speech,
-    CursorAppearance,
-    PageMap,PageLocation(usize),PagePreset(usize),
+    Accessibility,Language(usize),LanguagePage(bool),Reader,Speech,Keyboard,FeedbackSound(usize),
+    CursorAppearance,ThemeStudio,
+    PageMap,PageLocation(usize),PagePreset(usize),PanelEnabled(usize),
     Audio,
     PianoAppearance, PianoPalette(u8), PianoStyle(usize), PianoBackground(usize), PianoBackgroundPage(usize), PianoEdit,
-    Backgrounds, BackgroundModern, BackgroundPinwheel,
+    Backgrounds, BackgroundModern, BackgroundPinwheel, VrPart(usize),
     BackgroundChoice(usize),
     BackgroundPage(usize),
     EditBackground,
@@ -72,11 +73,12 @@ impl ClipFinish {
     fn parse(s:&str)->Self {match s{"black-aluminum"=>Self::BlackAluminum,"aluminum"=>Self::Aluminum,"porcelain-bare"=>Self::PorcelainBare,"classic-tape"=>Self::ClassicTape,_=>Self::LiquidInk}}
     fn swatch(self)->[u8;3] {match self{Self::Aluminum=>[164,169,180],Self::BlackAluminum=>[40,42,48],Self::LiquidInk=>[78,48,72],Self::PorcelainBare=>[239,236,222],Self::ClassicTape=>[139,97,61]}}
 }
-pub(crate) const SOUND_CUES: [(&str, &str); 8] = [
+pub(crate) const SOUND_CUES: [(&str, &str); 9] = [
     ("cursor_click", "Cursor click"), ("keyswitch", "Keyboard clack"),
     ("panel_motion", "Panel motion"), ("button_click", "Button click"),
     ("daw_open", "Open"), ("daw_close", "Close"),
     ("daw_startup", "Startup"), ("workspace_swoosh", "Workspace swoosh"),
+    ("button_hover", "Button hover"),
 ];
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -84,17 +86,28 @@ pub(crate) struct SoundChoice { pub script: Option<String>, pub volume: u16, pub
 impl Default for SoundChoice {
     fn default() -> Self { Self { script: None, volume: 100, muted: false } }
 }
+static FEEDBACK_ON:std::sync::atomic::AtomicU16=std::sync::atomic::AtomicU16::new(0x1ff);
+pub(crate) fn onboarding_sound_on(index:usize)->bool{FEEDBACK_ON.load(std::sync::atomic::Ordering::Relaxed)&(1<<index)!=0}
+fn publish_feedback(choices:&[SoundChoice;9]){FEEDBACK_ON.store(choices.iter().enumerate().fold(0,|mask,(i,c)|mask|if !c.muted&&c.volume>0{1<<i}else{0}),std::sync::atomic::Ordering::Relaxed);}
+fn load_sound_choices(value:&Value)->[SoundChoice;9]{
+ let mut choices: [SoundChoice;9]=Default::default();
+ for (choice,value) in choices.iter_mut().zip(value.as_array().into_iter().flatten()){*choice=serde_json::from_value(value.clone()).unwrap_or_default();}
+ choices
+}
 #[derive(Default)]
 pub(crate) struct Settings {
+    studio:super::theme_studio::Editor,
     accessibility_page:bool,language_page:usize,
     pub cursor_request:u64,
     page_mapping:bool,
     pub open: bool,
     pub audio:super::audio_settings::Ui,
     sounds_page: bool,
-    sounds: [SoundChoice; 8],
-    draft_sounds: [SoundChoice; 8],
-    live_sounds:Option<[SoundChoice;8]>,
+    sound_feedback_configured:bool,
+    onboarding_feedback:Option<[SoundChoice;9]>,
+    sounds: [SoundChoice; 9],
+    draft_sounds: [SoundChoice; 9],
+    live_sounds:Option<[SoundChoice;9]>,
     sound_picker: super::file_picker::Picker,
     sound_picking: Option<usize>,
     sound_import:Option<(usize,std::sync::mpsc::Receiver<Result<PathBuf,String>>,std::sync::Arc<std::sync::atomic::AtomicBool>)>,
@@ -165,13 +178,13 @@ pub(crate) fn preferences_path() -> Option<PathBuf> {
         .map(PathBuf::from)
 .or_else(crate::native_services::settings_path)
 }
-fn save(path: &Path, rig: &Rig, passthrough: bool, placement: [bool; 2], theme:&str, waveform_clips:bool, finish:ClipFinish, waveform_palette:WaveformPalette, font_percent:u16, matrix_color_themes:&std::collections::BTreeSet<String>, bare_meter_themes:&std::collections::BTreeSet<String>, sounds:&[SoundChoice;8]) -> Result<(), String> {
+fn save(path: &Path, rig: &Rig, passthrough: bool, placement: [bool; 2], theme:&str, waveform_clips:bool, finish:ClipFinish, waveform_palette:WaveformPalette, font_percent:u16, matrix_color_themes:&std::collections::BTreeSet<String>, bare_meter_themes:&std::collections::BTreeSet<String>, sounds:&[SoundChoice;9]) -> Result<(), String> {
     let parent = path.parent().ok_or("settings path has no parent")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let mut value=json!({"font_percent":font_percent,"version":2,"lightbox":rig.value(),"passthrough":passthrough,"panel_placement":placement,"theme":theme,"spectral_clips":!waveform_clips,"clip_finish":finish.name(),"clip_finish_revision":1,"waveform_palette":waveform_palette.name(),"waveform_color_revision":2,"waveform_style_revision":1,"matrix_color_themes":matrix_color_themes,"bare_meter_themes":bare_meter_themes,"background":super::background::selected()});
     value["daw_sounds"]=serde_json::to_value(sounds).map_err(|e|e.to_string())?;
     if let Some(old)=std::fs::read(path).ok().and_then(|bytes|serde_json::from_slice::<Value>(&bytes).ok()) {
-        for key in ["onboarding_version", "onboarding_preferences", "panel_animations"] { if let Some(v)=old.get(key) {value[key]=v.clone();} }
+        for key in ["onboarding_sfx_configured", "onboarding_version", "onboarding_preferences", "onboarding_skip_new_worlds", "panel_animations"] { if let Some(v)=old.get(key) {value[key]=v.clone();} }
     }
     let color=super::cardinal_theme::load_choice(&super::cardinal_theme::root(),theme).ok().map(|t|theme_clip_color(&t.document["clip_color"])).unwrap_or(LIQUID_INK_BASE_COLOR);
     value["liquid_ink_color"]=json!(format!("#{color:06X}"));
@@ -203,9 +216,10 @@ impl Settings {
                         if value["version"] != 1 && value["version"] != 2 {
                             return Err("unsupported settings version".into());
                         }
-                        self.sounds=serde_json::from_value(value["daw_sounds"].clone()).unwrap_or_default();
+                        self.sounds=load_sound_choices(&value["daw_sounds"]);
+                        self.sound_feedback_configured=value["onboarding_sfx_configured"]==true;
                         for choice in &mut self.sounds {choice.volume=choice.volume.min(100);}
-                        self.draft_sounds=self.sounds.clone();
+                        publish_feedback(&self.sounds);self.draft_sounds=self.sounds.clone();
                         self.font_percent=value["font_percent"].as_u64().filter(|n|(100..=180).contains(n)).unwrap_or(130) as u16;self.draft_font_percent=self.font_percent;set_font_percent(self.font_percent);
                         self.waveform_palette=WaveformPalette::parse(value["waveform_palette"].as_str().unwrap_or("cardinal"));
                         // Retire the prior PCM default once; explicitly saved new choices persist.
@@ -372,21 +386,34 @@ impl Settings {
         for light in &mut rig.lights{light[5]=factor;}
         self.applied=Rig::parse(&rig.value())?;self.draft=self.applied.clone();Ok(())
     }
+    pub(crate) fn set_onboarding_sounds(&mut self,open:bool){
+        if open&&self.onboarding_feedback.is_none(){self.onboarding_feedback=Some(Default::default());}
+        if !open{self.onboarding_feedback=None;}
+        publish_feedback(self.onboarding_feedback.as_ref().unwrap_or(&self.sounds));
+    }
+    pub(crate) fn prepare_onboarding_sounds(&mut self)->Result<(),String>{self.set_onboarding_sounds(true);Ok(())}
+    pub(crate) fn toggle_feedback_sound(&mut self,index:usize)->Result<(),String>{
+        let mut effective=self.sound_choices();let c=&mut effective[index];let enable=c.muted||c.volume==0;c.muted=!enable;if enable&&c.volume==0{c.volume=100;}
+        if self.onboarding_feedback.is_some(){let mut saved=self.sounds.clone();saved[index]=effective[index].clone();self.save_sound_choices(saved)?;self.onboarding_feedback=Some(effective.clone());publish_feedback(&effective);Ok(())}
+        else{self.save_sound_choices(effective)}
+    }
+    pub(crate) fn feedback_sound_on(&self,index:usize)->bool{let c=&self.onboarding_feedback.as_ref().unwrap_or(&self.sounds)[index];!c.muted&&c.volume>0}
     pub(crate) fn sound(&self, cue:&str)->(String,f64) {
-        let choice=SOUND_CUES.iter().position(|c|c.0==cue).map(|i|&self.live_sounds.as_ref().unwrap_or(&self.sounds)[i]);
+        let choice=SOUND_CUES.iter().position(|c|c.0==cue).map(|i|&self.live_sounds.as_ref().or(self.onboarding_feedback.as_ref()).unwrap_or(&self.sounds)[i]);
         Self::sound_choice(cue,choice)
     }
-    pub(crate) fn sound_choices(&self)->[SoundChoice;8]{self.sounds.clone()}
-    pub(crate) fn preview_sound_choices(&mut self,choices:[SoundChoice;8]){self.live_sounds=Some(choices);}
+    pub(crate) fn sound_choices(&self)->[SoundChoice;9]{self.onboarding_feedback.as_ref().unwrap_or(&self.sounds).clone()}
+    pub(crate) fn preview_sound_choices(&mut self,choices:[SoundChoice;9]){self.live_sounds=Some(choices);}
     pub(crate) fn clear_sound_choices_preview(&mut self){self.live_sounds=None;}
-    pub(crate) fn save_sound_choices(&mut self,choices:[SoundChoice;8])->Result<(),String>{
+    pub(crate) fn save_sound_choices(&mut self,choices:[SoundChoice;9])->Result<(),String>{
         let path=self.path.as_ref().ok_or("Settings location is unavailable")?;
         let mut value=match std::fs::read(path){Ok(bytes)=>serde_json::from_slice::<Value>(&bytes).map_err(|e|e.to_string())?,Err(e)if e.kind()==std::io::ErrorKind::NotFound=>json!({"version":2}),Err(e)=>return Err(e.to_string())};
         if !value.is_object(){return Err("Invalid settings file".into());}
+        value["onboarding_sfx_configured"]=json!(true);
         value["daw_sounds"]=serde_json::to_value(&choices).map_err(|e|e.to_string())?;
         std::fs::create_dir_all(path.parent().ok_or("Settings directory unavailable")?).map_err(|e|e.to_string())?;
         let temp=path.with_extension(format!("sounds.{}.tmp",crate::platform_runtime::process_id()));std::fs::write(&temp,serde_json::to_vec_pretty(&value).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(temp,path).map_err(|e|e.to_string())?;
-        self.sounds=choices.clone();self.draft_sounds=choices;self.live_sounds=None;Ok(())
+        if self.onboarding_feedback.is_some(){self.onboarding_feedback=Some(choices.clone());}publish_feedback(&choices);self.sound_feedback_configured=true;self.sounds=choices.clone();self.draft_sounds=choices;self.live_sounds=None;Ok(())
     }
     fn sound_choice(cue:&str,choice:Option<&SoundChoice>)->(String,f64) {
         let script=choice.and_then(|c|c.script.clone()).unwrap_or_else(||format!("Procedures/chuck/daw/{cue}.ck"));
@@ -395,9 +422,10 @@ impl Settings {
     }
     fn cancel_sound_import(&mut self){if let Some((_,_,cancel))=self.sound_import.take(){cancel.store(true,std::sync::atomic::Ordering::Release);}}
     pub fn cancel(&mut self) {
+        self.studio.close();
         self.binding_capture=None;
         self.cancel_sound_import();self.sound_picker.close();self.sound_picking=None;self.sound_preview=None;super::piano_appearance::restore();super::track_handles::restore();super::panel_pages::restore();
-        self.draft_sounds=self.sounds.clone();
+        publish_feedback(&self.sounds);self.draft_sounds=self.sounds.clone();
         if self.open||self.live_appearance.is_some(){if let Err(e)=self.restore_preview(){self.notice=Some(e);}}
         self.open = false;
         self.audio.open=false;
@@ -421,7 +449,7 @@ impl Settings {
         self.audio.open=false;
         if self.applied_theme.is_empty(){self.applied_theme=super::cardinal_theme::label(&super::cardinal_theme::root());}
         self.open = true;
-        self.sounds_page=false;self.draft_sounds=self.sounds.clone();
+        self.sounds_page=false;publish_feedback(&self.sounds);self.draft_sounds=self.sounds.clone();
         self.draft_placement = self.panel_placement.unwrap_or([false; 2]);
         self.trash_page=false;self.trash_confirm=false;
         self.controls = false;
@@ -451,20 +479,21 @@ impl Settings {
         let y=(view.height-700.*scale)*0.5;
         let r=|a:f64,b:f64,w:f64,h:f64|[x+a*scale,y+b*scale,w*scale,h*scale];
         let mut buttons=vec![
-            (r(24.,110.,190.,44.),"Appearance".into(),Action::Page(false)),
-            (r(24.,164.,190.,44.),"Panel layout".into(),Action::Layout),
-            (r(24.,218.,190.,44.),"Audio routing".into(),Action::Routing),
-            (r(24.,272.,190.,44.),"Controls".into(),Action::Page(true)),
-            (r(24.,326.,190.,44.),"Themes".into(),Action::Themes),
-            (r(24.,380.,190.,44.),"Sample trash".into(),Action::Trash),
+            (r(24.,110. ,190.,44.),"Appearance".into(),Action::Page(false)),
+            (r(24.,156. ,190.,44.),"Panel layout".into(),Action::Layout),
+            (r(24.,202. ,190.,44.),"Audio routing".into(),Action::Routing),
+            (r(24.,248. ,190.,44.),"Controls".into(),Action::Page(true)),
+            (r(24.,294. ,190.,44.),"Themes".into(),Action::Themes),
+            (r(24.,340. ,190.,44.),"Sample trash".into(),Action::Trash),
             (r(24.,638.,190.,40.),"Back to workstation".into(),Action::Cancel),
         ];
         if cfg!(target_os="macos") {
-            buttons.push((r(24.,434.,190.,44.),"Redo onboarding".into(),Action::RedoOnboarding));
+            buttons.push((r(24.,386. ,190.,44.),"Redo onboarding".into(),Action::RedoOnboarding));
         }
-        buttons.push((r(24.,488.,190.,44.),"DAW SFX".into(),Action::Sounds));
-        buttons.push((r(24.,542.,190.,44.),"Audio device".into(),Action::Audio));
-        buttons.push((r(24.,592.,190.,36.),"Piano appearance".into(),Action::PianoAppearance));
+        buttons.push((r(24.,432. ,190.,44.),"DAW SFX".into(),Action::Sounds));
+        buttons.push((r(24.,478. ,190.,44.),"Theme Studio".into(),Action::ThemeStudio));
+        buttons.push((r(24.,524. ,190.,44.),"Audio device".into(),Action::Audio));
+        buttons.push((r(24.,570. ,190.,36.),"Piano appearance".into(),Action::PianoAppearance));
         if self.controls {
             for (i,c) in super::controls::COMMANDS.iter().enumerate().skip(self.binding_page*8).take(8) {
                 let y=116.+(i%8) as f64*45.;
@@ -482,12 +511,14 @@ impl Settings {
         if self.accessibility_page {
             let c=super::localization::config();for(i,language)in super::localization::languages().iter().enumerate().skip(self.language_page*15).take(15){let slot=i%15;buttons.push((r(254.+(slot%3)as f64*274.,124.+(slot/3)as f64*46.,264.,38.),format!("{}{}",if language["id"]==c.language{"[x] "}else{""},language["name"].as_str().unwrap_or("")),Action::Language(i)));}
             buttons.push((r(254.,368.,180.,36.),"Previous".into(),Action::LanguagePage(false)));buttons.push((r(894.,368.,180.,36.),"Next".into(),Action::LanguagePage(true)));
-            buttons.push((r(254.,428.,820.,38.),format!("Screen reader support: {}",if c.screen_reader{"On"}else{"Off"}),Action::Reader));buttons.push((r(254.,476.,820.,38.),format!("Spoken guidance: {}",if c.spoken_guidance{"On"}else{"Off"}),Action::Speech));
+            buttons.push((r(254.,410.,820.,32.),format!("Screen reader support: {}",if c.screen_reader{"On"}else{"Off"}),Action::Reader));buttons.push((r(254.,445.,820.,32.),format!("Keyboard navigation: {}",if c.keyboard_navigation{"On"}else{"Off"}),Action::Keyboard));buttons.push((r(254.,480.,820.,32.),format!("Spoken guidance: {}",if c.spoken_guidance{"On"}else{"Off"}),Action::Speech));
+            for (y,i,label) in [(515.,8,"Button hover SFX"),(550.,3,"Button press SFX")]{buttons.push((r(254.,y,820.,32.),format!("{label}: {}",if self.feedback_sound_on(i){"On"}else{"Off"}),Action::FeedbackSound(i)));}
             return Layout{rect:r(0.,0.,1100.,700.),buttons,scale};
         }
         if self.page_mapping {
             for(i,label)in ["Default pages","Mixer left","Mixer right"].iter().enumerate(){buttons.push((r(254.+i as f64*274.,112.,260.,36.),(*label).into(),Action::PagePreset(i)));}
             let c=super::panel_pages::config();
+            for e in 0..4{buttons.push((r(254.+e as f64*205.,524.,195.,40.),format!("{}: {}",super::panel_pages::EDGES[e],if c.hidden[e]{"Off"}else{"On"}),Action::PanelEnabled(e)));}
             for(i,name)in super::panel_pages::NAMES.iter().enumerate(){buttons.push((r(254.+(i%2)as f64*410.,172.+(i/2)as f64*68.,398.,52.),format!("{} → {}",name,super::panel_pages::EDGES[c.location[i]]),Action::PageLocation(i)));}
         } else if self.trash_page {
             buttons.push((r(254.,530.,340.,44.),if self.trash_confirm {"Confirm permanent deletion"}else{"Empty trash permanently"}.into(),Action::ClearTrash));
@@ -501,7 +532,7 @@ impl Settings {
             ]);
             if self.page_mapping {} else if self.sounds_page {
                 for (i,_) in SOUND_CUES.iter().enumerate() {
-                    let y=124.+i as f64*56.;let choice=&self.draft_sounds[i];
+                    let y=118.+i as f64*52.;let choice=&self.draft_sounds[i];
                     let script=choice.script.as_deref().and_then(|s|Path::new(s).file_name()).map(|s|s.to_string_lossy().into_owned()).unwrap_or_else(||"Default script".into());
                     buttons.extend([
                         (r(398.,y,154.,38.),script,Action::SoundChoose(i)),
@@ -528,7 +559,8 @@ impl Settings {
                 if page>0{buttons.push((r(254.,402.,120.,36.),"Previous".into(),Action::BackgroundPage(page-1)));}
                 if (page+1)*18<entries.len(){buttons.push((r(950.,402.,120.,36.),"Next".into(),Action::BackgroundPage(page+1)));}
                 if super::background::is_pinwheel(&self.draft_background){buttons.push((r(254.,520.,398.,38.),format!("[{}] Modern style",if self.draft_background=="pinwheel"{"x"}else{" "}),Action::BackgroundModern));buttons.push((r(666.,520.,408.,38.),format!("[{}] Show pinwheel",if super::background::parameters()[0]>0.5{"x"}else{" "}),Action::BackgroundPinwheel));}
-                if self.draft_background!="plain"&&self.draft_background!="passthrough"{for(i,(label,action))in [("Code & parameters",Action::EditBackground),("Reload shader",Action::ReloadBackground),("Duplicate",Action::CopyBackground)].into_iter().enumerate(){buttons.push((r(254.+i as f64*274.,466.,264.,38.),label.into(),action));}}
+                if self.draft_background=="passthrough-vr"{let v=super::background::parameters();for(i,text)in [format!("Environment: {}",if v[0]<0.5{"Frutiger Aero"}else{"Tiny island"}),format!("Sky: {}",["Blue day","Sunset","Deep space"][(v[1]*2.).round()as usize]),format!("Bubbles: {}",["None","Drifting","Everywhere"][(v[2]*2.).round()as usize])].into_iter().enumerate(){buttons.push((r(254.+i as f64*274.,466.,264.,38.),text,Action::VrPart(i)));}}
+                if !["plain","passthrough","passthrough-vr"].contains(&self.draft_background.as_str()){for(i,(label,action))in [("Code & parameters",Action::EditBackground),("Reload shader",Action::ReloadBackground),("Duplicate",Action::CopyBackground)].into_iter().enumerate(){buttons.push((r(254.+i as f64*274.,466.,264.,38.),label.into(),action));}}
                 if super::background::source().is_some_and(|code|code.contains("video_at(")){buttons.push((r(254.,520.,820.,38.),format!("Video: {}",super::background::video_label()),Action::BackgroundVideo));}
                 else if super::background::source().is_some_and(|code|code.contains("audio_at(")||code.contains("simulation:")){buttons.push((r(254.,520.,540.,38.),format!("Audio file: {}",super::background::audio_label()),Action::BackgroundAudio));buttons.push((r(812.,520.,258.,38.),"Use DAW output".into(),Action::BackgroundOutput));}
             } else if self.themes_page {
@@ -547,7 +579,9 @@ impl Settings {
                     if (page+1)*6<names.len(){buttons.push((r(944.,556.,130.,32.),"Next".into(),Action::ThemePage(page+1)));}
                 }
             } else if self.layout_page {
-                buttons.push((r(254.,580.,816.,36.),"Choose pages for each panel…".into(),Action::PageMap));
+                let c=super::panel_pages::config();
+                for e in 0..4{buttons.push((r(254.+e as f64*205.,110.,195.,44.),format!("{} panel: {}",super::panel_pages::EDGES[e],if c.hidden[e]{"Disabled"}else{"Enabled"}),Action::PanelEnabled(e)));}
+                buttons.push((r(254.,580.,816.,36.),"Advanced: assign individual pages…".into(),Action::PageMap));
                 for (axis,y) in [(0,170.),(1,380.)] {
                     for (value,x) in [(false,254.),(true,650.)] {
                         buttons.push((r(x,y,374.,150.),if value{"Swapped"}else{"Standard"}.into(),Action::Placement(axis,value)));
@@ -571,6 +605,7 @@ impl Settings {
 
             }
         }
+        buttons.push((r(444.,638.,376.,40.),format!("System VST scan: {}",if super::plugin_discovery::enabled(){"On"}else{"Off"}),Action::SystemVst));
         Layout {rect:r(0.,0.,1100.,700.),buttons,scale}
     }
     fn routing_rect(&self,l:&Layout)->Rect {
@@ -645,6 +680,24 @@ impl Settings {
         blocked: bool,
         focused: bool,
     ) -> bool {
+        if self.studio.open {
+            if !focused {return true;}
+            self.studio.update(input,view);
+            if self.studio.save_requested {
+                self.studio.save_requested=false;
+                let result=(||->Result<(),String>{let mut theme=super::cardinal_theme::load_choice(&super::cardinal_theme::root(),&self.applied_theme)?;
+                    theme.document["visual_layers"]=self.studio.document();
+                    if theme.document["artwork_source"].is_null(){theme.document["artwork_source"]=json!(theme.name);}
+                    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_millis();
+                    theme.document["name"]=json!(format!("My Design {stamp}"));
+                    let path=super::settings::preferences_path().and_then(|p|p.parent().map(|p|p.join("Themes").join(format!("My-Design-{stamp}.json")))).ok_or("Settings path unavailable")?;
+                    std::fs::create_dir_all(path.parent().ok_or("Missing theme directory")?).map_err(|e|e.to_string())?;
+                    if serde_json::to_vec_pretty(&theme.document).map_err(|e|e.to_string())?.len()>1024*1024{return Err("This theme exceeds 1 MiB; simplify or remove some sticker geometry before saving.".into());}
+                    theme.save_copy(&path)?;self.onboarding_theme(path.to_str().ok_or("Invalid theme path")?)?;Ok(())})();
+                match result{Ok(())=>{self.studio.close();self.open=false;},Err(e)=>self.studio.notice=Some(e)}
+            }
+            return true;
+        }
         let pressed = input.left && !self.previous_down;
         let released = !input.left && self.previous_down;
         self.previous_down = input.left;
@@ -724,11 +777,15 @@ impl Settings {
                 Some(Action::Accessibility)=>{self.accessibility_page=true;self.audio.open=false;self.controls=false;self.page_mapping=false;self.piano_page=false;self.sounds_page=false;self.trash_page=false;self.themes_page=false;self.layout_page=false;self.routing_page=false;},
                 Some(Action::Language(i))=>{if let Some(language)=super::localization::languages().get(i){if let Err(e)=super::localization::set(language["id"].as_str(),None,None,None){self.notice=Some(e);}}},
                 Some(Action::LanguagePage(next))=>{self.language_page=if next{(self.language_page+1)%super::localization::languages().len().div_ceil(15)}else{self.language_page.saturating_sub(1)};},
+                Some(Action::FeedbackSound(i))=>{if let Err(e)=self.toggle_feedback_sound(i){self.notice=Some(e);}},
+                Some(Action::Keyboard)=>{let c=super::localization::config();if let Err(e)=super::localization::set_keyboard(!c.keyboard_navigation){self.notice=Some(e);}},
                 Some(Action::Reader)=>{let c=super::localization::config();if let Err(e)=super::localization::set(None,Some(!c.screen_reader),None,None){self.notice=Some(e);}},
                 Some(Action::Speech)=>{let c=super::localization::config();if let Err(e)=super::localization::set(None,None,Some(!c.spoken_guidance),None){self.notice=Some(e);}},
+                Some(Action::ThemeStudio)=>{match super::cardinal_theme::load_choice(&super::cardinal_theme::root(),&self.applied_theme){Ok(t)=>self.studio.begin(&t.document),Err(e)=>self.notice=Some(e)}},
                 Some(Action::CursorAppearance)=>{self.cursor_request=self.cursor_request.wrapping_add(1);},
                 Some(Action::PageMap)=>self.page_mapping=true,
                 Some(Action::PageLocation(page))=>super::panel_pages::cycle(page),
+                Some(Action::PanelEnabled(edge))=>{if let Err(e)=super::panel_pages::toggle_panel(edge){self.notice=Some(e);}},
                 Some(Action::PagePreset(index))=>super::panel_pages::preset(index),
                 Some(Action::PianoAppearance)=>{self.piano_page=true;self.audio.open=false;self.background_page=false;self.sounds_page=false;self.trash_page=false;self.themes_page=false;self.controls=false;self.routing_page=false;self.layout_page=false;},
                 Some(Action::PianoPalette(action))=>super::piano_appearance::palette_action(action,input.shift),
@@ -736,8 +793,9 @@ impl Settings {
                 Some(Action::PianoBackground(i))=>{if let Some(e)=super::piano_appearance::backgrounds().get(i){if let Err(e)=super::piano_appearance::preview_background(&e.id){self.notice=Some(e);}}},
                 Some(Action::PianoBackgroundPage(i))=>self.piano_background_page=i,
                 Some(Action::PianoEdit)=>{if let Err(e)=super::background::edit(&super::piano_appearance::config().background){self.notice=Some(e);}},
+                Some(Action::SystemVst)=>{match super::plugin_discovery::set(!super::plugin_discovery::enabled()){Ok(())=>self.notice=Some(if super::plugin_discovery::enabled(){"System VST scan enabled."}else{"System VST scan disabled. Restart Mirror to remove already discovered plug-ins."}.into()),Err(e)=>self.notice=Some(e)}},
                 Some(Action::Audio)=>self.show_audio(),
-                Some(Action::AudioControl(id))=>self.audio.action(id),
+                Some(Action::AudioControl(id))=>{self.audio.action(id);if id==5 && self.audio.restart{self.cancel();}},
                 Some(Action::Sounds)=>{self.background_page=false;self.sounds_page=true;self.trash_page=false;self.themes_page=false;self.layout_page=false;self.controls=false;self.routing_page=false;self.routing.cancel();},
                 Some(Action::SoundMute(i))=>self.draft_sounds[i].muted=!self.draft_sounds[i].muted,
                 Some(Action::SoundVolume(i,delta))=>self.draft_sounds[i].volume=(self.draft_sounds[i].volume as i16+delta).clamp(0,100) as u16,
@@ -751,6 +809,7 @@ impl Settings {
                 Some(Action::BackgroundModern)=>{match super::background::modern_pinwheel(self.draft_background!="pinwheel"){Ok(id)=>self.draft_background=id,Err(e)=>self.notice=Some(e)}},
                 Some(Action::BackgroundPinwheel)=>{let mut values=super::background::parameters();values[0]=if values[0]>0.5{0.}else{1.};super::background::set_parameters(values);if let Err(e)=super::background::save_parameters(&self.draft_background){self.notice=Some(e);}},
                 Some(Action::BackgroundPage(page))=>self.background_offset=page,
+                Some(Action::VrPart(i))=>{let mut v=super::background::parameters();v[i]=if i==0{if v[i]<0.5{1.}else{0.}}else{((v[i]*2.).round()+1.)%3./2.};super::background::set_parameters(v);if let Err(e)=super::background::save_parameters("passthrough-vr"){self.notice=Some(e);}},
                 Some(Action::BackgroundChoice(i))=>{if let Some(entry)=super::background::entries().get(i){if let Err(e)=self.choose_background(&entry.id){self.notice=Some(e);}}},
                 Some(Action::BackgroundVideo)=>{if let Err(e)=super::background::choose_video(){self.notice=Some(e);}},
                 Some(Action::BackgroundAudio)=>{if let Err(e)=super::background::choose_audio(){self.notice=Some(e);}},
@@ -813,7 +872,7 @@ impl Settings {
                     match result {
                         Ok(()) => {
                             if let Err(e)=super::cardinal_theme::select(&super::cardinal_theme::root(),&self.draft_theme){self.notice=Some(e);return true;}
-                            self.sounds=self.draft_sounds.clone();
+                            self.sounds=self.draft_sounds.clone();publish_feedback(&self.sounds);
                             self.font_percent=self.draft_font_percent;
                             self.waveform_clips=self.draft_waveform_clips;
                             self.finish=self.draft_finish;
@@ -838,6 +897,7 @@ impl Settings {
         if !self.open {
             return Value::Null;
         }
+        if self.studio.open{return self.studio.surface(view);}
         if self.sound_picker.open {return self.sound_picker.surface(view);}
         let l = self.layout(view);
         let s = l.scale;
@@ -855,14 +915,14 @@ impl Settings {
         labels.push(label(r(24.,30.,200.,40.),"DAW Settings",24.*s,false));
         let title=if self.accessibility_page{"Language & accessibility"}else if self.page_mapping{"Panel pages"}else if self.audio.open{"Audio device"}else if self.sounds_page{"DAW SFX"}else if self.trash_page{"Sample trash"}else if self.themes_page{"Themes"}else if self.routing_page{"Audio routing"}else if self.controls{"Controls"}else if self.layout_page{"Panel layout"}else{"Appearance"};
         labels.push(label(r(254.,32.,if self.themes_page{182.}else{800.},36.),title,25.*s,false));
-        let hint=if self.piano_page{"Piano note styles and backgrounds are independent of the arrangement. Preview, then Apply to keep them."}else if self.background_page{"Choose a background. Edit shader opens your editable copy; save it, then Reload shader. Apply keeps your choice."}else if self.audio.open{"Choose devices, then Apply & restart audio. Playback does not require an input."}else if self.sounds_page{"Choose a ChucK sound script, set volume or mute, and preview. Apply to keep changes."}else if self.trash_page{"Removed samples stay here until you explicitly empty the trash. No automatic deletion."}else if self.routing_page{"Routing changes take effect immediately. Use content Undo to restore a route."}else if self.controls{"Click a command, then press a shortcut. Changes and resets save immediately."}else{"Preview your choices, then Apply & return to keep them."};
+        let hint=if self.piano_page{"Piano note styles and backgrounds are independent of the arrangement. Preview, then Apply to keep them."}else if self.background_page{"Choose a background. Edit shader opens your editable copy; save it, then Reload shader. Apply keeps your choice."}else if self.audio.open{"Choose your input and output, then select Apply devices & return."}else if self.sounds_page{"Choose a ChucK sound script, set volume or mute, and preview. Apply to keep changes."}else if self.trash_page{"Removed samples stay here until you explicitly empty the trash. No automatic deletion."}else if self.routing_page{"Routing changes take effect immediately. Use content Undo to restore a route."}else if self.controls{"Click a command, then press a shortcut. Changes and resets save immediately."}else{"Preview your choices, then Apply & return to keep them."};
         labels.push(label(r(254.,78.,820.,28.),hint,13.*s,false));
         if self.page_mapping {labels.push(label(r(254.,536.,816.,55.),"Click a page to cycle its destination. Use the panel tabs to open it. Waveforms, capture and drum editors stay horizontal.",13.*s,false));}
         else if self.audio.open {
             for (rect,text) in self.audio.labels(){labels.push(label(r(rect[0],rect[1],rect[2],rect[3]),&text,14.*s,false));}
         } else if self.sounds_page {
             for (i,(_,name)) in SOUND_CUES.iter().enumerate() {
-                let y=124.+i as f64*56.;
+                let y=118.+i as f64*52.;
                 labels.push(label(r(254.,y,138.,38.),name,14.*s,false));
                 labels.push(label(r(814.,y,60.,38.),&format!("{}%",self.draft_sounds[i].volume),13.*s,true));
             }
@@ -874,8 +934,8 @@ impl Settings {
         } else if self.routing_page {
             self.routing.draw(self.routing_rect(&l),s,pointer,&mut faces,&mut labels);
         } else if self.accessibility_page {
-            labels.push(label(r(254.,536.,820.,36.),"Some text is still in English.",16.*s,false));
-            labels.push(label(r(254.,574.,820.,36.),"Tab moves between controls. Enter activates. VoiceOver reads controls and values.",14.*s,false));
+            labels.push(label(r(254.,586.,820.,24.),"Some text is still in English.",16.*s,false));
+            labels.push(label(r(254.,610.,820.,24.),"Control-Tab navigates when Keyboard navigation is on. Point at controls for spoken labels.",14.*s,false));
         } else if self.controls {
             if self.notice.is_none(){labels.push(label(r(254.,532.,820.,30.),"Musical typing, Enter/Tab, arrows and world navigation keep their mappings.",13.*s,false));}
         } else if self.piano_page {
@@ -972,6 +1032,27 @@ fn palette_color(p:WaveformPalette,i:usize)->[u8;3] {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hover_sfx_migrates_old_eight_cues_without_changing_them(){
+        let old=serde_json::json!((0..8).map(|i|serde_json::json!({"volume":i*10,"muted":true,"script":null})).collect::<Vec<_>>());
+        let choices=super::load_sound_choices(&old);
+        assert_eq!(choices.len(),9);assert!(choices[..8].iter().all(|c|c.muted));
+        assert_eq!(choices[7].volume,70);assert!(!choices[8].muted);assert_eq!(choices[8].volume,100);
+    }
+    #[test]
+    fn onboarding_sfx_isolated_from_daw_mutes_until_guide_closes(){
+        let folder=std::env::temp_dir().join(format!("mirror-onboarding-sfx-{}",std::process::id()));
+        let mut settings=super::Settings::default();settings.path=Some(folder.join("settings.json"));
+        settings.sounds[3].muted=true;settings.sounds[8].volume=0;
+        settings.prepare_onboarding_sounds().unwrap();assert!(settings.feedback_sound_on(3));assert!(settings.feedback_sound_on(8));
+        settings.toggle_feedback_sound(3).unwrap();settings.prepare_onboarding_sounds().unwrap();assert!(!settings.feedback_sound_on(3));
+        let saved:serde_json::Value=serde_json::from_slice(&std::fs::read(settings.path.as_ref().unwrap()).unwrap()).unwrap();
+        assert_eq!(saved["onboarding_sfx_configured"],true);assert_eq!(saved["daw_sounds"][3]["muted"],true);
+        settings.sounds[8].muted=true;settings.sounds[8].volume=0;assert!(settings.sound("button_hover").1>0.);
+        settings.set_onboarding_sounds(false);assert_eq!(settings.sound("button_hover").1,0.);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     use super::*;
     fn view() -> Viewport {
         Viewport {
@@ -1326,6 +1407,13 @@ mod tests {
         final_settings.cancel();assert!(final_settings.meter_housing());
         let saved:Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["bare_meter_themes"],json!(["July"]));
+    }
+    #[test]
+    fn onboarding_opt_out_survives_normal_settings_save(){
+        let path=std::env::temp_dir().join(format!("mirror-onboarding-opt-out-{}.json",crate::platform_runtime::process_id()));
+        std::fs::write(&path,serde_json::to_vec(&json!({"version":2,"onboarding_version":1,"onboarding_skip_new_worlds":true})).unwrap()).unwrap();
+        save(&path,&Rig::default(),false,[false;2],"July",false,ClipFinish::default(),WaveformPalette::default(),130,&Default::default(),&Default::default(),&Default::default()).unwrap();
+        let value:Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();assert_eq!(value["onboarding_skip_new_worlds"],true);assert_eq!(value["onboarding_version"],1);std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn panel_animation_preference_preserves_other_fields_and_survives_settings_save() {

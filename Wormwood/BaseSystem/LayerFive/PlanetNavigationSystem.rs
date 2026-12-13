@@ -162,6 +162,7 @@ impl State {
         else if let Some(selected)=selection {self.show_sound_speakers=selected;}
         self.show_sound_speakers
     }
+    pub(crate) fn save_position(&self,path:&std::path::Path)->Result<(),String>{let position=self.chair_seat.map_or(self.player.position,|(exit,_)|exit);player_save::Pose{position,forward:self.player.forward,at_computer:self.chair_seat.is_some()}.write(path)}
     pub(crate) fn view(&self)->&Value {&self.view}
     pub(crate) fn observer_needs_step(&self)->bool {dot(self.player.velocity,self.player.velocity)>1e-8 || (!self.player.grounded && !self.player.flying)}
     #[cfg(test)] pub(crate) fn place_portal_test_source(&mut self,p:V){self.player.place_spawn(p,[0.,0.,-1.]);self.portal_ready=true;}

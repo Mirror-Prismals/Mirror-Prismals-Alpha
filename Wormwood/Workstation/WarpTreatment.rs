@@ -85,7 +85,7 @@ fn initial(state:&State,id:&str)->Result<Entry,String>{
 }
 pub(super) fn edit(state:&mut State,hook:&str,input:&Value)->Result<(),String>{
  let id=input["id"].as_str().ok_or("audio clip id required")?;let mut entry=state.warp.entries.get(id).cloned().map(Ok).unwrap_or_else(||initial(state,id))?;
- if hook=="SetClipWarp"&&input["enabled"]==true&&state.clips.get(id).or_else(||state.audio_playlists.clip(id)).is_some_and(|c|c.loop_range.is_some()){return Err("Disable clip loop before enabling warp".into());}
+
  let (_,start,offset,duration,source)=data(state,id)?;let rate=source.sample_rate;
  // Freeze the audible legacy timing before adopting a clip-owned grid.
  if !entry.local && hook=="SetWarpMap"{
@@ -121,6 +121,7 @@ pub(super) fn edit(state:&mut State,hook:&str,input:&Value)->Result<(),String>{
  if retained+entry.map.markers().len()>65_536{return Err("document warp marker capacity reached".into())}
  // Retain the last completed render for auditioning while this edit prepares.
  entry.failed=None;
+ if hook=="SetClipWarp" {let old=state.clips[id].content.clone();if let Content::Audio{duration:previous,..}=old{let factor=duration/previous;let clip=state.clips.get_mut(id).unwrap();if let Some(r)=&mut clip.loop_range{r[0]*=factor;r[1]*=factor;}if let Some(w)=&mut clip.window{w.offset*=factor;}}}
  if let Content::Audio{duration:d,..}=&mut state.clips.get_mut(id).unwrap().content{*d=duration;}
  state.warp.entries.insert(id.into(),entry);Ok(())
 }
@@ -255,4 +256,26 @@ pub(super) fn validate_project(state:&State)->Result<(),String>{
         plan(state,id)?;
     }
     Ok(())
+}
+
+// Clip-edge edits retain the map and its original source anchors.
+pub(super) fn validate_resize(state:&State,id:&str,removed:f64,length:f64)->Result<f64,String>{
+ let(_,start,offset,_,source)=data(state,id)?;let entry=state.warp.entries.get(id).ok_or("missing warp map")?;let c=entry_clock(state,id,source.sample_rate)?;
+ let first=map_local(c.as_ref(),&entry.map,start,offset,source.sample_rate,removed)?;let end=map_local(c.as_ref(),&entry.map,start,offset,source.sample_rate,removed+length)?;
+ let limit=(source.samples.len()/source.channels)as f64;if first<0.||end>limit+1e-6||end-first<1.{return Err("warped edge exceeds recording; use stretch to change its speed".into())}Ok(first/source.sample_rate as f64)
+}
+pub(super) fn shift_source(state:&mut State,id:&str,delta:f64)->Result<(),String>{
+ let(_,_,_,_,source)=data(state,id)?;let shift=delta*source.sample_rate as f64;let limit=(source.samples.len()/source.channels)as f64;
+ let mut e=state.warp.entries.get(id).ok_or("missing warp map")?.clone();let mut markers=e.map.markers().to_vec();for m in &mut markers{m.source+=shift;if m.source<0.||m.source>limit{return Err("source start moves warp anchors outside recording".into())}}
+ e.map.replace(markers)?;e.beat_one_source+=shift;e.cache=None;e.failed=None;state.warp.entries.insert(id.into(),e);Ok(())
+}
+pub(super) fn stretch(state:&mut State,id:&str,duration:f64)->Result<(),String>{
+ let clip=state.clips.get(id).ok_or("unknown audio clip")?.clone();let factor=duration/clip.duration();let mut e=state.warp.entries.get(id).cloned().map(Ok).unwrap_or_else(||initial(state,id))?;
+ let(_,start,offset,raw_duration,source)=data(state,id)?;let rate=source.sample_rate as f64;let c=if e.local{Arc::new(LocalClock)as Arc<dyn Clock>}else{clock(state,source.sample_rate)?};let base=c.seconds_to_beat(start)?;let origin=e.map.beat_at_source(offset*rate);
+ let mut markers=e.map.markers().to_vec();for m in &mut markers{m.beat=(c.beat_to_seconds(base+m.beat-origin)?-start)*factor;}
+ let values=(raw_duration*factor*rate*2.).ceil();if !values.is_finite()||values>MAX_VALUES as f64{return Err("stretched audio exceeds warp render capacity".into())}
+ let pitch=2f64.powf(e.map.transpose_semitones/12.);for p in markers.windows(2){let ratio=(p[1].source-p[0].source)/((p[1].beat-p[0].beat)*rate)/pitch;if !(0.25..=4.).contains(&ratio){return Err("stretch exceeds supported 1:4 to 4:1 range".into())}}
+ e.map.replace(markers)?;e.map.enabled=true;e.local=true;e.cache=None;e.failed=None;
+ let mut next=clip;if let super::document::Content::Audio{duration,..}=&mut next.content{*duration=raw_duration*factor;}if let Some(w)=&mut next.window{w.offset*=factor;w.duration=duration;}if let Some(r)=&mut next.loop_range{r[0]*=factor;r[1]*=factor;}
+ state.warp.entries.insert(id.into(),e);state.clips.insert(id.into(),next);Ok(())
 }

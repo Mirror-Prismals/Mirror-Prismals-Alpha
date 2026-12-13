@@ -51,7 +51,7 @@ impl WorkstationKeys {
     fn record(&mut self,key:c_int,action:c_int,mods:c_int) {
         if self.pause_active {
             if action!=0 && self.pause_events.len()<32 {
-                let key=match key{256=>Some("escape"),44=>Some("comma"),265=>Some("up"),264=>Some("down"),263=>Some("left"),262=>Some("right"),257=>Some("enter"),32=>Some("space"),259=>Some("backspace"),_=>None};
+                let key=match key{256=>Some("escape"),44=>Some("comma"),265=>Some("up"),264=>Some("down"),263=>Some("left"),262=>Some("right"),257=>Some("enter"),32=>Some("space"),259=>Some("backspace"),340=>Some("left_shift"),344=>Some("right_shift"),341=>Some("left_ctrl"),345=>Some("right_ctrl"),342=>Some("left_alt"),346=>Some("right_alt"),343=>Some("left_super"),347=>Some("right_super"),_=>None};
                 if let Some(key)=key{self.pause_events.push_back(crate::pause_menu::Input::Key{key:key.into(),modified:mods&15!=0,repeat:action==2});}
             }
             return;
@@ -681,6 +681,7 @@ impl Window {
             for command in self.pause_model.take_services(){if !ww_pause_service(command.id,command.fraction){self.pause_model.service_failed();}}
             services=self.pause_services()?;
         }
+        if let Some(notice)=crate::worlds::take_save_notice(){self.pause_model.set_notice(notice);}
         let frame=serde_json::to_string(&self.pause_model.frame([w,h],&services)).map_err(|e|e.to_string())?;
         let frame=CString::new(frame).map_err(|e|e.to_string())?;
         if !ww_pause_present(cocoa,true,frame.as_ptr()){return Err("Could not present shared pause menu".into());}
@@ -763,8 +764,7 @@ impl Window {
         }
         self.captured = capture;
         self.cursor = [x, y];
-        let mut movement = [87, 83, 65, 68, 32, 340].map(|k| focused && key(self.handle, k) == 1);
-        movement[5] |= focused && key(self.handle, 344) == 1;
+        let (movement,boost)=crate::workstation::controls::game_movement(|code|focused&&key(self.handle,code)==1);
         let select = focused && mouse(self.handle, 0) == 1;
         // Option/Alt + left drag exposes the same independent reach/twist axes
         // as the two-contact touch gesture; ordinary drag stays height/lateral.
@@ -802,7 +802,7 @@ impl Window {
             }
             keys.safety.panels([265,264,263,262].map(|k|focused&&key(self.handle,k)==1))};
         let mut input =
-            serde_json::json!({"workstation":{"panels":panel_keys,"all":focused&&key(self.handle,32)==1,"expand":focused&&(key(self.handle,342)==1||key(self.handle,346)==1),"overview":focused&&workstation_overview(key(self.handle,340)==1||key(self.handle,344)==1,key(self.handle,341)==1||key(self.handle,345)==1||key(self.handle,343)==1||key(self.handle,347)==1)},"tools":{"slot":(0..4).find(|i|focused&&key(self.handle,49+*i)==1),"work":select,"pour":focused&&mouse(self.handle,1)==1},"cheat_keys":[focused&&key(self.handle,297)==1,focused&&key(self.handle,298)==1,focused&&key(self.handle,299)==1],"water_edit":water_edit,"sit":focused&&key(self.handle,90)==1,"park_gate":focused&&key(self.handle,79)==1,"move":movement,"look":look,"pointer_look":pointer_look,"reset":focused&&key(self.handle,82)==1,"pause":focused&&key(self.handle,80)==1,"step":focused&&key(self.handle,78)==1,"dig":focused&&(key(self.handle,69)==1||key(self.handle,71)==1||(self.pointer_mode==Some(false)&&select)),"tool_input":{"held":select,"rotate":focused&&mouse(self.handle,1)==1,"drop":focused&&key(self.handle,71)==1,"delta":tool_delta,"twist":tool_twist,"reach":tool_reach},"select":select,"focused":focused,"quit":quit,"boost":focused&&key(self.handle,341)==1});
+            serde_json::json!({"workstation":{"panels":panel_keys,"all":focused&&key(self.handle,32)==1,"expand":focused&&(key(self.handle,342)==1||key(self.handle,346)==1),"overview":focused&&workstation_overview(key(self.handle,340)==1||key(self.handle,344)==1,key(self.handle,341)==1||key(self.handle,345)==1||key(self.handle,343)==1||key(self.handle,347)==1)},"tools":{"slot":(0..4).find(|i|focused&&key(self.handle,49+*i)==1),"work":select,"pour":focused&&mouse(self.handle,1)==1},"cheat_keys":[focused&&key(self.handle,297)==1,focused&&key(self.handle,298)==1,focused&&key(self.handle,299)==1],"water_edit":water_edit,"sit":focused&&key(self.handle,90)==1,"park_gate":focused&&key(self.handle,79)==1,"move":movement,"look":look,"pointer_look":pointer_look,"reset":focused&&key(self.handle,82)==1,"pause":focused&&key(self.handle,80)==1,"step":focused&&key(self.handle,78)==1,"dig":focused&&(key(self.handle,69)==1||key(self.handle,71)==1||(self.pointer_mode==Some(false)&&select)),"tool_input":{"held":select,"rotate":focused&&mouse(self.handle,1)==1,"drop":focused&&key(self.handle,71)==1,"delta":tool_delta,"twist":tool_twist,"reach":tool_reach},"select":select,"focused":focused,"quit":quit,"boost":boost});
         input["workstation"]["pause_pressed"]=serde_json::json!(self.workstation_keys.borrow_mut().safety.pause(
             focused && key(self.handle,44)==1 && [340,344,341,345,342,346,343,347].into_iter().all(|k|key(self.handle,k)!=1)));
         input["pause_menu"]=pause_menu;
@@ -833,7 +833,7 @@ impl Window {
         let midi_cancelled=std::mem::take(&mut self.workstation_keys.borrow_mut().midi_cancelled);
         input["workstation"]["editor"]=serde_json::json!({
             "security_camera":{"cycle":held(67),"cycle_pressed":std::mem::take(&mut self.workstation_keys.borrow_mut().camera_press),"next_camera":held(86),"next_camera_pressed":std::mem::take(&mut self.workstation_keys.borrow_mut().next_camera_press),"pan":[held(65),held(68),held(87),held(83)]},
-            "sfx_key_press":std::mem::take(&mut self.workstation_keys.borrow_mut().sfx_key_press),"focused":focused,"computer_midi":{"keys":crate::workstation::midi_keyboard::KEY_MAP.map(|(key,_)|held(key)),"chords":crate::workstation::midi_keyboard::CHORD_KEYS.map(held),"octave":[held(90),held(88)],"cancelled":midi_cancelled},"transport_toggle_pressed":transport_toggle_pressed,"transport_toggle_timeline_pressed":transport_toggle_timeline_pressed,"transport_pointer_events":transport_events,"transport_pointer_cancelled":transport_pointer_cancelled,
+            "sfx_key_press":std::mem::take(&mut self.workstation_keys.borrow_mut().sfx_key_press),"focused":focused,"computer_midi":{"full":crate::workstation::midi_keyboard::FULL_KEYS.map(held).to_vec(),"keys":crate::workstation::midi_keyboard::KEY_MAP.map(|(key,_)|held(key)),"chords":crate::workstation::midi_keyboard::CHORD_KEYS.map(held),"octave":[held(90),held(88)],"cancelled":midi_cancelled},"transport_toggle_pressed":transport_toggle_pressed,"transport_toggle_timeline_pressed":transport_toggle_timeline_pressed,"transport_pointer_events":transport_events,"transport_pointer_cancelled":transport_pointer_cancelled,
             "pointer":if focused {serde_json::json!([x,y])}else{serde_json::Value::Null},
             "left":select,"right":focused&&mouse(self.handle,1)==1,
             "wheel":if focused {wheel}else{[0.;2]},

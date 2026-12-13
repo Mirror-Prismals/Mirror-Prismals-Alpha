@@ -128,7 +128,10 @@ def main():
     items = inventory()
     path = HERE/"legacy-gates.json"
     if args.report: write_report(items,args.report)
-    new = additions(items,json.loads(path.read_text()))
+    ledger=json.loads(path.read_text())
+    reviewed=HERE/"reviewed-service-gates.json"
+    if reviewed.exists(): ledger["gates"].extend(json.loads(reviewed.read_text())["gates"])
+    new = additions(items,ledger)
     if new:
         for (p,k,e),n in sorted(new.items()): print(f"UNREVIEWED +{n}: {p}: {k} {e}")
         raise SystemExit("Platform gates increased. Review the shared behavior/service boundary and update individual ledger entries with justification.")

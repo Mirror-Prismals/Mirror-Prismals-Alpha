@@ -103,6 +103,19 @@ impl Kit {
         view: Viewport,
         value: &Value,
     ) -> Result<(), String> {
+        self.append_lanes_in_opening(rows, view, value, [0., view.width])
+    }
+
+    /// Keep the independently rendered lane lights inside the visible space
+    /// between the moving side panels. The timeline can span the full window
+    /// while unfitted, so its own canvas bounds are not a safe horizontal clip.
+    pub(crate) fn append_lanes_in_opening(
+        &self,
+        rows: &mut [[f32; 4]],
+        view: Viewport,
+        value: &Value,
+        opening: [f64; 2],
+    ) -> Result<(), String> {
         if rows.len() < LANE_POSE_BASE + MAX_LANES * 2 {
             return Err("input monitors need complete frame storage".into());
         }
@@ -138,8 +151,12 @@ impl Kit {
                 .ok_or("invalid monitor track scroll")?;
             if width > arrangement::body_offset() + arrangement::MONITOR_GUTTER_WIDTH
                 && height > arrangement::RULER_HEIGHT
+                && opening.iter().all(|x| x.is_finite())
+                && opening[1] > opening[0]
             {
                 let mpp = 1.3 / view.height;
+                let opening_left = (opening[0] - view.width * 0.5) * mpp;
+                let opening_right = (opening[1] - view.width * 0.5) * mpp;
                 let visible=arrangement::lane_count(tracks,scroll,height-arrangement::RULER_HEIGHT);
                 let mut lo = [f64::INFINITY; 3];
                 let mut hi = [f64::NEG_INFINITY; 3];
@@ -151,10 +168,18 @@ impl Kit {
                     let lane_height=arrangement::lane_height(track);
                     let s=signal_scale(lane_height);let scale=s*mpp/0.0005;
                     let x=left+width-super::timeline_controls::reserve(super::timeline_controls::flags(value))-arrangement::MONITOR_GUTTER_WIDTH*0.5+10.*s;
+                    let center_x=(x-view.width*0.5)*mpp;
+                    // This is retained 3D geometry in a group drawn above the
+                    // panels. Drop a lamp whose authored mesh would cross the
+                    // aperture boundary rather than letting it paint over UI.
+                    if center_x+self.min[0]*scale < opening_left
+                        || center_x+self.max[0]*scale > opening_right {
+                        continue;
+                    }
                     let y=top+arrangement::RULER_HEIGHT+arrangement::lane_top(tracks,scroll,index)+lane_height*0.5+4.*s;
                     let at = count * 2;
                     packed[at] = [
-                        ((x - view.width * 0.5) * mpp) as f32,
+                        center_x as f32,
                         ((view.height * 0.5 - y) * mpp) as f32,
                         (-self.min[2] * scale + 0.0005) as f32,
                         scale as f32,

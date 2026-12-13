@@ -12,6 +12,56 @@ use std::{
 const MANIFEST: &str = "world.json";
 const HOME_SESSION: &str = "session.wormwood";
 
+static SAVE_NOTICE:std::sync::Mutex<Option<String>>=std::sync::Mutex::new(None);
+pub(crate) fn take_save_notice()->Option<String>{SAVE_NOTICE.lock().unwrap().take()}
+pub(crate) fn save_notice(text:String){*SAVE_NOTICE.lock().unwrap()=Some(text);}
+
+/// Runtime state may use scratch files, but never appears in the saved catalog.
+/// The guard owns only the uniquely created scratch directory, even after Save.
+pub(crate) struct TemporaryWorld { directory:PathBuf }
+impl TemporaryWorld {
+    pub(crate) fn new()->Result<Self,String>{
+        let directory=std::env::temp_dir().join(format!("mirror-unsaved-{}",id()?));
+        fs::create_dir(&directory).map_err(|e|e.to_string())?;
+        let scratch=Self{directory};
+        project::create_world_session(&scratch.directory.join(HOME_SESSION))?;
+        write_world(&scratch.directory,&World{version:1,name:"Untitled World".into(),kind:Kind::Theatre,active_session:None})?;
+        Ok(scratch)
+    }
+    pub(crate) fn launch(&self)->WorldLaunch{WorldLaunch{name:"Untitled World".into(),daw_only:false,start_at_computer:true,project:self.directory.join(HOME_SESSION),world_dir:self.directory.clone(),ephemeral:true}}
+}
+impl Drop for TemporaryWorld{fn drop(&mut self){let _=fs::remove_dir_all(&self.directory);}}
+
+fn copy_world(from:&Path,to:&Path)->Result<(),String>{
+    fs::create_dir_all(to).map_err(|e|e.to_string())?;
+    for item in fs::read_dir(from).map_err(|e|e.to_string())?{
+        let item=item.map_err(|e|e.to_string())?;let name=item.file_name();
+        if name.to_string_lossy().ends_with(".lock"){continue;}
+        let kind=item.file_type().map_err(|e|e.to_string())?;
+        if kind.is_symlink(){return Err("A world save cannot contain symbolic links".into());}
+        if kind.is_dir(){copy_world(&item.path(),&to.join(name))?;}else if kind.is_file(){let path=to.join(name);fs::copy(item.path(),&path).map_err(|e|e.to_string())?;fs::File::open(path).and_then(|f|f.sync_all()).map_err(|e|e.to_string())?;}
+    }crate::platform_runtime::sync_parent_directory(to).map_err(|e|e.to_string())
+}
+
+pub(crate) fn preserve(world:&WorldLaunch,instance:&Path,session:Option<&Path>)->Result<(WorldLaunch,Option<fs::File>),String>{
+    if !world.ephemeral {if let Some(path)=session{world.remember_project(path)?;}return Ok((world.clone(),None));}
+    let catalog=instance.join("Worlds");fs::create_dir_all(&catalog).map_err(|e|e.to_string())?;
+    let catalog=fs::canonicalize(catalog).map_err(|e|e.to_string())?;
+    let identity=id()?;let stage=catalog.join(format!(".creating-{identity}"));let target=catalog.join(&identity);
+    let result=(||{
+        copy_world(&world.world_dir,&stage)?;
+        let existing=Catalog{directory:catalog.clone(),legacy:None}.list()?.0;
+        let mut count=existing.len()+1;
+        let name=loop{let candidate=format!("Untitled World {count}");if !existing.iter().any(|e|e.world.name.eq_ignore_ascii_case(&candidate)){break candidate;}count+=1;};
+        write_world(&stage,&World{version:1,name:name.clone(),kind:Kind::Theatre,active_session:session.map(Path::to_owned)})?;
+        let lease=project::lock_file(&stage.join(".world.lock"),"World")?;
+        fs::rename(&stage,&target).map_err(|e|e.to_string())?;
+        crate::platform_runtime::sync_parent_directory(&catalog).map_err(|e|e.to_string())?;
+        Ok((WorldLaunch{name,daw_only:false,start_at_computer:true,project:session.map(Path::to_owned).unwrap_or_else(||target.join(HOME_SESSION)),world_dir:target,ephemeral:false},Some(lease)))
+    })();
+    if result.is_err(){let _=fs::remove_dir_all(stage);}result
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
@@ -45,6 +95,7 @@ pub(crate) struct WorldLaunch {
     pub(crate) start_at_computer: bool,
     pub(crate) project: PathBuf,
     pub(crate) world_dir: PathBuf,
+    #[serde(default)] pub(crate) ephemeral: bool,
 }
 
 fn id() -> Result<String, String> {
@@ -122,6 +173,7 @@ impl Entry {
             start_at_computer: self.world.kind == Kind::Theatre,
             project,
             world_dir: self.directory.clone(),
+            ephemeral:false,
         }
     }
 }
@@ -130,7 +182,7 @@ impl WorldLaunch {
     // Called after the new document opens successfully. A DAW-only entry
     // represents one project; opening that project elsewhere edits the same file.
     pub(crate) fn remember_project(&self, path: &Path) -> Result<(), String> {
-        if self.daw_only {
+        if self.daw_only || self.ephemeral {
             return Ok(());
         }
         if !path.is_absolute() {
@@ -420,5 +472,62 @@ pub(crate) fn choose(
         if selected.is_some() {
             return Ok(selected);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_world_is_not_cataloged_and_scratch_is_removed_without_saving(){
+        let scratch=TemporaryWorld::new().unwrap();let world=scratch.launch();let path=world.world_dir.clone();
+        assert!(world.ephemeral&&world.start_at_computer&&!world.daw_only);
+        assert_eq!(read_world(&path).unwrap().name,"Untitled World");assert!(world.project.is_file());
+        world.remember_project(Path::new("/unsaved/session.wormwood")).unwrap();
+        assert!(read_world(&path).unwrap().active_session.is_none());
+        drop(scratch);assert!(!path.exists());
+    }
+
+    #[test]
+    fn saving_world_preserves_world_state_and_only_references_an_explicit_session(){
+        let instance=std::env::temp_dir().join(format!("mirror-save-world-test-{}",id().unwrap()));
+        let scratch=TemporaryWorld::new().unwrap();let world=scratch.launch();
+        fs::write(world.world_dir.join("player.json"),b"world-state").unwrap();
+        let blank=fs::read(&world.project).unwrap();
+        let (saved,lease)=preserve(&world,&instance,None).unwrap();
+        assert!(!saved.ephemeral);assert!(saved.world_dir.starts_with(fs::canonicalize(instance.join("Worlds")).unwrap()));
+        assert_eq!(fs::read(saved.world_dir.join("player.json")).unwrap(),b"world-state");
+        assert_eq!(fs::read(&saved.project).unwrap(),blank);
+        assert!(read_world(&saved.world_dir).unwrap().active_session.is_none());
+        drop(scratch);assert!(saved.world_dir.is_dir());drop(lease);
+        let scratch=TemporaryWorld::new().unwrap();let external=instance.join("My song.wormwood");project::create_world_session(&external).unwrap();
+        let (other,lease)=preserve(&scratch.launch(),&instance,Some(&external)).unwrap();
+        assert_eq!(other.project,external);assert_eq!(read_world(&other.world_dir).unwrap().active_session,Some(external));
+        drop(lease);drop(scratch);fs::remove_dir_all(instance).unwrap();
+    }
+
+    #[test]
+    fn create_world_persists_usable_session_and_manifest() {
+        // Exercise the ordinary catalog and project writer, including the
+        // platform's actual directory flush behavior (especially Windows).
+        let root=std::env::temp_dir().join(format!("mirror-world-catalog-{}",id().unwrap()));
+        let instance=root.join("test-instance");
+        fs::create_dir_all(&instance).unwrap();
+        let result=(|| {
+            let catalog=Catalog::open(&root,&instance)?;
+            let created=catalog.create("Test World",Kind::Theatre)?;
+            assert!(created.home.is_file());
+            assert_eq!(read_world(&created.directory)?.name,"Test World");
+            let loaded=catalog.list()?.0;
+            assert_eq!(loaded.len(),1);
+            assert_eq!(loaded[0].selected_project(),created.home);
+            // Replacing a saved project uses the same persistence path.
+            project::create_world_session(&created.home)?;
+            assert!(created.home.metadata().map_err(|e|e.to_string())?.len()>0);
+            Ok::<(),String>(())
+        })();
+        fs::remove_dir_all(&root).unwrap();
+        result.unwrap();
     }
 }

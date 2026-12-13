@@ -1,0 +1,29 @@
+Classic Painted parity work
+
+Reference: Salamander137/BaseSystem/DawThemeQuickEditSystem.cpp and
+Salamander137/Host.h DawLightboxFixture. These are appearance references only.
+
+Required editing workflow:
+Right-click a visible element to edit its own appearance. Preserve target IDs.
+Color picker: hue, saturation, value, alpha. Copy/paste complete appearance.
+Finish: emissive intensity, specular strength, gloss sharpness, grain.
+Gradient: enable, independent A/B colors and anchors, warp.
+Lightbox: enable, multiple fixtures, azimuth, elevation, RGB, intensity,
+width, height, rotation, aim X/Y, gobo open/stripes/dots/window and scale.
+Save/reload and cancel must preserve or restore all values.
+
+Geometry must retain its authored profile and raised center where applicable.
+Opaque Classic Painted bakes must never reuse dielectric glass luminance.
+Runtime editing uses inexpensive compositing and fixed baked responses;
+it must not trigger an optical solve or invoke Blender.
+
+Current gaps found:
+Color/gradient/grain/specular/gloss serialization and renderer exist.
+Onboarding exposes some controls, restricted to its panel-style choices.
+No general per-element right-click appearance editor has been found.
+Current painted light overlays only address four panels, with four simple
+elliptical/rectangular lights. These are not the original Lightbox fixtures.
+Settings Rig has three fixed lights, eleven fields, and lacks gobos.
+Classic Painted uses an opaque Gem bake; Porcelain has a comparison scene
+but does not yet have a production Classic Painted response bake.
+Full one-to-one parity remains unfinished.

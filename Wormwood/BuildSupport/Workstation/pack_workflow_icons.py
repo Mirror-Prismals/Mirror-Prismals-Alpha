@@ -2,6 +2,9 @@
 from pathlib import Path
 import bpy, json, numpy as np
 root=Path(__file__).resolve().parents[2];out=root/'Art/AudioWorkstation/Baked/WorkflowIcons'
+# Preserve the independently baked piano toolbar when refreshing right-panel art.
+previous=json.loads((out/'manifest.json').read_text()) if (out/'manifest.json').exists() else {'entries':[]}
+previous_pixels=(out/'images.rgba8').read_bytes() if (out/'images.rgba8').exists() else b''
 pixels=bytearray();entries=[];atlases={}
 for e in json.loads((out/'export.json').read_text()):
  if e['atlas'] not in atlases:
@@ -13,4 +16,8 @@ for e in json.loads((out/'export.json').read_text()):
  # Byte-backed PNG images expose display-encoded pixels; preserve their color.
  rgba=np.uint8(np.clip(canvas[::-1],0,1)*255+.5)
  entries.append(dict(name=e['name'],offset=len(pixels)//4,width=256,height=256));pixels.extend(rgba.tobytes())
+for e in previous['entries']:
+ if e['name'].startswith('piano_'):
+  entry=dict(e);entry['offset']=len(pixels)//4
+  pixels.extend(previous_pixels[e['offset']*4:(e['offset']+e['width']*e['height'])*4]);entries.append(entry)
 (out/'images.rgba8').write_bytes(pixels);(out/'manifest.json').write_text(json.dumps(dict(schema=1,source='Offline Blender Cycles; approved workflow concepts',entries=entries),indent=2)+'\n')

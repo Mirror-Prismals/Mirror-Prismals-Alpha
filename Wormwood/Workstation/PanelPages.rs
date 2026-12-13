@@ -8,12 +8,49 @@ pub(crate) const NAMES:[&str;10]=["Transport","Mixer","Inserts","Waveform editor
 pub(crate) const EDGES:[&str;4]=["Top","Bottom","Left","Right"];
 #[derive(Clone,Serialize,Deserialize,PartialEq)]
 #[serde(default)]
-pub(crate) struct Config{pub enabled:bool,pub location:[usize;10],pub active:[usize;4]}
-impl Default for Config{fn default()->Self{Self{enabled:true,location:[0,1,1,1,1,1,2,2,3,3],active:[0,1,6,8]}}}
+pub(crate) struct Config{pub enabled:bool,pub location:[usize;10],pub active:[usize;4],pub hidden:[bool;4],pub displaced:[Option<usize>;10]}
+impl Default for Config{fn default()->Self{Self{enabled:true,location:[0,1,1,1,1,1,2,2,3,3],active:[0,1,6,8],hidden:[false;4],displaced:[None;10]}}}
+pub(crate) fn toggle_panel(edge:usize)->Result<(),String>{
+ if edge>=4{return Err("Invalid panel".into());}
+ let mut s=state().lock().unwrap();toggle_config(&mut s.current,edge)
+}
+fn toggle_config(c:&mut Config,edge:usize)->Result<(),String>{
+ let other=edge^1;
+ if !c.hidden[edge]&&c.hidden[other]{return Err("Keep at least one horizontal and one vertical panel enabled.".into());}
+ c.hidden[edge]=!c.hidden[edge];
+ if c.hidden[edge]{
+  for page in 0..10{if c.location[page]==edge{c.displaced[page]=Some(edge);c.location[page]=other;}}
+  c.active[edge]=10;
+ }else{
+  // Older two-panel preferences did not record original page locations.
+  let legacy=!c.displaced.iter().any(|p|*p==Some(edge));
+  for page in 0..10{if c.displaced[page]==Some(edge)||(legacy&&Config::default().location[page]==edge&&c.location[page]==other){c.location[page]=edge;c.displaced[page]=None;}}
+  c.active[edge]=(0..10).find(|p|c.location[*p]==edge).unwrap_or(10);
+  if c.active[other]<10&&c.location[c.active[other]]!=other{c.active[other]=(0..10).find(|p|c.location[*p]==other).unwrap_or(10);}
+ }
+ Ok(())
+}
 struct State{saved:Config,current:Config,down:bool,captured:bool,pointer:Option<[f64;2]>}
 fn path()->Option<std::path::PathBuf>{super::settings::preferences_path()?.parent().map(|p|p.join("panel-pages.json"))}
-fn state()->&'static Mutex<State>{static S:OnceLock<Mutex<State>>=OnceLock::new();S.get_or_init(||{let mut c=path().and_then(|p|std::fs::read(p).ok()).and_then(|b|serde_json::from_slice::<Config>(&b).ok()).unwrap_or_default();c.enabled=true;for i in 0..10{if !allowed(i,c.location[i]){c.location[i]=Config::default().location[i];}}for e in 0..4{if c.active[e]>=10||c.location[c.active[e]]!=e{c.active[e]=10;}}Mutex::new(State{saved:c.clone(),current:c,down:false,captured:false,pointer:None})})}
-pub(crate) fn config()->Config{state().lock().unwrap().current.clone()}
+fn load_config(bytes:&[u8])->Option<Config>{
+ let value:Value=serde_json::from_slice(bytes).ok()?;let legacy=value.get("displaced").is_none();
+ let mut c:Config=serde_json::from_value(value).ok()?;
+ // Recover the exact collapsed preset saved by the old disable/re-enable
+ // implementation. New intentional page assignments carry the new field.
+ if legacy&&c.hidden==[false;4]&&c.location==[1,1,1,1,1,1,2,2,2,2]{c.location=Config::default().location;c.active[0]=0;c.active[3]=8;}
+ Some(c)
+}
+fn state()->&'static Mutex<State>{static S:OnceLock<Mutex<State>>=OnceLock::new();S.get_or_init(||{let mut c=path().and_then(|p|std::fs::read(p).ok()).and_then(|b|load_config(&b)).unwrap_or_default();c.enabled=true;for i in 0..10{if !allowed(i,c.location[i]){c.location[i]=Config::default().location[i];}}for e in 0..4{if c.active[e]>=10||c.location[c.active[e]]!=e{c.active[e]=10;}}Mutex::new(State{saved:c.clone(),current:c,down:false,captured:false,pointer:None})})}
+pub(crate) fn config()->Config{
+ let mut s=state().lock().unwrap();
+ for first in [0,2]{if s.current.hidden[first]&&s.current.hidden[first+1]{s.current.hidden[first]=false;}}
+ for page in 0..10{let e=s.current.location[page];if s.current.hidden[e]{s.current.location[page]=e^1;}}
+ for e in 0..4{if s.current.hidden[e]||s.current.active[e]>=10||s.current.location[s.current.active[e]]!=e{s.current.active[e]=10;}}
+ // Blank active slots are intentional: activating a shared editor clears its
+ // previous mounting. Never refill them with another page of that same owner.
+ for e in 0..4{let page=s.current.active[e];if page<10{for other in 0..e{let previous=s.current.active[other];if previous<10&&owner(previous)==owner(page){s.current.active[other]=10;}}}}
+ s.current.clone()
+}
 pub(crate) fn enabled()->bool{config().enabled}
 pub(crate) fn allowed(page:usize,edge:usize)->bool{edge<4&&(edge<2||!matches!(page,0|3|4|5))}
 fn owner(page:usize)->usize{match page{2..=5=>2,8|9=>8,_=>page}}
@@ -58,7 +95,9 @@ fn tabs_for(c:&Config,view:Viewport,motion:&Snapshot,options:Options)->Vec<([f64
         let scale=if e<2&&c.active[e]==1{view.ui_scale().min(36./30.)}else{view.ui_scale()};
         let r=rects[e];
         let pages:Vec<_>=(0..10).filter(|p|c.location[*p]==e).collect();
-        if pages.is_empty(){continue;}
+        // A lone page has no alternate destination. Avoid drawing a dead
+        // selector gem on top of its panel.
+        if pages.len()<2{continue;}
         let available=(r.width-12.*scale).max(0.);
         let gap=(8.*scale).min(available/(pages.len() as f64*4.));
         let size=(24.*scale).min((available-gap*(pages.len()-1) as f64)/pages.len() as f64).max(0.);
@@ -191,6 +230,19 @@ pub(crate) fn mixer_labels(packet:&Value,baked:bool)->Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]fn disabling_and_restoring_panels_preserves_page_destinations(){
+        let mut c=Config::default();let original=c.location;
+        toggle_config(&mut c,0).unwrap();toggle_config(&mut c,3).unwrap();
+        assert_eq!(c.location[0],1);assert_eq!(c.location[5],1);assert_eq!(c.location[8],2);
+        assert!(toggle_config(&mut c,1).is_err());assert!(toggle_config(&mut c,2).is_err());
+        c.active[1]=5;
+        toggle_config(&mut c,0).unwrap();toggle_config(&mut c,3).unwrap();
+        assert_eq!(c.location,original);assert_eq!(c.active[0],0);assert_eq!(c.active[1],5);
+    }
+    #[test]fn restoring_legacy_collapsed_layout_recovers_transport(){
+        let mut c=Config::default();c.hidden[0]=true;c.location[0]=1;c.active[0]=10;c.active[1]=5;
+        toggle_config(&mut c,0).unwrap();assert_eq!(c.location[0],0);assert_eq!(c.active[0],0);assert_eq!(c.active[1],5);
+    }
     #[test]
     fn mixer_uses_physical_cardinal_bounds_without_a_second_header() {
         let motion=Snapshot{extensions:[1.;4],open:[true;4],..Snapshot::default()};

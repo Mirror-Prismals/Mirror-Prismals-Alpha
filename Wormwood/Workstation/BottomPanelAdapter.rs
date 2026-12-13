@@ -96,6 +96,7 @@ pub(crate) fn context(
             })
         });
     Context {
+        rack_channel:None,pad_sample:None,
         revision: snapshot["revision"].as_u64().unwrap_or(0),
         plugin_track_count: tracks.len()+snapshot["buses"].as_array().into_iter().flatten().filter(|b|b["kind"]=="mix").count(),
         tracks,

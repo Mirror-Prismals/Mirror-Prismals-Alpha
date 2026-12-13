@@ -100,7 +100,7 @@ pub(crate) fn append(
         let b = world(r[0] + r[2], r[1]);
         [a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32]
     };
-    data[4][3] = if packet["page"]==3 && (packet["editor_tab"]=="Waveform" || packet["editor_tab"]=="Warp") {1.}else{0.};
+    data[4][3] = if packet["page"]==2 || packet["page"]==3 && (packet["editor_tab"]=="Waveform" || packet["editor_tab"]=="Warp") {1.}else{0.};
     if packet["page"]==3 && (packet["editor_tab"]=="Waveform" || packet["editor_tab"]=="Warp") && !packet["preview"]["id"].is_null() {
         data[10] = [packet["wave_view"][0].as_f64().unwrap_or(0.) as f32, packet["wave_view"][1].as_f64().unwrap_or(1.) as f32,
             packet["wave_loop"][0].as_f64().or_else(||packet["clip_loop"][0].as_f64().map(|v|v/(packet["preview"]["timeline_frames"].as_f64().unwrap_or(1.)/packet["preview"]["sample_rate"].as_f64().unwrap_or(1.)))).unwrap_or(0.) as f32, packet["wave_loop"][1].as_f64().or_else(||packet["clip_loop"][1].as_f64().map(|v|v/(packet["preview"]["timeline_frames"].as_f64().unwrap_or(1.)/packet["preview"]["sample_rate"].as_f64().unwrap_or(1.)))).unwrap_or(1.) as f32];
@@ -125,6 +125,7 @@ pub(crate) fn append(
         .as_array()
         .ok_or("bottom controls required")?
         .iter()
+        .filter(|c| !super::bottom_overlay::editor_button(c))
         .filter(|c| !c["id"].as_str().is_some_and(|id| id.starts_with("Mute(") || id.starts_with("Fader(") || id.starts_with("SelectBus(") || id.starts_with("SelectTrack(")))
         .collect();
     if controls.len() > CONTROLS {
@@ -141,7 +142,7 @@ pub(crate) fn append(
         }
         let index = if r[2] > r[3] * 1.7 { 0 } else { 1 };
         let (mut mesh, [min, max]) = assets[index];
-        let selected_page = c["active"] == true && (packet["page"] == 3 || c["id"].as_str().is_some_and(|id| id.starts_with("SelectPage(") || id.starts_with("SelectPluginTrack(")));
+        let selected_page = c["active"] == true && (packet["page"] == 3 || packet["page"] == 2 || c["id"].as_str().is_some_and(|id| id.starts_with("SelectPage(") || id.starts_with("SelectPluginTrack(")));
         // Same persistent colorless ruby artwork as latched mute; no live optics.
         if selected_page { mesh[2] = 12704; }
         if c["id"]=="ClipOutput" {mesh[2]=match c["label"].as_str(){Some("TO L")=>12743+index,Some("TO FF")=>12783+index,Some("TO S")=>12823+index,_=>mesh[2]};}
@@ -397,6 +398,65 @@ pub(crate) fn append_full_preview(
                 packed[x / 2][(x % 2) * 2 + 1] = hi.clamp(-1., 1.);
             }
             header[1] = columns as f32;
+            if page == 3 && packet["editor_tab"] != "Spectral" {
+                let palette = packet["waveform_palette"].as_str().unwrap_or("cardinal");
+                let colors = if palette == "pcm24-rgb" {
+                    packet["preview"]["pcm_rgb_waveform"].as_array()
+                } else {
+                    packet["preview"]["fft_waveform"].as_array()
+                };
+                let ink = packet["liquid_ink_color"]
+                    .as_u64()
+                    .filter(|color| *color <= 0x00ff_ffff)
+                    .unwrap_or(super::settings::LIQUID_INK_BASE_COLOR as u64) as u32;
+                for x in 0..columns {
+                    let source = (x * colors.map_or(wave.len(), Vec::len) / columns)
+                        .min(colors.map_or(wave.len(), Vec::len).saturating_sub(1));
+                    let fallback = match palette {
+                        "liquid-ink" => ink,
+                        "rainbow" => 0xF5758F,
+                        "pcm24-rgb" => 0x55B9D0,
+                        _ => 0xF37B9A,
+                    };
+                    let code = if palette == "liquid-ink" {
+                        Some(ink)
+                    } else if palette == "pcm24-rgb" {
+                        colors
+                            .and_then(|rows| rows.get(source))
+                            .and_then(|row| {
+                                let left = row[4].as_f64()?;
+                                let right = row[5].as_f64()?;
+                                if !left.is_finite() || !right.is_finite() {
+                                    return None;
+                                }
+                                let left = left.clamp(0., 16_777_215.) as u32;
+                                let right = right.clamp(0., 16_777_215.) as u32;
+                                let channel = |shift| {
+                                    (((left >> shift) & 255u32) + ((right >> shift) & 255u32) + 1u32) / 2u32
+                                };
+                                Some((channel(16) << 16) | (channel(8) << 8) | channel(0))
+                            })
+                    } else {
+                        colors
+                            .and_then(|rows| rows.get(source))
+                            .and_then(|row| Some([row[4].as_f64()?, row[5].as_f64()?, row[6].as_f64()?]))
+                            .filter(|rgb| rgb.iter().all(|component| component.is_finite()))
+                            .map(|rgb| {
+                                let red = (rgb[0].clamp(0., 1.) * 255.).round() as u32;
+                                let green = (rgb[1].clamp(0., 1.) * 255.).round() as u32;
+                                let blue = (rgb[2].clamp(0., 1.) * 255.).round() as u32;
+                                (red << 16) | (green << 8) | blue
+                            })
+                    }
+                    .unwrap_or(fallback);
+                    // Spectral mode uses the same rows for intensity bytes; it
+                    // is mutually exclusive with waveform palette colors.
+                    packed[120 + x / 4][x % 4] = code as f32;
+                }
+                // Marks the reserved RGB rows as valid. Mixer history keeps its
+                // existing stereo marker value in this header field.
+                header[2] = 4.;
+            }
             if page==2 && packet["loopback"]["source"]=="PLAYER AUDIO" {
                 for x in 0..columns {
                     let a=x*wave.len()/columns;let b=((x+1)*wave.len()/columns).max(a+1).min(wave.len());
@@ -448,6 +508,17 @@ pub(crate) fn append_full_preview(
                 }
                 header[2] = width as f32;
                 header[3] = height as f32;
+            }
+        }
+        if page==3 && packet["waveform_palette"]=="laser" && packet["editor_tab"]=="Waveform" {
+            if let Some(wave)=packet["preview"]["stereo_waveform"].as_array(){
+                let columns=wave.len().min(2048);
+                for (i,row) in wave.iter().take(columns).enumerate(){
+                    let gain=packet["clip_gain"].as_f64().unwrap_or(1.) as f32;
+                    packed[240+i/2][i%2*2]=(finite(&row[0])?.min(finite(&row[2])?) as f32*gain).clamp(-1.,1.);
+                    packed[240+i/2][i%2*2+1]=(finite(&row[1])?.max(finite(&row[3])?) as f32*gain).clamp(-1.,1.);
+                }
+                header[3]=-(columns as f32);
             }
         }
         header[0] = preview_base as f32;

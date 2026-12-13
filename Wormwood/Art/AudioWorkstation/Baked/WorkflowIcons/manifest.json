@@ -103,6 +103,114 @@
       "offset": 1048576,
       "width": 256,
       "height": 256
+    },
+    {
+      "name": "piano_timeline",
+      "offset": 1114112,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_draw",
+      "offset": 1179648,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_paint",
+      "offset": 1245184,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_snap",
+      "offset": 1310720,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_tempo",
+      "offset": 1376256,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_meter",
+      "offset": 1441792,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_tuning",
+      "offset": 1507328,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_scale",
+      "offset": 1572864,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_root",
+      "offset": 1638400,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_arp",
+      "offset": 1703936,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_direction",
+      "offset": 1769472,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_count",
+      "offset": 1835008,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_harmony",
+      "offset": 1900544,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_play",
+      "offset": 1966080,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_spectrum_source",
+      "offset": 2031616,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_spectrum_type",
+      "offset": 2097152,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_default_sound",
+      "offset": 2162688,
+      "width": 256,
+      "height": 256
+    },
+    {
+      "name": "piano_piano_loop",
+      "offset": 0,
+      "width": 256,
+      "height": 256
     }
   ]
 }

@@ -124,3 +124,15 @@ test('a MIDI edge overflow eventually converges to the released state', () => {
   assert.equal(note(), false);
   input.dispose();
 });
+
+
+test('full QWERTY retains shared piano tap edges and covers Tab Enter Backspace', () => {
+ globalThis.window=new Surface();globalThis.document=new Surface();
+ const canvas=new Surface(),input=new BrowserInput(canvas);canvas.focus();
+ for(const code of ['KeyW','Tab','Enter','Backspace']){send(canvas,'keydown',{code,timeStamp:10});send(window,'keyup',{code,timeStamp:20});}
+ const on=input.sample().flight.workstation.editor.computer_midi;
+ assert.equal(on.full.length,50);assert.equal(on.full.filter(Boolean).length,4);
+ assert.equal(on.full[24],true);assert.equal(on.keys[2],true);
+ const off=input.sample().flight.workstation.editor.computer_midi;
+ assert(off.full.every(v=>!v));assert(off.keys.every(v=>!v));input.dispose();
+});

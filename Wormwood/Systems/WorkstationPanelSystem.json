@@ -633,6 +633,33 @@
             "procedure": "Run compact_page, page_selectors_keep_the_existing_gem_art_under_flat_themes, and production shader/no-live-optics checks; run the platform guard and native adapter validation. Build the canonical app. Review the original gem appearance, white active state and page switching in left/two-page and bottom/five-page rows, resizing and the embedded theatre computer. Native interaction and browser/mobile device appearance require separate review. Run keyboard_toggle tests, including the retired footer-target regression."
           }
         ]
+      },
+      {
+        "id": "theme_studio_layers",
+        "description": "Opt-in Theme Studio adds panel border, inset, corner, pattern and face layers over immutable baked artwork. Imported Blender geometry stickers attach to panel anchors with keep-size, proportional scaling or tiling. Linked palettes, grouped movement, undo/redo, reusable panel designs and theme-owned persistence preserve layout and actions. Empty layer documents add zero decoration draws. Optional smoothed activity responses are disabled by default.",
+        "retention": "experimental",
+        "selection": "DAW Settings > Theme Studio. Save as new theme writes to the existing user Themes catalog. Cancel discards draft decorations. Geometry JSON imports use the shared browser. Bitmap stickers and attachment to individual controls remain unimplemented.",
+        "implements": [
+          "Load",
+          "View"
+        ],
+        "sources": [
+          "Workstation/ThemeStudio.rs",
+          "Workstation/CardinalTheme.rs",
+          "Workstation/Settings.rs",
+          "Workstation/FilePicker.rs",
+          "Render/WorkstationBaked.rs",
+          "Render/WorkstationBaked.wgsl",
+          "BuildSupport/Blender/export_theme_sticker.py"
+        ],
+        "checks": [
+          {
+            "id": "layers_and_anchors",
+            "kind": "behavior",
+            "expectation": "Empty designs emit no extra draws; anchored stickers keep size during panel resizing; invalid geometry is rejected; theme copies preserve their baked source and layer data.",
+            "procedure": "Run theme_studio tests, baked WGSL validation, Settings surface checks, parity checks and canonical packaging. Inspect native appearance and pointer behavior separately."
+          }
+        ]
       }
     ]
   }

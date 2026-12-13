@@ -22,7 +22,7 @@ impl Bus {
         }
     }
 
-    fn index(self) -> usize {
+    pub(super) fn index(self) -> usize {
         match self {
             Self::Left => 0,
             Self::Sub => 1,

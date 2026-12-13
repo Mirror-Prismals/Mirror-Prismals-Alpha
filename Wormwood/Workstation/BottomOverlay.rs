@@ -5,6 +5,7 @@ fn rect(v:&Value)->Option<[f64;4]>{let a=v.as_array()?;if a.len()!=4{return None
 fn label(labels:&mut Vec<Value>,text:impl AsRef<str>,r:[f64;4],size:f64,center:bool,color:[f64;3]){if labels.len()<256&&r[2]>0.&&r[3]>0.{labels.push(json!({"text":super::plugin_surface::label_text(text.as_ref(),1024),"rect":r,"size":size,"center":center,"color":color}));}}
 fn hz(v:f64)->String{if v>=1000.{format!("{:.1} kHz",v/1000.)}else{format!("{:.0} Hz",v.max(0.))}}
 fn norm_hz(v:f64,rate:f64)->f64{if v<=0.001{0.}else{30.*(rate.max(60.)*0.5/30.).powf(v.clamp(0.,1.))}}
+pub(crate) fn editor_button(c:&Value)->bool{c["id"].as_str().is_some_and(|id|id.starts_with("Editor")||id.starts_with("RackTool(")||matches!(id,"ZoomIn"|"ZoomOut"))}
 pub(crate) fn surface(packet:&Value,pointer:Option<[f64;2]>)->Value{
  let Some(panel)=rect(&packet["panel"])else{return Value::Null;};let mut labels=Vec::new();let mut faces=Vec::new();
  let light=[239.7,244.8,255.];
@@ -21,9 +22,39 @@ pub(crate) fn surface(packet:&Value,pointer:Option<[f64;2]>)->Value{
    }}}
   }
  }
+ if page==2 {if let Some(area)=rect(&packet["view"]){
+  let history=&packet["capture_history"];let rate=history["sample_rate"].as_f64().unwrap_or(0.);let seconds=history["available_seconds"].as_f64().unwrap_or(0.);
+  let source=history["sources"].as_array().into_iter().flatten().find(|s|s["key"]==history["selected"]);
+  let name=source.and_then(|s|s["name"].as_str()).unwrap_or("Select an input or matrix output");
+  let state=if history["busy"]==true{"RECALLING"}else if history["enabled"]==true{"LISTENING"}else{"OFF"};
+  label(&mut labels,format!("{name}  /  {state}  /  {:.1}s captured",seconds),[area[0],area[1]-20.,area[2],16.],11.,false,light);
+  if seconds<=0. {label(&mut labels,if rate<=0.{"Start the audio device to capture history"}else if history["enabled"]==true{"Waiting for audio from this source"}else{"Enable this source or use INPUTS / MATRIX to listen to a group"},[area[0],area[1]+area[3]*0.5-9.,area[2],18.],11.,true,light);}
+  if let Some(wave)=packet["loopback"]["waveform"].as_array(){
+    for (i,column) in wave.iter().enumerate(){
+        let pairs=if column[0].is_array(){column.as_array().into_iter().flatten().collect::<Vec<_>>()}else{vec![column]};
+        let low=pairs.iter().filter_map(|v|v[0].as_f64()).fold(0.,f64::min);
+        let high=pairs.iter().filter_map(|v|v[1].as_f64()).fold(0.,f64::max);
+        let w=area[2]/wave.len() as f64;
+        faces.push(json!({"rect":[area[0]+i as f64*w,area[1]+(0.5-high*0.48)*area[3],w,((high-low)*0.48*area[3]).max(1.)],"alpha":1.,"radius":0.,"color":light}));
+    }
+  }
+  if let (Some(r),Some(first),Some(end))=(packet["loopback"]["selection"].as_array(),history["first_frame"].as_u64(),history["end_frame"].as_u64()){
+    if end>first {let pos=|i:usize|r[i].as_u64().unwrap_or(first).saturating_sub(first) as f64/(end-first) as f64;
+      faces.push(json!({"rect":[area[0]+pos(0)*area[2],area[1],(pos(1)-pos(0))*area[2],area[3]],"alpha":0.2,"radius":0.,"color":light}));
+    }
+  }
+  let selection=packet["loopback"]["selection"].as_array();
+  let selected=selection.and_then(|a|Some((a.get(1)?.as_u64()?.saturating_sub(a.first()?.as_u64()?))as f64/rate.max(1.)));
+  label(&mut labels,selected.map(|s|format!("Selected {s:.2}s  /  Recall at the playhead")).unwrap_or_else(||"Drag to select audio, then recall it onto a track.".into()),[area[0],area[1]+area[3]+4.,area[2],16.],10.,false,light);
+ }}
  if page==3{if let Some(outer)=rect(&packet["view"]){
+  for c in packet["controls"].as_array().into_iter().flatten().filter(|c|editor_button(c)){
+    if let Some(r)=rect(&c["rect"]){faces.push(json!({"rect":r,"radius":4.,"alpha":0.86,"color":if c["active"]==true{[110.,48.,44.]}else{[49.,36.,39.]}}));
+      label(&mut labels,c["label"].as_str().unwrap_or(""),r,12.,true,if c["enabled"]==false{[145.;3]}else{light});
+    }
+  }
   let area=[outer[0]+8.,outer[1]+8.,(outer[2]-16.).max(1.),(outer[3]-16.).max(1.)];let preview=&packet["preview"];
-  if preview["id"].is_null(){label(&mut labels,"SELECT AN AUDIO CLIP TO EDIT",[outer[0],outer[1]+outer[3]*0.5-10.,outer[2],20.],15.,true,light);}
+  if preview["id"].is_null(){label(&mut labels,if packet["pad_target_active"]==true{"SELECT A PAD WITH A SAMPLE"}else{"SELECT AN AUDIO CLIP TO EDIT"},[outer[0],outer[1]+outer[3]*0.5-10.,outer[2],20.],15.,true,light);}
   else {
    let frames=preview["clip_frames"].as_f64().unwrap_or(0.);let rate=preview["sample_rate"].as_f64().unwrap_or(48000.);let seconds=preview["timeline_frames"].as_f64().unwrap_or(frames)/rate;
    let line=|dy:f64|[area[0]+8.,area[1]+dy-7.,(area[2]-16.).max(1.),14.];
@@ -37,7 +68,9 @@ pub(crate) fn surface(packet:&Value,pointer:Option<[f64;2]>)->Value{
      let span=packet["wave_view"].as_array();let lo=span.and_then(|a|a.first()).and_then(Value::as_f64).unwrap_or(0.);let hi=span.and_then(|a|a.get(1)).and_then(Value::as_f64).unwrap_or(1.);let width=(hi-lo).max(f64::EPSILON);
      let mut face=|r:[f64;4],color:[f64;3],alpha:f64|{faces.push(json!({"rect":r,"radius":0.,"alpha":alpha,"color":color}));};
      // Unlit waveform and bars preserve the persistent baked panel underneath.
-     if let Some(wave)=preview["fft_waveform"].as_array().filter(|a|!a.is_empty()) {
+     let palette=packet["waveform_palette"].as_str().unwrap_or("cardinal");
+     let wave_key=if palette=="pcm24-rgb"{"pcm_rgb_waveform"}else{"fft_waveform"};
+     if let Some(wave)=preview[wave_key].as_array().filter(|a|!a.is_empty() && (palette!="laser" || warp_tab)) {
       let columns=area[2].ceil().clamp(1.,2048.)as usize;
       let gain=packet["clip_gain"].as_f64().unwrap_or(1.);
       for i in 0..columns {
@@ -50,18 +83,39 @@ pub(crate) fn surface(packet:&Value,pointer:Option<[f64;2]>)->Value{
        for row in &wave[first.min(wave.len())..last] {
         low=low.min(row[0].as_f64().unwrap_or(0.)).min(row[2].as_f64().unwrap_or(0.));
         high=high.max(row[1].as_f64().unwrap_or(0.)).max(row[3].as_f64().unwrap_or(0.));
-        for c in 0..3{rgb[c]+=row[4+c].as_f64().unwrap_or(0.);}count+=1.;
+        if palette=="pcm24-rgb" {
+         let color=|value:&Value|{let code=value.as_u64().or_else(||value.as_f64().map(|n|n.max(0.)as u64)).unwrap_or(0)as u32;
+          [((code>>16)&255)as f64,((code>>8)&255)as f64,(code&255)as f64]};
+         let left=color(&row[4]);let right=color(&row[5]);for c in 0..3{rgb[c]+=(left[c]+right[c])*0.5;}
+        }else if palette!="liquid-ink"{for c in 0..3{rgb[c]+=row[4+c].as_f64().unwrap_or(0.)*255.;}}
+        count+=1.;
        }
-       if count==0.{continue;}for c in &mut rgb{*c=*c/count*255.;}
+       if count==0.{continue;}
+       if palette=="white"||palette=="laser"{rgb=light;}else if palette=="liquid-ink"{let color=packet["liquid_ink_color"].as_u64().unwrap_or(0x175880);rgb=[((color>>16)&255)as f64,((color>>8)&255)as f64,(color&255)as f64];}
+       else {for c in &mut rgb{*c=*c/count;}}
        low=(low*gain).clamp(-1.,1.);high=(high*gain).clamp(-1.,1.);
        let y=area[1]+area[3]*0.5;
        face([area[0]+i as f64/columns as f64*area[2],y-high*area[3]*0.40,(area[2]/columns as f64).max(0.5),((high-low)*area[3]*0.40).max(1.)],rgb,1.);
       }
      }
+     if let Some(range)=packet["pad_sample"]["range"].as_array(){
+        label(&mut labels,packet["pad_sample"]["label"].as_str().unwrap_or("Pad sample"),[outer[0]+180.,outer[1]-43.,(outer[2]-190.).max(1.),16.],11.,false,light);
+        let a=range[0].as_f64().unwrap_or(0.);let b=range[1].as_f64().unwrap_or(1.);
+        let x0=((a-lo)/width).clamp(0.,1.);let x1=((b-lo)/width).clamp(0.,1.);
+        face([area[0],area[1],x0*area[2],area[3]],[0.,0.,0.],0.4);face([area[0]+x1*area[2],area[1],(1.-x1)*area[2],area[3]],[0.,0.,0.],0.4);
+        for (f,name,color) in [(a,"START",[160.,240.,200.]),(b,"END",[255.,190.,170.])]{if f>=lo&&f<=hi{let x=outer[0]+(f-lo)/width*outer[2];face([x-1.,area[1],2.,area[3]],color,1.);label(&mut labels,name,[x.min(outer[0]+outer[2]-45.),area[1]+18.,45.,15.],10.,false,color);}}
+     }
      if let Some(a)=packet["wave_selection"].as_array(){let a0=a[0].as_f64().unwrap_or(0.);let a1=a[1].as_f64().unwrap_or(0.);let x0=((a0.min(a1)-lo)/width).clamp(0.,1.);let x1=((a0.max(a1)-lo)/width).clamp(0.,1.);face([area[0]+x0*area[2],area[1],(x1-x0)*area[2],area[3]],[89.25,209.1,242.25],0.16);}
      {
-      label(&mut labels,"ZOOM",[outer[0]+5.,outer[1]-43.,outer[2]-10.,16.],10.,false,light);
-      label(&mut labels,"LOOP",[outer[0]+5.,outer[1]-21.,outer[2]-10.,16.],10.,false,light);
+      face([outer[0],outer[1]-17.,outer[2],10.],[40.,42.,46.],1.);
+      face([outer[0]+lo*outer[2],outer[1]-17.,width*outer[2],10.],[195.,197.,202.],1.);
+     }
+     if !warp_tab && (packet["pad_sample"].is_object() || preview["warp"].as_array().is_none_or(|rows|!rows.iter().any(|r|r["enabled"]==true))){
+        let range=packet["pad_sample"]["range"].as_array();
+        for (i,fallback) in [0.,1.].into_iter().enumerate(){let f=range.and_then(|r|r[i].as_f64()).unwrap_or(fallback);if f>=lo&&f<=hi{
+            let x=(outer[0]+(f-lo)/width*outer[2]-6.).clamp(outer[0],outer[0]+(outer[2]-12.).max(0.));
+            faces.push(json!({"rect":[x,area[1],12.,12.],"chevron":true,"radius":0.,"alpha":1.,"color":light}));
+        }}
      }
      for i in 0..=4{let f=i as f64/4.;label(&mut labels,format!("{:.6}s",(lo+f*width)*seconds),[area[0]+f*(area[2]-55.),area[1]+2.,55.,14.],10.,false,light);}
      if let Some(entry)=entry.filter(|e|e["clip_local"]==true){

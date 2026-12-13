@@ -43,8 +43,105 @@ fn bakedDepth(z:f32)->f32{return clamp(0.49-z*0.01,0.0,0.4999);}
 // Give it a separate depth band; source geometry and image sampling stay intact.
 const TIMELINE_LAYER_BASE:u32=131108u;
 fn bakedTimelineDepth(depth:f32)->f32{return 0.495+clamp(depth,0.0,0.4999)*0.008;}
+// Material paint preserves the native transport glyph and press response.
+fn materialButtonPaint(input:BakedVertex,paint:vec4f)->vec4f{
+ let at=input.sprite*8u;let mode=bakedSprites.rows[at+3u];
+ if(mode.x!=1.0){return paint;}
+ let rect=bakedSprites.rows[at];var uv=(input.point-rect.xy)/rect.zw*vec2f(0.5,-0.5)+0.5;
+ var glyph=false;
+ if(cardinalIsClassic(input.sprite)){
+  let size=rect.zw*2.0;let p=uv*size;
+  uv=0.5+(p-size*0.5-vec2f(2.5,3.75)*mode.z*cardinalLogicalPixel())/min(size.x,size.y);
+  glyph=cardinalClassicTransportGlyph(uv,cardinalRow(input.sprite,6u).x);
+ }else{glyph=cardinalIcon(uv,cardinalRow(input.sprite,6u).x);}
+ let shaded=vec4f(paint.rgb*(1.0-0.14*mode.z),paint.a);
+ if(glyph){let ink=cardinalRow(input.sprite,5u);return vec4f(ink.rgb*ink.a,ink.a)+shaded*(1.0-ink.a);}
+ return shaded;
+}
+// Approved ruby dye: use the exact original ruby artwork. Only saturation
+// drains toward the ends, shaped by the dye's soft reflection. HSV value,
+// neutral highlights, facets and coverage remain unchanged at every pixel.
+// Normalized coordinates make the treatment independent of bar dimensions.
+fn rubyTipPaint(uv:vec2f,ruby:vec3f,image:vec3f)->vec3f{
+ let distanceToEnd=min(uv.x,1.0-uv.x);
+ let endWeight=1.0-smoothstep(0.0,0.28,distanceToEnd);
+ let x=1.0-abs(2.0*uv.x-1.0);
+ let dye=bubbleSample(u32(image.x),u32(image.y),u32(image.z),vec2f(0.08+x*0.84,0.22+uv.y*0.56)).rgb;
+ let pale=smoothstep(0.12,0.65,min(dye.r,min(dye.g,dye.b)));
+ let drain=endWeight*(0.65+0.35*pale);
+ let glassValue=max(ruby.r,max(ruby.g,ruby.b));
+ return mix(ruby,vec3f(glassValue),drain);
+}
 @fragment fn fs_baked(input:BakedVertex)->BakedFragment{
  var result=bakedSprite(input);
+ var material=bakedSprites.rows[133237u+input.sprite];
+ let geometry=u32(material.x)/16u;material.x=f32(u32(material.x)%16u);
+ if(geometry==2u){
+  let rect=bakedSprites.rows[input.sprite*8u];let radius=min(rect.z,rect.w)*0.16;let q=abs(input.point-rect.xy)-(rect.zw-radius);
+  if(length(max(q,vec2f(0.0)))+min(max(q.x,q.y),0.0)>radius){discard;}
+ }
+ if(material.x>0.5){
+  let rect=bakedSprites.rows[input.sprite*8u];let uv=clamp((input.point-rect.xy)/max(rect.zw,vec2f(0.000001))*vec2f(0.5,-0.5)+0.5,vec2f(0.0),vec2f(1.0));
+  var pigment=result.color.rgb/max(result.color.a,0.00001);
+  if(material.x==11.0){
+   // Shared editable paint; geometry retains its authored coverage and relief.
+   var relief=1.0;
+   if(material.z>0.0){let opaque=bubbleSample(u32(material.y),u32(material.z),u32(material.w),uv);if(opaque.a<0.01){discard;}relief=dot(opaque.rgb,vec3f(0.2126,0.7152,0.0722));}
+   pigment=cardinalRow(input.sprite,0u).rgb;
+   let gradient=cardinalRow(input.sprite,3u);
+   if(gradient.x>0.5){pigment=cardinalGradient(uv,cardinalRow(input.sprite,1u).rgb,cardinalRow(input.sprite,2u).rgb,gradient);}
+   if(geometry!=1u&&(bakedSprites.rows[133156u].w<0.5||bakedSprites.rows[133156u].z>0.5)){pigment*=relief;}
+  }
+  if(material.x==9.0&&cardinalIsClassic(input.sprite)){
+   // Geometry, coverage, depth and the exact logical-pixel extrusion are
+   // already owned by cardinalClassicFragment. Only its paint changes here.
+   let size=rect.zw*2.0;let p=vec2f(input.point.x-rect.x+rect.z,rect.y+rect.w-input.point.y);
+   let bevel=cardinalClassicDepth(bakedSprites.rows[input.sprite*8u+3u]);
+   // Select the corresponding point on the WHOLE solid image. Keep the
+   // exact native front/top/left polygons and their 12 logical-pixel offset.
+   let aspect=size.x/size.y;var authored=vec2f(256.0);
+   let isButton=bakedSprites.rows[input.sprite*8u+3u].x==1.0;
+   let authoredBevel=select(12.0,15.0,isButton);
+   if(aspect<0.5){authored=vec2f(256.0,1024.0);}else if(aspect>2.0){authored=vec2f(1024.0,256.0);}
+   if(isButton){authored=vec2f(128.0);}
+   var q=p/size*authored;
+   if(p.y<0.0){q=vec2f((p.x-p.y)/size.x*authored.x+p.y/bevel*authoredBevel,p.y/bevel*authoredBevel);}
+   else if(p.x<0.0){q=vec2f(p.x/bevel*authoredBevel,(p.y-p.x)/size.y*authored.y+p.x/bevel*authoredBevel);}
+   let sampleUV=(q+vec2f(authoredBevel))/(authored+vec2f(authoredBevel));
+   let color=bubbleSample(u32(material.y),u32(material.z),u32(material.w),sampleUV);
+   result.color=materialButtonPaint(input,vec4f(color.rgb*result.color.a,result.color.a));return result;
+  }
+  if(material.x==7.0){let baked=bubbleSample(u32(material.y),u32(material.z),u32(material.w),uv);if(baked.a<0.01){discard;}result.color=materialButtonPaint(input,vec4f(baked.rgb*baked.a,baked.a));return result;}
+
+  if(material.x==1.0){
+   let tl=0.5+0.5*sin(vec3f(0.0,2.0,4.0));let tr=0.5+0.5*sin(vec3f(1.0,3.0,5.0));let br=0.5+0.5*sin(vec3f(2.0,4.0,6.0));let bl=0.5+0.5*sin(vec3f(3.0,5.0,7.0));
+   if(uv.x>=uv.y){pigment=tl*(1.0-uv.x)+tr*(uv.x-uv.y)+br*uv.y;}else{pigment=tl*(1.0-uv.y)+br*uv.x+bl*(uv.y-uv.x);}
+   let brightness=max(result.color.r,max(result.color.g,result.color.b))/max(result.color.a,0.00001);pigment*=clamp(brightness*1.4,0.25,1.5);
+  }
+  if(material.x==3.0||material.x==4.0||material.x==5.0||material.x==6.0){
+   var sampleUV=uv;
+   if(material.x==3.0){sampleUV=vec2f(0.08+uv.x*0.84,0.22+uv.y*0.56);}
+   if(material.x==6.0){sampleUV=vec2f(0.08+uv.x*0.84,0.22+uv.y*0.56);}
+   if(material.x==5.0){sampleUV=vec2f((58.0+uv.x*20.0)/1536.0,0.12+uv.y*0.76);}
+   pigment=bubbleSample(u32(material.y),u32(material.z),u32(material.w),sampleUV).rgb;
+   if(geometry==0u){let brightness=max(result.color.r,max(result.color.g,result.color.b))/max(result.color.a,0.00001);pigment*=clamp(brightness*1.5,0.30,1.7);}
+  }
+  if(material.x==2.0){
+   let spec=bakedSprites.rows[input.sprite*8u+1u];let edge=u32(spec.w);let p=vec2i(vec2f(uv.x,1.0-uv.y)*f32(edge));let color=bakedPixel(u32(spec.z),edge,p);pigment=gemDisplay(color.rgb);
+  }
+  if(material.x==12.0){
+   pigment=rubyTipPaint(uv,pigment,material.yzw);
+  }
+  // The approved ruby dye must not apply a second finish/light pass.
+  if(material.x!=12.0){
+  pigment=cardinalFinish(pigment,uv,cardinalRow(input.sprite,4u),rect.zw*2.0/max(cardinalLogicalPixel(),0.000001));
+  if(material.x==11.0&&bakedSprites.rows[133156u].w>0.5){pigment=paintedGlobalLight(pigment,input.point,uv);}else{pigment=cardinalPanelLights(pigment,uv,bakedSprites.rows[input.sprite*8u+3u]);}
+  }
+  var paintAlpha=result.color.a;
+  if(material.x==11.0){paintAlpha*=cardinalRow(input.sprite,0u).a;}
+  result.color=materialButtonPaint(input,vec4f(pigment*paintAlpha,paintAlpha));
+ }
+
  if(bakedSprites.rows[TIMELINE_LAYER_BASE+input.sprite/4u][input.sprite%4u]>0.5){
   result.depth=bakedTimelineDepth(result.depth);
  }
@@ -184,6 +281,17 @@ fn bakedSprite(input:BakedVertex)->BakedFragment{
  }
  // Routing hologram: unlit scattering only, with transmitted panel artwork.
  // Pixel-sized lines keep the same density language as the laser playhead.
+ if(mode.x==31.0){
+  let rect=bakedSprites.rows[at];let uv=(input.point-rect.xy)/rect.zw;
+  let i=clamp(i32((uv.x*0.5+0.5)*mode.z),0,i32(mode.z)-1);
+  let pair=gemRow(i32(mode.y)+i/2);let bounds=select(pair.xy,pair.zw,i%2==1)*0.8;
+  let pixel=1.3/gemRow(8).y;
+  if(uv.y<bounds.x || uv.y>max(bounds.y,bounds.x+pixel/rect.w)){discard;}
+  let tile=fract(input.point/(pixel*7.0));
+  let density=gemEngravedDensity(vec2<f32>(0.28,0.34)+tile*0.09,3,vec2<f32>(0.0),0.012,0);
+  let alpha=clamp(0.35+density*5.0,0.0,1.0);
+  output.color=vec4<f32>(gemDisplay(gemRow(214).xyz*2.0)*alpha,alpha);output.depth=bakedDepth(spec.x);return output;
+ }
  if(mode.x==16.0){
   let rect=bakedSprites.rows[at];let state=-bakedSprites.rows[at+4u].w-5.0;
   let connected=state==1.0||state==3.0;let hovered=state>=2.0;
@@ -207,6 +315,16 @@ fn bakedSprite(input:BakedVertex)->BakedFragment{
  }
  if(mode.x==15.0){let ends=bakedSprites.rows[at+5u];let delta=ends.zw-ends.xy;let t=clamp(dot(input.point-ends.xy,delta)/max(dot(delta,delta),0.000000001),0.0,1.0);let d=length(input.point-(ends.xy+t*delta));let width=1.3/gemRow(8).y;let alpha=1.0-smoothstep(width*0.55,width,d);if(alpha<0.01){discard;}output.color=vec4<f32>(bakedSprites.rows[at+4u].xyz*alpha,alpha);output.depth=bakedDepth(spec.x);return output;}
  if(mode.x==14.0){let rect=bakedSprites.rows[at];let distance=length((input.point-rect.xy)/rect.zw);if(distance>1.0){discard;}let color=select(bakedSprites.rows[at+4u].xyz,vec3<f32>(0.035,0.03,0.035),distance<0.55);output.color=vec4<f32>(color,1.0);output.depth=bakedDepth(spec.x);return output;}
+ if(mode.x==21.0){
+  let ab=bakedSprites.rows[at+5u];let c=bakedSprites.rows[at+6u].xy;let p=input.point;
+  let a=ab.xy;let b=ab.zw;
+  let e0=(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
+  let e1=(c.x-b.x)*(p.y-b.y)-(c.y-b.y)*(p.x-b.x);
+  let e2=(a.x-c.x)*(p.y-c.y)-(a.y-c.y)*(p.x-c.x);
+  if(!(e0>=0.0&&e1>=0.0&&e2>=0.0)&&!(e0<=0.0&&e1<=0.0&&e2<=0.0)){discard;}
+  let color=bakedSprites.rows[at+4u];
+  output.color=vec4<f32>(color.xyz*color.w,color.w);output.depth=bakedDepth(spec.x);return output;
+ }
  if(mode.x==13.0){output.color=vec4<f32>(bakedSprites.rows[at+4u].xyz,1.0);output.depth=bakedDepth(spec.x);return output;}
  if(mode.x==5.0){
   let em=(input.point-placement.xy)/spec.y;let footprint=2.0*gemRow(3).w/(gemRow(8).y*spec.y);

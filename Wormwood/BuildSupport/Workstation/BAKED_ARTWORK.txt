@@ -89,3 +89,19 @@ Rebuild just the sixteen EQ states, retaining all other stored art:
 
 The native EQ graph is transparent over its gem artwork, with ivory labels.
 No response curves or parameter labels are baked into these images.
+
+TIMELINE ZOOM GEM (December 7): TimelineZoomIvory uses Panel0's exact panel
+cut, bounds, dielectric and roughness, with ivory E6E0D4 transmission pigment.
+The independent artwork key is (-1,12992); CompLaneIvory is unchanged. Both
+zoom and loop retain their surface:timeline_zoom / surface:timeline_loop theme
+targets, allowing the existing independent geometry and material overrides.
+The captured ruby floor-shadow cache must be disabled for this offline material
+substitution: visibility is evaluated for the ivory pigment during the bake.
+Runtime remains image selection/composition only.
+
+Export the immutable scene/header with export_tape_artwork_scene (the older
+captured full dynamic packet predates the current frame-row layout), then run:
+  python3 BuildSupport/Workstation/bake_daw_art.py --scene <scene.bin> \
+    --probe <compute-probe> --only-zoom
+Other stored artwork is retained. The zoom material changes pigment only;
+it never substitutes fader geometry or stretches a comp-lane handle image.

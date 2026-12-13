@@ -4,7 +4,7 @@ use serde_json::{json,Value};
 use std::{path::{Path,PathBuf},sync::{mpsc,Arc,atomic::{AtomicBool,Ordering}}};
 #[derive(Clone)]struct Variant{name:String,script:String}
 #[derive(Default)]pub(crate) struct Setup{
- started:bool,pub step:usize,choices:[SoundChoice;8],saved:[SoundChoice;8],variants:Vec<Vec<Variant>>,
+ started:bool,pub step:usize,choices:[SoundChoice;9],saved:[SoundChoice;9],variants:Vec<Vec<Variant>>,
  picker:super::file_picker::Picker,picking_audio:bool,clock:f64,pending:Option<mpsc::Receiver<Result<PathBuf,String>>>,cancel:Arc<AtomicBool>,pub notice:Option<String>,
 }
 impl Setup{
@@ -19,7 +19,7 @@ impl Setup{
  pub fn advance(&mut self,skip:bool,settings:&mut Settings)->Result<bool,String>{
   if self.pending.is_some(){return Err("Wait for the audio import to finish, or skip sound setup.".into());}
   if skip{self.choices[self.step]=self.saved[self.step].clone();}else{settings.save_sound_choices(self.choices.clone())?;self.saved=self.choices.clone();}
-  self.notice=None;self.clock=10.;if self.step+1<8{self.step+=1;settings.preview_sound_choices(self.choices.clone());Ok(false)}else{settings.clear_sound_choices_preview();Ok(true)}
+  self.notice=None;self.clock=10.;if self.step+1<SOUND_CUES.len(){self.step+=1;settings.preview_sound_choices(self.choices.clone());Ok(false)}else{settings.clear_sound_choices_preview();Ok(true)}
  }
  pub fn back(&mut self,settings:&mut Settings)->bool{if self.step==0||self.pending.is_some(){return false;}self.choices[self.step]=self.saved[self.step].clone();self.step-=1;self.clock=10.;self.notice=None;settings.preview_sound_choices(self.choices.clone());true}
  fn script(&self)->String{self.choices[self.step].script.clone().unwrap_or_else(||format!("Procedures/chuck/daw/{}.ck",SOUND_CUES[self.step].0))}
@@ -63,7 +63,7 @@ impl Setup{
  ([24.,326.,190.,34.],"Use audio file".into(),6),([230.,326.,190.,34.],"Choose custom file".into(),7),
  ([24.,554.,190.,32.],"All sounds off".into(),9),([432.,554.,194.,32.],"Skip sound setup".into(),10)];
  if self.choices[self.step].script.is_some(){out.push(([436.,274.,190.,36.],"Edit your sound".into(),8));}out}
- pub fn labels(&self)->Vec<([f64;4],String)>{vec![([24.,124.,602.,32.],format!("{} of 8  ·  {}",self.step+1,SOUND_CUES[self.step].1)),([110.,222.,434.,32.],self.name()),([24.,366.,602.,22.],"Preview auditions the sound even when its preference is Off.".into()),([24.,588.,602.,20.],self.notice.clone().unwrap_or_else(||"Continue saves this sound; Skip leaves its saved setting unchanged.".into()))]}
+ pub fn labels(&self)->Vec<([f64;4],String)>{vec![([24.,124.,602.,32.],format!("{} of 9  ·  {}",self.step+1,SOUND_CUES[self.step].1)),([110.,222.,434.,32.],self.name()),([24.,366.,602.,22.],"Preview auditions the sound even when its preference is Off.".into()),([24.,588.,602.,20.],self.notice.clone().unwrap_or_else(||"Continue saves this sound; Skip leaves its saved setting unchanged.".into()))]}
  pub fn illustration(&self,origin:[f64;2],scale:f64)->(Vec<Value>,Vec<Value>){
   let t=self.clock;let active=t<1.5;let pulse=if active{(1.-(t/0.65).clamp(0.,1.))as f64}else{0.};let mut faces=Vec::new();let mut labels=Vec::new();
   let mut rect=|x:f64,y:f64,w:f64,h:f64,color:[u8;3]|faces.push(json!({"rect":[origin[0]+x*scale,origin[1]+y*scale,w*scale,h*scale],"color":color,"alpha":1.0,"radius":6.*scale}));
@@ -75,6 +75,7 @@ impl Setup{
    3=>{rect(234.,429.+pulse*7.,166.,62.-pulse*7.,red);"Pressing a workstation button"},
    4|5=>{let show=if self.step==4{1.-pulse}else{pulse};rect(120.+(1.-show)*180.,416.,410.*show.max(0.05),96.,red);"Entering or leaving the workstation"},
    6=>{for i in 0..6{rect(136.+i as f64*60.,438.,44.,44.,if active&&t>(i as f64*0.12){red}else{[60,74,80]});}"Starting the workstation"},
+   8=>{rect(234.,429.,166.,62.,red);rect(308.+pulse*30.,451.,12.,22.,pale);"Hovering over a button · soft keycap"},
    _=>{rect(115.-pulse*70.,420.,180.,85.,red);rect(342.+pulse*70.,420.,180.,85.,[79,123,144]);"Switching workspaces"},
   };
   if self.step==1{labels.push(json!({"rect":[origin[0]+273.*scale,origin[1]+(431.+pulse*10.)*scale,88.*scale,44.*scale],"text":"K","size":22.*scale,"color":[245,238,220],"center":true}));}

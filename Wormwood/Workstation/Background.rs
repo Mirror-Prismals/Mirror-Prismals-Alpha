@@ -3,6 +3,21 @@ use serde_json::{json,Value};
 use std::{path::PathBuf,sync::{Mutex,OnceLock,atomic::{AtomicU64,Ordering}}};
 #[derive(Clone)]pub(crate) struct Entry{pub id:String,pub name:String,pub path:Option<PathBuf>}
 #[derive(Default)]struct State{loaded:bool,entries:Vec<Entry>,selected:String,source:Option<String>,error:Option<String>}
+static VR_WORN:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+static VR_CAMERA:Mutex<[[f32;4];4]>=Mutex::new([[0.,1.65,0.,0.],[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,-1.,0.]]);
+pub(crate) fn vr_available()->bool{VR_WORN.load(Ordering::Acquire)}
+pub(crate) fn vr_active()->bool{vr_available()&&selected()=="passthrough-vr"}
+pub(crate) fn set_vr_available(worn:bool){if VR_WORN.swap(worn,Ordering::AcqRel)!=worn{REVISION.fetch_add(1,Ordering::Release);}}
+pub(crate) fn vr_camera()->[[f32;4];4]{*VR_CAMERA.lock().unwrap()}
+pub(crate) fn observe_vr(live:&Value,anchor:&Value){if let Some(c)=vr_observer(live,anchor){*VR_CAMERA.lock().unwrap()=c;}}
+fn vr_observer(live:&Value,anchor:&Value)->Option<[[f32;4];4]>{
+ let vector=|v:&Value|->Option<[f32;3]>{let a=v.as_array()?;Some([a.first()?.as_f64()?as f32,a.get(1)?.as_f64()?as f32,a.get(2)?.as_f64()?as f32])};
+ let p=vector(&live["position"])?;let a=vector(&anchor["position"])?;
+ let yaw=live["yaw"].as_f64().unwrap_or(0.)as f32;let pitch=live["pitch"].as_f64().unwrap_or(0.)as f32;let(sy,cy)=yaw.sin_cos();let(sp,cp)=pitch.sin_cos();
+ let mut c=[[p[0]-a[0],1.65+(p[1]-a[1]),p[2]-a[2],0.],[cy,0.,sy,0.],[-sy*sp,cp,cy*sp,0.],[sy*cp,sp,-cy*cp,0.]];
+ for(i,key)in ["right","up","forward"].iter().enumerate(){if let Some(v)=vector(&live[*key]){c[i+1]=[v[0],v[1],v[2],0.];}}
+ c.iter().flatten().all(|v|v.is_finite()).then_some(c)
+}
 static STATE:OnceLock<Mutex<State>>=OnceLock::new();static REVISION:AtomicU64=AtomicU64::new(1);
 fn state()->&'static Mutex<State>{STATE.get_or_init(||Mutex::new(State::default()))}
 pub(crate) fn directory()->Result<PathBuf,String>{super::settings::preferences_path().and_then(|p|p.parent().map(|p|p.join("Backgrounds"))).ok_or("Background folder is unavailable".into())}
@@ -50,17 +65,18 @@ fn initialize(s:&mut State)->Result<(),String>{
  let mut extra:Vec<_>=std::fs::read_dir(&dir).map_err(|e|e.to_string())?.flatten().filter_map(|e|{let p=e.path();let id=p.file_stem()?.to_str()?.to_owned();(id!="binary-waterfall"&&id!="alternating-color"&&p.extension().is_some_and(|x|x=="wgsl")&&valid_id(&id)&&!entries.iter().any(|e|e.id==id)).then_some(Entry{name:id.replace('-'," "),id,path:Some(p)})}).collect();extra.sort_by(|a,b|a.id.cmp(&b.id));entries.extend(extra);s.entries=entries;s.loaded=true;Ok(())
 }
 fn valid_id(s:&str)->bool{!s.is_empty()&&s.len()<128&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')}
-pub(crate) fn entries()->Vec<Entry>{let mut s=state().lock().unwrap();if let Err(e)=initialize(&mut s){s.error=Some(e);}let mut out=vec![Entry{id:"plain".into(),name:"Plain".into(),path:None},Entry{id:"passthrough".into(),name:"Passthrough".into(),path:None}];out.extend(s.entries.iter().filter(|e|e.id!="pinwheel-classic").cloned());out}
+pub(crate) fn entries()->Vec<Entry>{let mut s=state().lock().unwrap();if let Err(e)=initialize(&mut s){s.error=Some(e);}let mut out=vec![Entry{id:"plain".into(),name:"Plain".into(),path:None},Entry{id:"passthrough".into(),name:"Passthrough".into(),path:None}];if vr_available(){out.push(Entry{id:"passthrough-vr".into(),name:"Passthrough VR".into(),path:None});}out.extend(s.entries.iter().filter(|e|e.id!="pinwheel-classic").cloned());out}
 pub(crate) fn select(id:&str)->Result<(),String>{
  let id=if matches!(id,"binary-waterfall"|"alternating-color"){"plain"}else{id};
  let mut s=state().lock().map_err(|_|"Background state unavailable")?;initialize(&mut s)?;
- let source=if id=="passthrough"{None}else if id=="plain"{None}else{let p=s.entries.iter().find(|e|e.id==id).and_then(|e|e.path.as_ref()).ok_or("Background is missing")?;let bytes=std::fs::read(p).map_err(|e|e.to_string())?;if bytes.len()>262144{return Err("Background shader exceeds 256 KiB".into());}let code=String::from_utf8(bytes).map_err(|e|e.to_string())?;validate(&code)?;Some(code)};
+ if id=="passthrough-vr"&&!vr_available(){return Err("Passthrough VR requires wearing the VR goggles".into());}
+ let source=if id=="passthrough-vr"{Some(include_str!("../Render/VRBackground.wgsl").into())}else if id=="passthrough"{None}else if id=="plain"{None}else{let p=s.entries.iter().find(|e|e.id==id).and_then(|e|e.path.as_ref()).ok_or("Background is missing")?;let bytes=std::fs::read(p).map_err(|e|e.to_string())?;if bytes.len()>262144{return Err("Background shader exceeds 256 KiB".into());}let code=String::from_utf8(bytes).map_err(|e|e.to_string())?;validate(&code)?;Some(code)};
  CAPTURE.store(source.as_ref().is_some_and(|s|s.contains("audio_at(")||s.contains("simulation:")||s.contains("frame.levels"))||PIANO_CAPTURE.load(Ordering::Acquire),Ordering::Release);start_audio_input();
  if source.as_ref().is_some_and(|s|s.contains("video_at(")){start_video();}else if !PIANO_VIDEO.load(Ordering::Acquire){if let Some(v)=video_state().lock().unwrap().take(){v.cancel.store(true,Ordering::Release);}}
  s.selected=id.into();s.source=source;load_parameters(id);s.error=None;REVISION.fetch_add(1,Ordering::Release);Ok(())
 }
 pub(crate) fn revision()->u64{REVISION.load(Ordering::Acquire)}
-pub(crate) fn source()->Option<String>{state().lock().ok()?.source.clone()}
+pub(crate) fn source()->Option<String>{let s=state().lock().ok()?;if s.selected=="passthrough-vr"&&!vr_available(){None}else{s.source.clone()}}
 pub(crate) fn selected()->String{state().lock().map(|s|if s.selected.is_empty(){"plain".into()}else{s.selected.clone()}).unwrap_or_else(|_|"plain".into())}
 pub(crate) fn error()->Option<String>{state().lock().ok()?.error.clone()}
 pub(crate) fn report(error:String){if let Ok(mut s)=state().lock(){s.error=Some(error);}}
@@ -69,7 +85,7 @@ pub(crate) fn edit(id:&str)->Result<(),String>{let entry=entry(id)?.and_then(|e|
  #[cfg(not(target_os="macos"))]{Err(format!("Edit {} in your text editor",entry.display()))}
 }
 pub(crate) fn duplicate(id:&str)->Result<String,String>{let entry=entry(id)?.and_then(|e|e.path).ok_or("Select a custom background to duplicate")?;let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_millis();let id=format!("custom-{stamp}");let path=directory()?.join(format!("{id}.wgsl"));std::fs::copy(entry,&path).map_err(|e|e.to_string())?;let mut s=state().lock().unwrap();s.entries.push(Entry{id:id.clone(),name:format!("Custom {stamp}"),path:Some(path)});Ok(id)}
-pub(crate) fn shader(code:&str)->String{format!("{}\n{}",include_str!("../Render/BackgroundHost.wgsl"),code)}
+pub(crate) fn shader(code:&str)->String{if code.starts_with("// Mirror VR mesh"){return format!("{}\n{}",include_str!("../Render/BackgroundHost.wgsl").split("struct BackgroundVertex").next().unwrap(),code);}format!("{}\n{}",include_str!("../Render/BackgroundHost.wgsl"),code)}
 fn validate(code:&str)->Result<(),String>{let full=shader(code);let module=naga::front::wgsl::parse_str(&full).map_err(|e|e.emit_to_string(&full))?;naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).map_err(|e|e.to_string())?;Ok(())}
 pub(crate) fn metadata()->Value{json!({"selected":selected(),"error":error()})}
 
@@ -157,4 +173,77 @@ static PIANO_VIDEO:AtomicBool=AtomicBool::new(false);
 pub(crate) fn read_source(id:&str)->Result<Option<String>,String>{if matches!(id,"plain"|"passthrough"|"alternating-color"|"binary-waterfall"){return Ok(None);}let path=entry(id)?.and_then(|e|e.path).ok_or("Background is missing")?;let bytes=std::fs::read(path).map_err(|e|e.to_string())?;if bytes.len()>262144{return Err("Background shader exceeds 256 KiB".into());}let code=String::from_utf8(bytes).map_err(|e|e.to_string())?;validate(&code)?;Ok(Some(code))}
 pub(crate) fn auxiliary_source(code:Option<&str>){let audio=code.is_some_and(|s|s.contains("audio_at(")||s.contains("simulation:")||s.contains("frame.levels"));PIANO_CAPTURE.store(audio,Ordering::Release);let main=source();CAPTURE.store(audio||main.as_ref().is_some_and(|s|s.contains("audio_at(")||s.contains("simulation:")||s.contains("frame.levels")),Ordering::Release);let video=code.is_some_and(|s|s.contains("video_at("));PIANO_VIDEO.store(video,Ordering::Release);let needs=video&&video_state().lock().unwrap().is_none();if needs{start_video();}}
 
-pub(crate) fn parameters_for(id:&str)->[f32;3]{let data=directory().ok().and_then(|p|std::fs::read(p.join(format!("{id}.params.json"))).ok()).and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);std::array::from_fn(|i|data[i].as_f64().or_else(||data[i].as_bool().map(|v|if v{1.}else{0.})).unwrap_or(if i==0&&!hue_control(id){1.}else{0.}).clamp(0.,1.)as f32)}
+pub(crate) fn parameters_for(id:&str)->[f32;3]{let data=directory().ok().and_then(|p|std::fs::read(p.join(format!("{id}.params.json"))).ok()).and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);std::array::from_fn(|i|data[i].as_f64().or_else(||data[i].as_bool().map(|v|if v{1.}else{0.})).unwrap_or(if id=="passthrough-vr"{[0.,0.,0.5][i]}else if i==0&&!hue_control(id){1.}else{0.}).clamp(0.,1.)as f32)}
+
+/// A portable, bounded description of a visual background. Existing artwork is
+/// referenced by identifier so its shader stays byte-for-byte unchanged.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(tag="type", rename_all="snake_case")]
+pub(crate) enum VisualBlock {
+ Builtin { id: String },
+ Solid { color: [f32; 3] },
+ Blend { first: usize, second: usize, amount: f32 },
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+pub(crate) struct VisualGraph { pub version: u8, pub blocks: Vec<VisualBlock>, pub output: usize }
+impl VisualGraph {
+ pub(crate) fn validate(&self)->Result<(),String>{
+  if self.version!=1 || self.blocks.is_empty() || self.blocks.len()>64 || self.output>=self.blocks.len(){return Err("Invalid visual graph".into());}
+  for (i,b) in self.blocks.iter().enumerate(){match b {
+   VisualBlock::Builtin{id} if builtin_source(id).is_none()=>return Err("Unknown built-in background".into()),
+   VisualBlock::Solid{color} if color.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))=>return Err("Invalid block color".into()),
+   VisualBlock::Blend{first,second,amount} if *first>=i || *second>=i || !amount.is_finite() || !(0.0..=1.0).contains(amount)=>return Err("Invalid block connection".into()),
+   _=>{}
+  }} Ok(())
+ }
+ /// Produce shader code from a fixed vocabulary, never from user-provided code.
+ pub(crate) fn shader(&self)->Result<String,String>{
+  self.validate()?;
+  let mut code=String::new();
+  for (i,b) in self.blocks.iter().enumerate(){if let VisualBlock::Builtin{id}=b {
+   let source=builtin_source(id).ok_or("Unknown built-in background")?;
+   // Namespace every local declaration, allowing multiple effects (or the
+   // same effect twice) to coexist without duplicate WGSL helper names.
+   let mut names = Vec::new();
+   let words: Vec<&str> = source.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|s| !s.is_empty()).collect();
+   for pair in words.windows(2) { if matches!(pair[0], "fn" | "const" | "struct" | "alias") { names.push(pair[1]); } }
+   let mut rewritten = String::new();
+   let mut token = String::new();
+   let emit = |token: &mut String, out: &mut String| { if !token.is_empty() { if names.contains(&token.as_str()) { out.push_str(&format!("visual_{i}_{}", token)); } else { out.push_str(token); } token.clear(); } };
+   for c in source.chars() { if c.is_ascii_alphanumeric() || c == '_' { token.push(c); } else { emit(&mut token, &mut rewritten); rewritten.push(c); } } emit(&mut token, &mut rewritten);
+   code.push_str(&rewritten); code.push('\n');
+  }}
+  code.push_str("fn background(uv:vec2f,time:f32,resolution:vec2f)->vec4f {\n");
+  for (i,b) in self.blocks.iter().enumerate(){let expr=match b {
+   VisualBlock::Builtin{..}=>format!("visual_{i}_background(uv,time,resolution)"),
+   VisualBlock::Solid{color}=>format!("vec4f({:.8},{:.8},{:.8},1.0)",color[0],color[1],color[2]),
+   VisualBlock::Blend{first,second,amount}=>format!("mix(block_{first},block_{second},{amount:.8})"),
+  };code.push_str(&format!("let block_{i} = {expr};\n"));}
+  code.push_str(&format!("return block_{};\n}}\n",self.output));
+  validate(&code)?; Ok(code)
+ }
+}
+#[cfg(test)] mod visual_graph_tests {
+ use super::*;
+ #[test] fn vr_mesh_shader_validates_with_the_shared_host(){validate(include_str!("../Render/VRBackground.wgsl")).unwrap();}
+ #[test] fn vr_observer_is_relative_and_does_not_change_the_player(){
+  let anchor=json!({"position":[100.,40.,-60.]});
+  let live=json!({"position":[102.,40.5,-63.],"yaw":0.4,"pitch":0.2});let before=live.clone();
+  let c=vr_observer(&live,&anchor).unwrap();assert_eq!(c[0],[2.,2.15,-3.,0.]);assert_eq!(live,before);
+  assert!((c[3][1]-0.2f32.sin()).abs()<1e-6);assert!(vr_observer(&Value::Null,&anchor).is_none());
+ }
+ #[test] fn rainbow_art_is_retained_and_graph_compiles(){let g=VisualGraph{version:1,blocks:vec![VisualBlock::Builtin{id:"rainbow".into()},VisualBlock::Solid{color:[0.1,0.2,0.3]},VisualBlock::Blend{first:0,second:1,amount:0.5}],output:2};let shader=g.shader().unwrap();assert!(shader.contains("the same two interpolated triangles"));}
+ #[test] fn repeated_effects_have_independent_shader_names(){let g=VisualGraph{version:1,blocks:vec![VisualBlock::Builtin{id:"rainbow".into()},VisualBlock::Builtin{id:"rainbow".into()},VisualBlock::Blend{first:0,second:1,amount:0.25}],output:2};g.shader().unwrap();}
+ #[test] fn bad_connections_and_unknown_blocks_are_rejected(){let mut g=VisualGraph{version:1,blocks:vec![VisualBlock::Blend{first:0,second:0,amount:0.5}],output:0};assert!(g.shader().is_err());g.blocks=vec![VisualBlock::Builtin{id:"unknown".into()}];assert!(g.shader().is_err());}
+}
+
+/// Save a validated visual recipe together with its generated renderer.
+pub(crate) fn save_visual_graph(graph: &VisualGraph) -> Result<String,String> {
+ let code=graph.shader()?;
+ let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_millis();
+ let id=format!("design-{stamp}");let dir=directory()?;
+ std::fs::write(dir.join(format!("{id}.graph.json")),serde_json::to_vec_pretty(graph).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+ std::fs::write(dir.join(format!("{id}.wgsl")),code).map_err(|e|e.to_string())?;
+ state().lock().unwrap().entries.push(Entry{id:id.clone(),name:format!("Visual design {stamp}"),path:Some(dir.join(format!("{id}.wgsl")))});
+ Ok(id)
+}

@@ -2,8 +2,8 @@
 use serde::{Deserialize,Serialize};
 use serde_json::{json,Value};
 use std::{collections::{BTreeMap,VecDeque},sync::{Mutex,OnceLock}};
-#[derive(Clone,Serialize,Deserialize)]#[serde(default)]pub(crate) struct Config{pub language:String,pub screen_reader:bool,pub spoken_guidance:bool,pub reduced_motion:bool}
-impl Default for Config{fn default()->Self{Self{language:"en".into(),screen_reader:true,spoken_guidance:false,reduced_motion:false}}}
+#[derive(Clone,Serialize,Deserialize)]#[serde(default)]pub(crate) struct Config{pub language:String,pub screen_reader:bool,pub keyboard_navigation:bool,pub spoken_guidance:bool,pub ink_grid:bool,pub reduced_motion:bool}
+impl Default for Config{fn default()->Self{Self{language:"en".into(),screen_reader:true,keyboard_navigation:true,spoken_guidance:false,ink_grid:true,reduced_motion:false}}}
 struct State{config:Config,strings:BTreeMap<String,String>,revision:u64}
 fn path()->Option<std::path::PathBuf>{super::settings::preferences_path().map(|p|p.with_file_name("accessibility.json"))}
 pub(crate) fn languages()->Vec<Value>{serde_json::from_str(include_str!("../Procedures/Locales/catalog.json")).unwrap_or_default()}
@@ -18,6 +18,19 @@ pub(crate) fn set(language:Option<&str>,reader:Option<bool>,speech:Option<bool>,
  let path=path().ok_or("Language settings location unavailable")?;std::fs::create_dir_all(path.parent().unwrap()).map_err(|e|e.to_string())?;let temp=path.with_extension("json.tmp");std::fs::write(&temp,serde_json::to_vec_pretty(&c).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(temp,path).map_err(|e|e.to_string())?;
  if s.config.language!=c.language{s.strings=strings(&c.language);}s.config=c;s.revision+=1;Ok(())
 }
+pub(crate) fn set_ink_grid(enabled:bool)->Result<(),String>{
+ let mut s=state().lock().map_err(|_|"Accessibility settings unavailable")?;let mut c=s.config.clone();c.ink_grid=enabled;
+ let path=path().ok_or("Settings location unavailable")?;std::fs::create_dir_all(path.parent().unwrap()).map_err(|e|e.to_string())?;
+ let temp=path.with_extension("json.tmp");std::fs::write(&temp,serde_json::to_vec_pretty(&c).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(temp,path).map_err(|e|e.to_string())?;s.config=c;s.revision+=1;Ok(())
+}
+pub(crate) fn set_keyboard(enabled:bool)->Result<(),String>{
+ let mut s=state().lock().map_err(|_|"Accessibility settings unavailable")?;
+ let mut c=s.config.clone();c.keyboard_navigation=enabled;
+ let path=path().ok_or("Accessibility settings location unavailable")?;
+ std::fs::create_dir_all(path.parent().unwrap()).map_err(|e|e.to_string())?;
+ let temp=path.with_extension("json.tmp");std::fs::write(&temp,serde_json::to_vec_pretty(&c).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+ std::fs::rename(temp,path).map_err(|e|e.to_string())?;s.config=c;s.revision+=1;Ok(())
+}
 fn translate(s:&str,map:&BTreeMap<String,String>)->String{
  if let Some(t)=map.get(s){return t.clone();}
  if let Some((a,b))=s.split_once(": "){if let Some(t)=map.get(a){return format!("{}: {}",t,map.get(b).map(String::as_str).unwrap_or(b));}}
@@ -31,7 +44,7 @@ pub(crate) fn decorate(surface:&mut Value){
   for label in group["labels"].as_array_mut().into_iter().flatten(){if let Some(t)=label["text"].as_str(){let translated=translate(t,&s.strings);if translated.len()<=1024{label["text"]=json!(translated);}}}
   for item in group.get_mut("accessibility").and_then(Value::as_array_mut).into_iter().flatten(){if let Some(t)=item["label"].as_str(){item["label"]=json!(translate(t,&s.strings));}}
  }
- surface["accessibility_config"]=json!({"language":s.config.language,"reader":s.config.screen_reader,"speech":s.config.spoken_guidance,"rtl":s.config.language=="ar","revision":s.revision});
+ surface["accessibility_config"]=json!({"language":s.config.language,"reader":s.config.screen_reader,"keyboard":s.config.keyboard_navigation,"speech":s.config.spoken_guidance,"rtl":s.config.language=="ar","revision":s.revision});
 }
 #[derive(Clone,Copy)]struct Tap{point:[f64;2],down:bool}
 static INPUT:Mutex<VecDeque<Tap>>=Mutex::new(VecDeque::new());

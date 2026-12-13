@@ -84,7 +84,7 @@ pub(crate) fn step(s: &mut Document, input: &Value) -> Result<Value, String> {
     if !matches!(kind,"audio"|"midi"|"both"){return Err("Unknown spectrum track type".into());}
     let track=input["track"].as_str();
     if track.is_some_and(|id|!s.tracks.contains_key(id)){return Err("Spectrum track no longer exists".into());}
-    let included=|id:&str|s.tracks.get(id).is_some_and(|t|!matches!(t.kind.as_str(),"cc"|"cc3d")&&(kind=="both"||kind==t.kind)&&track.is_none_or(|selected|selected==id));
+    let included=|id:&str|s.tracks.get(id).is_some_and(|t|!matches!(t.kind.as_str(),"cc"|"cc3d"|"meter")&&(kind=="both"||kind==t.kind)&&track.is_none_or(|selected|selected==id));
     let range = match (input.get("start_seconds"), input.get("end_seconds")) {
         (None, None) | (Some(Value::Null), Some(Value::Null)) => None,
         (Some(a), Some(b)) => {
@@ -167,7 +167,7 @@ pub(crate) fn step(s: &mut Document, input: &Value) -> Result<Value, String> {
             // MIDI events, sources, gain automation and the user's mute/solo state.
             copy.clips.retain(|_,c|included(&c.track)||matches!(c.content,super::document::Content::Cc{..}|super::document::Content::Cc3d{..}));
             copy.clip_order.retain(|id|copy.clips.contains_key(id));
-            for t in copy.tracks.values_mut(){if !matches!(t.kind.as_str(),"cc"|"cc3d")&&!included(&t.id){t.mute=true;}}
+            for t in copy.tracks.values_mut(){if !matches!(t.kind.as_str(),"cc"|"cc3d"|"meter")&&!included(&t.id){t.mute=true;}}
             // A selected track's preview observes its pre-route tap even
             // when its real output is disconnected. Make only this isolated
             // copy an audible terminal so its intrinsic delay is still planned.

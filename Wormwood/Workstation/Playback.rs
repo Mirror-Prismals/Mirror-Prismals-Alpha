@@ -84,6 +84,7 @@ fn fader_gain(value: f64) -> f32 {
 }
 
 struct AudioRegion<'a> {
+    phase:usize,
     loop_range:Option<[usize;2]>,
     length:u64,gain:f32,fade_in:f64,fade_out:f64,
     track: usize,
@@ -245,7 +246,7 @@ fn prepare<'a>(state: &'a State, input: &Value, projected_midi: Option<LiveMidi<
         .map(|id| &state.tracks[id])
         .collect();
     let rack=super::drum_rack::Render::prepare(state,&tracks,rate,monitor_only,input["capture_start_frame"].as_u64().or(Some(start)),&render_clock)?;
-    let any_solo = tracks.iter().any(|t| !matches!(t.kind.as_str(),"cc"|"cc3d") && t.solo);
+    let any_solo = tracks.iter().any(|t| !matches!(t.kind.as_str(),"cc"|"cc3d"|"meter") && t.solo);
     let mut audio = Vec::new();
     let mut controls = Vec::new();
     // (frame, off-before-on, track order, clip order, note order, payload)
@@ -283,7 +284,7 @@ fn prepare<'a>(state: &'a State, input: &Value, projected_midi: Option<LiveMidi<
                     let loop_range=clip.loop_range.map(|[a,b]|[frame(a,rate)as usize,frame(b,rate)as usize]).filter(|r|r[1]>r[0]&&r[1]<=available as usize);
                     let last=if loop_range.is_some(){last}else{last.min(first.saturating_add(available))};
                     if last<=start {continue;}
-                    audio.push(AudioRegion { loop_range,
+                    audio.push(AudioRegion { phase:frame(clip.window.as_ref().map_or(0.,|w|w.offset),rate)as usize,loop_range,
                         length:frame(clip.duration(),rate).max(1),gain:clip.gain as f32,fade_in:clip.fade_in,fade_out:clip.fade_out,
                         track: track_index,
                         source,
@@ -292,15 +293,10 @@ fn prepare<'a>(state: &'a State, input: &Value, projected_midi: Option<LiveMidi<
                         offset,
                     });
                 }
-                Content::Midi { bpm, notes, .. } if audible(track, any_solo) => {
+                Content::Midi { bpm, notes, .. } if audible(track, any_solo)&&!super::rhythm_performance::suppressed(&track.id) => {
                     needs_instrument |= !track.default_sound_muted && state.drum_rack.channel(&track.id).is_none() && !state.plugins.has_track(&track.id,true) && notes.iter().any(|note| note.velocity > 0.);
-                    for (note_index, note) in
-                        notes.iter().enumerate().filter(|(_, n)| n.velocity > 0.)
-                    {
-                        let on = frame(clip.start + note.quarter * 60. / bpm, rate);
-                        let off =
-                            frame(clip.start + (note.quarter + note.length) * 60. / bpm, rate)
-                                .max(on + 1);
+                    for (note_index,(on_seconds,off_seconds,note)) in clip.midi_events(source_start as f64/rate as f64-0.12,source_end as f64/rate as f64)?.into_iter().enumerate(){
+                        let on=frame(on_seconds,rate);let off=frame(off_seconds,rate).max(on+1);
                         if builtin && !track.default_sound_muted && state.drum_rack.channel(&track.id).is_none() && !state.plugins.has_track(&track.id,true) && on < source_end && off.saturating_add(frame(0.12, rate)) > source_start {
                             if midi_voices.len() >= 128 {
                                 return Err(
@@ -402,7 +398,7 @@ for (j,track) in tracks.iter().enumerate() {
     let mut pcm=vec![[0.;2];frames];
     for (i,sample) in pcm.iter_mut().enumerate(){let at=render_clock.at(i);
         for region in audio.iter().filter(|r|r.track==j){if at>=region.start&&at<region.end{
-            let index=region.offset+region.loop_range.map_or((at-region.start)as usize,|[a,b]|a+(at-region.start)as usize%(b-a));
+            let index=region.offset+region.loop_range.map_or((at-region.start)as usize,|[a,b]|a+((at-region.start)as usize+region.phase)%(b-a));
             let value=if region.source.sample_rate==rate {region.source.stereo(index)}else{
                 let ratio=region.source.sample_rate as f64/rate as f64;
                 let loops=region.loop_range.map(|[a,b]|[((region.offset+a)as f64*ratio).round()as usize,((region.offset+b)as f64*ratio).round()as usize]).filter(|r|r[1]>r[0]);
@@ -444,7 +440,11 @@ fn finish(state: &State, input: &Value, range: PreparedRange) -> Result<Value, S
     let end = start.checked_add(frames as u64).ok_or("render range overflows the sample clock")?;
     let tracks: Vec<_> = state.track_order.iter().map(|id| &state.tracks[id]).collect();
     let graph_latency=graph.total_latency();
-    let (plugin_pcm, graph_stems, direct_matrix, channel_meters) = graph.complete()?;
+    let summer_active=input["stem_export"]!=true && state.timeline_summer.borrow_mut().enabled();
+    let summer_delays=if summer_active{(0..tracks.len()).map(|i|graph_latency.saturating_sub(graph.output_latency(i))).collect::<Vec<_>>()}else{vec![]};
+    let (plugin_pcm, mut graph_stems, direct_matrix, channel_meters) = graph.complete()?;
+    let groovebox=super::drum_rack::standalone_pcm(state,rate,range.monitor_only,input["capture_start_frame"].as_u64().or(Some(start)),&render_clock)?;
+    for (frame,sample) in graph_stems.iter_mut().zip(&groovebox){frame[0]+=sample[0];frame[3]+=sample[1];}
     let mut buses = vec![[0f32; 4]; frames];
     let mut master = vec![[0f32; 2]; frames];
     let mut preview_pcm=input["preview_track"].as_str().map(|_|vec![[0f32;2];frames]);
@@ -509,11 +509,39 @@ fn finish(state: &State, input: &Value, range: PreparedRange) -> Result<Value, S
     let (matrix_pcm,mix_monitor,mut bus_meters)=super::buses::render(state,&graph_stems,&direct_matrix,rate,&render_clock,master_gain,input["stem_export"]!=true,graph_latency)?;
     if let (Some(all),Some(channels))=(bus_meters.as_array_mut(),channel_meters.as_array()){all.extend(channels.iter().cloned());}
     master=mix_monitor;
+    if summer_active {
+        let mut feeds=Vec::new();
+        for (i,t) in tracks.iter().enumerate().filter(|(_,t)|matches!(t.kind.as_str(),"audio"|"midi")){
+            let mut pcm:Vec<_>=plugin_pcm[i].iter().zip(&range.graph_gains[i]).map(|(f,g)|if audible(t,any_solo){f.map(|x|x*g)}else{[0.;2]}).collect();
+            state.delay_compensation.borrow_mut().apply(&format!("summer-tap:{}",t.id),summer_delays[i],&mut pcm,&render_clock,rate)?;
+            feeds.push((t,pcm));
+        }
+        let taps: Vec<_> = feeds.iter().map(|(track, pcm)| {
+            let mut ports = [track.route.left, track.route.right].map(|bus| bus.map_or(-1, |b| b.index() as i32));
+            if !track.output.is_empty() {
+                ports = [-1; 2];
+                let mut output = track.output.as_str();
+                for _ in 0..state.buses.rows.len() {
+                    let Some(bus) = state.buses.rows.iter().find(|bus| bus.id == output) else { break };
+                    if bus.kind == "matrix" {
+                        ports = [bus.input as i32; 2];
+                        break;
+                    }
+                    if bus.kind != "channel" { break; }
+                    output = &bus.output;
+                }
+            }
+            (track.id.as_str(), pcm.as_slice(), ports[0], ports[1])
+        }).collect();
+        let (generation,at)=render_clock.sequence.map_or((0,start),|s|(s.generation,s.frame));
+        state.timeline_summer.borrow_mut().render(&taps,&buses,&mut master,rate,generation,at)?;
+        for sample in &mut master{for ch in sample{*ch*=master_gain;}}
+    }
     if observe{monitor_meter_peaks=[0.;2];for f in &master{for ch in 0..2{monitor_meter_peaks[ch]=monitor_meter_peaks[ch].max(f[ch].abs());}}}
     let visualization = if observe {
         json!({"revision":state.revision,"sample_rate":rate,
         "start_frame":start,"end_frame":end,"timeline_end_frame":render_clock.end(),"sequence":0,"master_meter_peaks":master_meter_peaks,"monitor_meter_peaks":monitor_meter_peaks,
-        "buses":bus_meters,"tracks":tracks.iter().enumerate().filter(|(_,t)|!matches!(t.kind.as_str(),"cc"|"cc3d")).map(|(i,t)| {
+        "buses":bus_meters,"tracks":tracks.iter().enumerate().filter(|(_,t)|!matches!(t.kind.as_str(),"cc"|"cc3d"|"meter")).map(|(i,t)| {
             let mut observation = observations[i].as_ref().map(|o|o.snapshot(rate)).unwrap_or_else(||
                 json!({"rms_pre_gain":null,"rms_post_gain":null,"rms_l":null,"rms_r":null,
                     "stereo_balance":null,"stereo_width":null,"spectral_centroid_hz":null,
@@ -546,7 +574,7 @@ fn finish(state: &State, input: &Value, range: PreparedRange) -> Result<Value, S
         "midi_events":events,
         "active_notes_at_start":active_notes,"midi_notes_in_range":midi_notes,
         "visualization":visualization,
-        "track_mix":tracks.iter().enumerate().filter(|(_,t)|!matches!(t.kind.as_str(),"cc"|"cc3d")).map(|(i,t)|json!({
+        "track_mix":tracks.iter().enumerate().filter(|(_,t)|!matches!(t.kind.as_str(),"cc"|"cc3d"|"meter")).map(|(i,t)|json!({
             "track":t.id,"audible":audible(t,any_solo),"routing":t.route.snapshot(),"gain":track_gains[i]
         })).collect::<Vec<_>>(),
         "audio_complete":!needs_instrument||builtin,

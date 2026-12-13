@@ -226,6 +226,7 @@ impl State {
         changed
     }
     pub(crate) fn cycle_panel_view(&mut self, edge: Edge) -> bool {
+        if super::panel_pages::config().hidden[edge as usize]{return false;}
         if self.mobile_page.is_some() { return false; }
         if self.fullscreen_target == Some(edge) {
             if self.fullscreen_extent < 1. { self.set_panel_extent(edge, 1.) }
@@ -323,6 +324,7 @@ impl State {
     /// Returns whether the target changed. Repeated held input must not restart
     /// the tap animation. Reversals retain the current slide progress.
     pub(crate) fn set_open(&mut self, edge: Edge, open: bool) -> bool {
+        if self.mobile_page.is_none() && super::panel_pages::config().hidden[edge as usize]{return false;}
         if !open && self.fullscreen_target==Some(edge) {self.set_fullscreen(edge,false);}
         let slide = &mut self.slides[edge as usize];
         if slide.open == open {
@@ -525,7 +527,7 @@ impl State {
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {
-        Snapshot {
+        let mut result=Snapshot {
             slim: self.slim,
             preamp_split: self.preamp_split,
             fullscreen: self.fullscreen,
@@ -537,7 +539,9 @@ impl State {
             left_width_scale: self.size_scale[0],
             bottom_height_scale: self.size_scale[1],
             overview_hide: self.overview_hide,
-        }
+        };
+        if self.mobile_page.is_none(){let hidden=super::panel_pages::config().hidden;for e in 0..4{if hidden[e]{result.extensions[e]=0.;result.open[e]=false;result.fullscreen[e]=0.;result.opening_order[e]=0;result.overview_hide[e]=1.;}}}
+        result
     }
 
     /// The first-order source motion approaches its target asymptotically.

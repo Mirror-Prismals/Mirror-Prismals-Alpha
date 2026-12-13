@@ -126,7 +126,7 @@ impl Manager {
   let ordered=order(&available,selected)?;
   let mut loaded=Vec::new();for id in &ordered {
    let package=&available[id];
-   if matches!(id.as_str(),"real-tape"|"starried"|"hyacinth"|"color-distortion"|"vinyl-sim") && !package.stock {
+   if matches!(id.as_str(),"real-summer"|"in-the-box"|"real-tape"|"starried"|"hyacinth"|"color-distortion"|"vinyl-sim") && !package.stock {
     return Err(format!("Install the Mirror stock edition of {} to use it in this instance",package.name));
    }
    if !package.stock {loaded.push(Loaded::open(package.clone())?);}

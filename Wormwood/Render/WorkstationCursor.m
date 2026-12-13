@@ -20,7 +20,9 @@ static NSString *WWCursorHex(NSColor *color){color=[color colorUsingColorSpace:N
 @property(nonatomic,strong) NSMutableDictionary *config,*saved;
 @property(nonatomic,strong) NSArray *profiles,*icons;
 @property(nonatomic,strong) NSMutableArray *points;
-@property(nonatomic,strong) NSImage *icon;
+@property(nonatomic,strong) NSImage *icon,*roleIcon;
+@property(nonatomic,copy) NSString *role,*requestedRole;
+@property(nonatomic,strong) NSButton *pianoEnabled;
 @property(nonatomic,strong) NSPanel *panel;
 @property(nonatomic,strong) NSComboBox *iconChoice;
 @property(nonatomic,strong) NSPopUpButton *trailChoice;
@@ -36,7 +38,7 @@ static NSString *WWCursorHex(NSColor *color){color=[color colorUsingColorSpace:N
 -(void)setHiddenCursor:(BOOL)value {if(_hiddenCursor==value)return;_hiddenCursor=value;if(value)[NSCursor hide];else[NSCursor unhide];}
 -(void)dealloc{[_timer invalidate];if(_hiddenCursor)[NSCursor unhide];}
 -(void)syncTimer {
- BOOL run=self.active&&(self.icon!=nil||[self.config[@"enabled"]boolValue]);
+ BOOL run=self.active&&(self.icon!=nil||self.roleIcon!=nil||[self.config[@"enabled"]boolValue]);
  if(run&&!self.timer){__weak WWCursorAppearance *weak=self;self.timer=[NSTimer timerWithTimeInterval:1./60. repeats:YES block:^(NSTimer *t){[weak tick];}];[[NSRunLoop mainRunLoop]addTimer:self.timer forMode:NSRunLoopCommonModes];}
  if(!run){[self.timer invalidate];self.timer=nil;[self.points removeAllObjects];self.hiddenCursor=NO;self.hidden=YES;self.needsDisplay=YES;}
 }
@@ -54,7 +56,7 @@ static NSString *WWCursorHex(NSColor *color){color=[color colorUsingColorSpace:N
  if(!self.config){
   self.root=payload[@"root"];self.settingsPath=payload[@"path"];self.points=[NSMutableArray new];
   NSData *data=[NSData dataWithContentsOfFile:self.settingsPath];id value=data.length<65536?[NSJSONSerialization JSONObjectWithData:data?:[NSData data] options:NSJSONReadingMutableContainers error:nil]:nil;
-  self.config=[@{@"icon":@"System",@"enabled":@NO,@"trail":@"classic_katana",@"width":@17,@"lifetime":@0.22,@"size":@32,@"glow":@0.62,@"color_a":@"E8FBFFFF",@"color_b":@"199CCEFF"}mutableCopy];
+  self.config=[@{@"piano_cursors":@YES,@"icon":@"System",@"enabled":@NO,@"trail":@"classic_katana",@"width":@17,@"lifetime":@0.22,@"size":@32,@"glow":@0.62,@"color_a":@"E8FBFFFF",@"color_b":@"199CCEFF"}mutableCopy];
   if([value isKindOfClass:NSDictionary.class])for(NSString *key in self.config){id v=value[key];if(([v isKindOfClass:NSString.class]&&[self.config[key]isKindOfClass:NSString.class])||([v isKindOfClass:NSNumber.class]&&[self.config[key]isKindOfClass:NSNumber.class]))self.config[key]=v;}
   self.saved=[self.config mutableCopy];
   NSString *folder=[self.root stringByAppendingPathComponent:@"Art/AudioWorkstation/Cursors"];
@@ -63,6 +65,9 @@ static NSString *WWCursorHex(NSColor *color){color=[color colorUsingColorSpace:N
   for(NSString *style in @[@"outline",@"basic"]){NSArray *files=[[NSFileManager defaultManager]contentsOfDirectoryAtPath:[folder stringByAppendingPathComponent:style] error:nil];for(NSString *file in [files sortedArrayUsingSelector:@selector(compare:)])if([file.pathExtension.lowercaseString isEqual:@"png"])[icons addObject:[style stringByAppendingPathComponent:file]];}
   self.icons=icons;[self loadIcon];
  }
+ self.requestedRole=[payload[@"role"]isKindOfClass:NSString.class]?payload[@"role"]:nil;
+ NSString *role=[self.config[@"piano_cursors"]boolValue]?self.requestedRole:nil;
+ if(![self.role isEqual:role]){self.role=role;self.roleIcon=role?[[NSImage alloc]initWithContentsOfFile:[[self.root stringByAppendingPathComponent:@"Art/AudioWorkstation/Cursors/outline"]stringByAppendingPathComponent:[role stringByAppendingPathExtension:@"png"]]]:nil;}
  [self syncTimer];
  if(!self.active){[self.timer invalidate];self.timer=nil;[self.points removeAllObjects];self.hiddenCursor=NO;self.hidden=YES;[self.panel close];}
  NSUInteger request=[payload[@"request"]unsignedIntegerValue];if(self.active&&request!=self.request){self.request=request;[self openSettings];}
@@ -74,7 +79,7 @@ static NSString *WWCursorHex(NSColor *color){color=[color colorUsingColorSpace:N
  double now=CACurrentMediaTime(),life=fmin(1.,fmax(.05,[self.config[@"lifetime"]doubleValue]));
  if(!inside){[self.points removeAllObjects];self.hiddenCursor=NO;self.hidden=YES;return;}
  if(self.superview.subviews.lastObject!=self){[self.superview addSubview:self positioned:NSWindowAbove relativeTo:nil];}
- self.hidden=NO;self.hiddenCursor=self.icon!=nil;
+ self.hidden=NO;self.hiddenCursor=self.roleIcon!=nil||self.icon!=nil;
  while(self.points.count&&now-[self.points.firstObject[@"t"]doubleValue]>life)[self.points removeObjectAtIndex:0];
  NSDictionary *last=self.points.lastObject;NSPoint old=[last[@"p"]pointValue];
  if(!last||hypot(old.x-p.x,old.y-p.y)>=1.5){[self.points addObject:@{@"p":[NSValue valueWithPoint:p],@"t":@(now)}];if(self.points.count>128)[self.points removeObjectAtIndex:0];}
@@ -99,7 +104,8 @@ static NSString *WWCursorHex(NSColor *color){color=[color colorUsingColorSpace:N
    [[color colorWithAlphaComponent:alpha*.65]setFill];if([style isEqual:@"crystal"]){NSBezierPath *diamond=[NSBezierPath bezierPath];[diamond moveToPoint:NSMakePoint(dot.x,dot.y-radius*2)];[diamond lineToPoint:NSMakePoint(dot.x+radius,dot.y)];[diamond lineToPoint:NSMakePoint(dot.x,dot.y+radius*2)];[diamond lineToPoint:NSMakePoint(dot.x-radius,dot.y)];[diamond closePath];[diamond fill];}else[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(dot.x-radius,dot.y-radius,2*radius,2*radius)]fill];
   }
  }
- if(self.icon){NSPoint p=[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];double size=fmin(96.,fmax(16.,[self.config[@"size"]doubleValue]));double factor=size/fmax(self.icon.size.width,self.icon.size.height);double w=self.icon.size.width*factor,h=self.icon.size.height*factor;[self.icon drawInRect:NSMakeRect(p.x-2,p.y-2,w,h) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];}
+ NSImage *cursorImage=self.roleIcon?:self.icon;
+ if(cursorImage){NSPoint p=[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];double size=fmin(96.,fmax(16.,[self.config[@"size"]doubleValue]));double factor=size/fmax(cursorImage.size.width,cursorImage.size.height);double w=cursorImage.size.width*factor,h=cursorImage.size.height*factor;[cursorImage drawInRect:NSMakeRect(p.x-2,p.y-2,w,h) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];}
 }
 -(NSTextField*)label:(NSString*)text y:(double)y {NSTextField *v=[NSTextField labelWithString:text];v.frame=NSMakeRect(24,y,200,24);[self.panel.contentView addSubview:v];return v;}
 -(NSSlider*)slider:(double)value low:(double)low high:(double)high y:(double)y {NSSlider *v=[NSSlider sliderWithValue:value minValue:low maxValue:high target:self action:@selector(changed:)];v.frame=NSMakeRect(225,y,320,24);[self.panel.contentView addSubview:v];return v;}
@@ -111,6 +117,7 @@ static NSString *WWCursorHex(NSColor *color){color=[color colorUsingColorSpace:N
  self.preview=[[NSImageView alloc]initWithFrame:NSMakeRect(420,421,64,64)];self.preview.image=self.icon;[glass addSubview:self.preview];
  NSButton *import=[NSButton buttonWithTitle:@"Choose image file…" target:self action:@selector(importIcon:)];import.frame=NSMakeRect(225,447,180,30);[glass addSubview:import];
  [self label:@"Cursor size" y:408];self.sizeSlider=[self slider:[self.config[@"size"]doubleValue] low:16 high:96 y:408];
+ self.pianoEnabled=[NSButton checkboxWithTitle:@"Piano-roll tool cursors" target:self action:@selector(changed:)];self.pianoEnabled.frame=NSMakeRect(280,365,280,28);self.pianoEnabled.state=[self.config[@"piano_cursors"]boolValue];[glass addSubview:self.pianoEnabled];
  self.enabled=[NSButton checkboxWithTitle:@"Cursor trail enabled" target:self action:@selector(changed:)];self.enabled.frame=NSMakeRect(24,365,230,28);self.enabled.state=[self.config[@"enabled"]boolValue];[glass addSubview:self.enabled];
  [self label:@"Trail preset" y:326];self.trailChoice=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(225,326,320,28) pullsDown:NO];for(NSDictionary *p in self.profiles)[self.trailChoice addItemWithTitle:p[@"name"]];for(NSUInteger i=0;i<self.profiles.count;i++)if([self.profiles[i][@"id"]isEqual:self.config[@"trail"]])[self.trailChoice selectItemAtIndex:i];self.trailChoice.target=self;self.trailChoice.action=@selector(presetChanged:);[glass addSubview:self.trailChoice];
  [self label:@"Width" y:282];self.widthSlider=[self slider:[self.config[@"width"]doubleValue] low:2 high:64 y:282];
@@ -122,6 +129,8 @@ static NSString *WWCursorHex(NSColor *color){color=[color colorUsingColorSpace:N
  [panel center];[panel makeKeyAndOrderFront:nil];
 }
 -(void)changed:(id)sender {
+ self.config[@"piano_cursors"]=@(self.pianoEnabled.state==NSControlStateValueOn);self.role=[self.config[@"piano_cursors"]boolValue]?self.requestedRole:nil;
+ self.roleIcon=self.role?[[NSImage alloc]initWithContentsOfFile:[[self.root stringByAppendingPathComponent:@"Art/AudioWorkstation/Cursors/outline"]stringByAppendingPathComponent:[self.role stringByAppendingPathExtension:@"png"]]]:nil;
  self.config[@"enabled"]=@(self.enabled.state==NSControlStateValueOn);self.config[@"width"]=@(self.widthSlider.doubleValue);self.config[@"lifetime"]=@(self.lifeSlider.doubleValue);self.config[@"size"]=@(self.sizeSlider.doubleValue);self.config[@"glow"]=@(self.glowSlider.doubleValue);self.config[@"color_a"]=WWCursorHex(self.colorA.color);self.config[@"color_b"]=WWCursorHex(self.colorB.color);[self syncTimer];
 }
 -(void)presetChanged:(id)sender {NSInteger i=self.trailChoice.indexOfSelectedItem;if(i<0||(NSUInteger)i>=self.profiles.count)return;NSDictionary *p=self.profiles[i];self.config[@"trail"]=p[@"id"];self.widthSlider.doubleValue=[p[@"width"]doubleValue];self.lifeSlider.doubleValue=[p[@"lifetime"]doubleValue];self.glowSlider.doubleValue=[p[@"glow"]doubleValue];NSArray *colors=p[@"colors"];if(colors.count){self.colorA.color=WWCursorColor(colors.firstObject);self.colorB.color=WWCursorColor(colors.lastObject);}[self changed:nil];}

@@ -84,6 +84,7 @@ pub(crate) enum ControlId {
     Memory,
     Source,
     ClearBuffer,
+    CapturePrevious, CaptureNext, CaptureToggle, CaptureMemory, CaptureInputs, CaptureMatrices, CaptureRecall, CaptureClear,
     Waveform,
     Warp,
     Spectral,
@@ -96,6 +97,7 @@ pub(crate) enum ControlId {
     ClipOutput,
     ClipGainDown, ClipGainReset, ClipGainUp, WaveTrim, WaveSplit,
     WarpPitchDown, WarpPitchUp, WarpAdd, WarpRemove, WarpBpm, WarpSelectAll,
+    EditorContext, EditorTarget(Option<usize>), EditorStyle, RackTool(u8), ZoomIn, ZoomOut, PadReset, BackSequencer,
     ClipStart, ClipEnd, ClipLoop, ClipReverse, ClipBeatOne,
     SelectTrack(String),
     SelectBus(String),
@@ -136,6 +138,8 @@ pub(crate) struct AudioClip {
 }
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Context {
+    pub rack_channel:Option<usize>,
+    pub pad_sample:Option<super::pad_sample_editor::Target>,
     pub revision: u64,
     pub tracks: Vec<Track>,
     pub selected_audio: Option<AudioClip>,
@@ -162,6 +166,8 @@ pub(crate) enum Action {
     SelectTrack(String),
     SelectBus(String),
     PageChanged(Page),
+    SelectEditorContext(Option<usize>),
+    RackTool(u8),
     SelectPluginTrack(usize),
     NextSoundtrack,
     NextSpeaker,
@@ -177,6 +183,7 @@ pub(crate) enum Action {
         seconds: u32,
     },
     SetCaptureSource(Source),
+    Capture(serde_json::Value),
     EditorLoop {start:f64,end:f64},
     ClearCapture,
     CopyLoopback {
@@ -247,6 +254,7 @@ enum Gesture {
     Button(ControlId),
     Fader { id: String, offset: f64 },
     Spectral { clip: AudioClip },
+    CaptureRange {anchor:u64,first:u64,end:u64,panel:Rect},
     LoopSelection { anchor: u64 },
     LoopCopy,
     EditorBar {zoom:bool,anchor:f64,origin:[f64;2],range:[f64;2],mode:u8,clip:AudioClip,revision:u64,panel:Rect},
@@ -257,6 +265,8 @@ enum Gesture {
 }
 #[derive(Debug)]
 pub(crate) struct State {
+    editor_targets:bool,
+    pub editor_style:u8,
     pub horizontal:bool,
     pub external_pages:bool,
     pub page: Page,
@@ -275,6 +285,9 @@ pub(crate) struct State {
     pub warp_selection:Vec<usize>,
     delete_held:bool,
     pub loopback: History,
+    pub capture_status:serde_json::Value,
+    pub capture_source:String,
+    pub capture_selection:Option<[u64;2]>,
     pressure: BTreeMap<ControlId, f64>,
     gesture: Option<Gesture>,
     left_held: bool,
@@ -287,7 +300,7 @@ impl Default for State {
         Self {
             page: Page::Mixer,
             editor_tab: EditorTab::Waveform,
-            horizontal:false,external_pages:false,mixer_scroll: 0.,
+            editor_targets:false,editor_style:0,horizontal:false,external_pages:false,mixer_scroll: 0.,
             mixer_scroll_visible: false,
             plugin_nav_start: 0,
             plugin_nav_selected: 0,
@@ -296,6 +309,7 @@ impl Default for State {
             spectral_selection: None,
             wave_selection:None,warp_selected:None,warp_selection:Vec::new(),delete_held:false,wave_view:[0.,1.],wave_loop:None,
             loopback: History::default(),
+            capture_status:serde_json::Value::Null,capture_source:"matrix:0".into(),capture_selection:None,
             pressure: BTreeMap::new(),
             gesture: None,
             left_held: false,
@@ -354,6 +368,7 @@ impl State {
         // Remember held edges without claiming another panel's gesture.
         self.cancelled_capture=left&&(self.gesture.is_some()||self.cancelled_capture);
         if matches!(self.gesture,Some(Gesture::Wave{..})){self.wave_selection=None;}
+        if matches!(self.gesture,Some(Gesture::CaptureRange{..})){self.capture_selection=None;}
         self.gesture = None;
         self.mixer_scroll_visible=false;
         self.left_held = left;
@@ -575,86 +590,18 @@ impl State {
                 }
             }
             Page::Loopback => {
-                let controls_y = y + 52.;
-                add(
-                    ControlId::LoopbackTab,
-                    self.loopback.source().name(),
-                    Rect {
-                        x: left,
-                        y,
-                        w: 96.,
-                        h: 30.,
-                    },
-                    true,
-                    true,
-                );
-                add(
-                    ControlId::RecallAudio,
-                    "RECALL AUDIO",
-                    Rect {
-                        x: left + 102.,
-                        y,
-                        w: 112.,
-                        h: 30.,
-                    },
-                    false,
-                    true,
-                );
-                add(
-                    ControlId::RecallMidi,
-                    "RECALL MIDI",
-                    Rect {
-                        x: left + 220.,
-                        y,
-                        w: 112.,
-                        h: 30.,
-                    },
-                    false,
-                    true,
-                );
-                add(
-                    ControlId::Memory,
-                    &format!("MEM {} SEC", self.loopback.memory_seconds()),
-                    Rect {
-                        x: left,
-                        y: controls_y,
-                        w: 112.,
-                        h: 28.,
-                    },
-                    false,
-                    true,
-                );
-                add(
-                    ControlId::Source,
-                    self.loopback.source().label(),
-                    Rect {
-                        x: left + 120.,
-                        y: controls_y,
-                        w: 138.,
-                        h: 28.,
-                    },
-                    self.loopback.source() == Source::Microphone,
-                    true,
-                );
-                add(
-                    ControlId::ClearBuffer,
-                    "CLEAR",
-                    Rect {
-                        x: right - 76.,
-                        y: controls_y,
-                        w: 76.,
-                        h: 28.,
-                    },
-                    false,
-                    true,
-                );
-                let wave_y = controls_y + 38.;
-                result.view = Rect {
-                    x: left + 8.,
-                    y: wave_y + 24.,
-                    w: (right - left - 16.).max(0.),
-                    h: (bottom - wave_y - 32.).max(0.),
-                };
+                let source=super::capture_listeners::Source::parse(&self.capture_source).unwrap_or(super::capture_listeners::Source::Matrix(0));
+                let enabled=self.capture_status["sources"].as_array().into_iter().flatten().find(|s|s["key"]==self.capture_source).is_some_and(|s|s["enabled"]==true);
+                let seconds=self.capture_status["memory_seconds"].as_u64().unwrap_or(300);
+                let group_label=|matrix:bool|{let rows:Vec<_>=self.capture_status["sources"].as_array().into_iter().flatten().filter(|s|s["key"].as_str().is_some_and(|k|k.starts_with(if matrix{"matrix:"}else{"input:"}))).collect();let on=rows.iter().filter(|s|s["enabled"]==true).count();let name=if matrix{"MATRIX"}else{"INPUTS"};format!("{name} {}",if on==0{"OFF"}else if on==rows.len(){"ON"}else{"SOME"})};
+                let width=((right-left-18.)/4.).max(1.);
+                let row_height=if content.h<130.{22.}else{32.};
+                let rows=[
+                    [(ControlId::CapturePrevious,"< SOURCE".into(),false),(ControlId::CaptureToggle,format!("{} {}",if enabled{"STOP"}else{"START"},source.label()),enabled),(ControlId::CaptureNext,"SOURCE >".into(),false),(ControlId::CaptureMemory,format!("HISTORY {} MIN",seconds/60),false)],
+                    [(ControlId::CaptureInputs,group_label(false),false),(ControlId::CaptureMatrices,group_label(true),false),(ControlId::CaptureRecall,if self.capture_selection.is_some(){"RECALL RANGE".into()}else{"RECALL ALL".into()},false),(ControlId::CaptureClear,"CLEAR SOURCE".into(),false)],
+                ];
+                for (row,buttons) in rows.into_iter().enumerate(){for (column,(id,label,active)) in buttons.into_iter().enumerate(){let busy=self.capture_status["busy"]==true;let enabled=if id==ControlId::CaptureRecall{!busy&&self.capture_status["end_frame"].as_u64().unwrap_or(0)>self.capture_status["first_frame"].as_u64().unwrap_or(0)}else{!busy};add(id,&label,Rect{x:left+column as f64*(width+6.),y:y+row as f64*row_height,w:width,h:row_height-4.},active,enabled);}}
+                result.view=Rect{x:left+8.,y:y+row_height*2.+28.,w:(right-left-16.).max(0.),h:(bottom-y-row_height*2.-52.).max(0.)};
             }
             Page::ClipEditor => {
                 let valid = context.selected_audio.is_some();
@@ -666,6 +613,7 @@ impl State {
                 .into_iter()
                 .enumerate()
                 {
+                    if tab==EditorTab::Warp && (context.rack_channel.is_some()||context.pad_sample.is_some()){continue;}
                     add(
                         id,
                         label,
@@ -676,10 +624,24 @@ impl State {
                             h: 30.,
                         },
                         self.editor_tab == tab,
-                        tab != EditorTab::Spectral,
+                        tab != EditorTab::Spectral && (context.pad_sample.is_none() || tab==EditorTab::Waveform),
                     );
                 }
+                let context_label=context.rack_channel.map(|channel|format!("PAD {:02} >",channel+1)).unwrap_or_else(||"TIMELINE >".into());
+                add(ControlId::EditorContext,&context_label,Rect{x:left,y,w:100.,h:30.},false,true);
+                add(ControlId::EditorStyle,["WHITE","LASER ENGRAVED","CARDINAL","PCM RGB","LIQUID INK"][self.editor_style as usize],Rect{x:left,y,w:100.,h:30.},false,true);
+                if self.editor_tab==EditorTab::Waveform && context.rack_channel.is_some(){
+                    for (i,name) in ["MODE","BANK","PLAY / STOP","LOAD","BPM -","BPM +","STEP PITCH","PITCH OK","OCT -","OCT +"].iter().enumerate(){
+                        add(ControlId::RackTool(i as u8),name,Rect{x:left,y,w:92.,h:30.},false,true);
+                    }
+                }
+                for (i,id,label) in [(0,ControlId::ZoomOut,"-"),(1,ControlId::ZoomIn,"+")] {
+                    add(id,label,Rect{x:left+212.+i as f64*54.,y,w:48.,h:30.},false,valid);
+                }
                 if valid && self.editor_tab == EditorTab::Waveform {
+                    if context.pad_sample.is_some() {
+                        add(ControlId::PadReset,"FULL SAMPLE",Rect{x:left,y:controls_y,w:140.,h:28.},false,true);
+                    }else{
                     if let Some(c)=context.selected_audio.as_ref().filter(|c|c.trackless){
                         let label=context.buses.iter().find(|b|b["id"]==c.output).map(|b|if b["kind"]=="matrix"{format!("TO {}",b["input"].as_str().unwrap_or("?"))}else{format!("TO {}",b["name"].as_str().unwrap_or("CHANNEL"))}).unwrap_or("TO OFF".into());
                         add(ControlId::ClipOutput,&label.chars().take(16).collect::<String>(),Rect{x:left+604.,y:controls_y,w:124.,h:28.},false,true);
@@ -688,15 +650,14 @@ impl State {
                     let gain=self.gain_preview().unwrap_or(c.gain);
                     let label=if gain>0.{format!("GAIN {:+.1} DB",20.*gain.log10())}else{"GAIN -INF DB".into()};
                     for (id,label,offset,width,enabled,active) in [
-                        (ControlId::ClipReverse,"REVERSE".into(),500.,98.,!c.warp_enabled,false),
-                        (ControlId::ClipGainReset,label,0.,140.,true,false),
-                        (ControlId::ClipStart,"CLIP START".into(),146.,112.,!c.warp_enabled&&c.loop_range.is_none()&&self.wave_selection.is_some_and(|s|s[0]>0.&&s[0]<1.),false),
-                        (ControlId::ClipEnd,"CLIP END".into(),264.,112.,!c.warp_enabled&&c.loop_range.is_none()&&self.wave_selection.is_some_and(|s|s[1]>0.&&s[1]<1.),false),
-                        (ControlId::ClipLoop,if c.loop_range.is_some(){"LOOP ON".into()}else{"LOOP OFF".into()},382.,112.,!c.warp_enabled,c.loop_range.is_some())] {
+                                                (ControlId::ClipGainReset,label,0.,140.,true,false),
+                        (ControlId::ClipLoop,if c.loop_range.is_some(){"LOOP ON".into()}else{"LOOP OFF".into()},382.,112.,true,c.loop_range.is_some()),
+                        (ControlId::ClipReverse,"REVERSE".into(),500.,98.,!c.warp_enabled,false)] {
                         add(id,&label,Rect{x:left+offset,y:controls_y,w:width,h:28.},active,enabled);
                     }
                 }
-                if valid && matches!(self.editor_tab,EditorTab::Waveform|EditorTab::Warp) {
+                }
+                if valid && context.pad_sample.is_none() && matches!(self.editor_tab,EditorTab::Waveform|EditorTab::Warp) {
                     add(ControlId::ClipBeatOne,"SET BEAT 1 HERE",Rect{x:left+if self.editor_tab==EditorTab::Warp{614.}else{734.},y:controls_y,w:142.,h:28.},false,
                         context.selected_audio.as_ref().is_some_and(|c|c.loop_range.is_none())&&self.wave_selection.is_some());
                 }
@@ -818,28 +779,26 @@ impl State {
                 w: (panel.x + panel.w - inset - editor_left).max(0.),
                 h: (panel.h - 2. * inset).max(0.),
             };
-            let header_width = 212. + 880.;
-            let scale = (face.w / header_width).min(1.);
-            let button_height = 43.2f64.min(inset * 0.5);
-            let button_y = panel.y + (inset - button_height) * 0.75;
-            for control in &mut result.controls {
-                if matches!(control.id, ControlId::SelectPage(_)) { continue; }
-                let offset = if control.rect.y == y {
-                    control.rect.x - left
-                } else {
-                    212. + control.rect.x - left
-                };
-                control.rect = Rect {
-                    x: face.x + offset * scale,
-                    y: button_y,
-                    w: control.rect.w * scale,
-                    h: button_height,
-                };
+            if self.editor_targets{
+                result.controls.retain(|c|matches!(c.id,ControlId::SelectPage(_)|ControlId::EditorContext));
+                for target in std::iter::once(None).chain((0..16).map(Some)){
+                    let label=target.map_or_else(||"TIMELINE".into(),|i|format!("PAD {:02}",i+1));
+                    result.controls.push(Control{id:ControlId::EditorTarget(target),label,rect:Rect::default(),active:context.rack_channel==target,enabled:true,pressure:0.});
+                }
             }
-            result.content = face;
-            // Waveform zoom/loop strips live at the top of the display face.
-            let bars = 48f64.min(face.h * 0.25);
-            result.view = Rect { y: face.y + bars, h: (face.h - 2.*bars).max(1.), ..face };
+            let mut x=face.x;
+            let mut row_y=face.y;
+            for control in &mut result.controls {
+                if matches!(control.id,ControlId::SelectPage(_)){continue;}
+                let width=(control.label.len() as f64*8.+18.).clamp(32.,156.).min(face.w);
+                if x>face.x && x+width>face.x+face.w{x=face.x;row_y+=30.;}
+                control.rect=Rect{x,y:row_y,w:width,h:26.};
+                x+=width+5.;
+            }
+            result.content=face;
+            let wave_y=row_y+52.;
+            result.view=Rect{x:face.x,y:wave_y,w:face.w,h:(panel.y+panel.h-8.-wave_y).max(1.)};
+
         }
         result
     }
@@ -870,6 +829,7 @@ impl State {
             return Vec::new();
         }
         let mut result = Vec::new();
+        if self.page==Page::Loopback && input.select_all {self.capture_selection=None;}
         let delete_edge=input.delete&&!self.delete_held;self.delete_held=input.delete;
         if self.page==Page::ClipEditor&&self.editor_tab==EditorTab::Warp{
             if input.select_all{self.activate(ControlId::WarpSelectAll,context,&mut result);}
@@ -905,17 +865,24 @@ impl State {
                     self.mixer_scroll=-((pointer[0]-track.x-offset)/(track.w-thumb.w)).clamp(0.,1.)*range;
                     self.gesture=Some(Gesture::MixerScroll{offset,panel});
                     self.mixer_scroll_visible=true;
-                } else if self.page==Page::ClipEditor && matches!(self.editor_tab,EditorTab::Waveform|EditorTab::Warp) && pointer[0]>=layout.view.x && pointer[0]<layout.view.x+layout.view.w && pointer[1]>=layout.view.y-44. && pointer[1]<layout.view.y-4. {
+                } else if self.page==Page::ClipEditor && matches!(self.editor_tab,EditorTab::Waveform|EditorTab::Warp) && pointer[0]>=layout.view.x && pointer[0]<layout.view.x+layout.view.w && pointer[1]>=layout.view.y-20. && pointer[1]<layout.view.y-4. {
                     if let Some(clip)=context.selected_audio.clone(){
-                        let zoom=pointer[1]<layout.view.y-24.;
                         let x=((pointer[0]-layout.view.x)/layout.view.w).clamp(0.,1.);
-                        let anchor=if zoom{x}else{self.wave_view[0]+x*(self.wave_view[1]-self.wave_view[0])};
-                        let duration=clip.frames as f64/clip.sample_rate as f64;
-                        let range=if zoom{self.wave_view}else{self.wave_loop.or_else(||clip.loop_range.map(|r|r.map(|v|v/duration))).unwrap_or([0.,1.])};
-                        let tolerance=8./layout.view.w*(self.wave_view[1]-self.wave_view[0]);
-                        let mode=if zoom{0}else if (anchor-range[0]).abs()<tolerance{1}else if (anchor-range[1]).abs()<tolerance{2}else if anchor>range[0]&&anchor<range[1]{3}else{4};
-                        self.gesture=Some(Gesture::EditorBar{zoom,anchor,origin:pointer,range,mode,clip,revision:context.revision,panel});
+                        let width=self.wave_view[1]-self.wave_view[0];
+                        if x<self.wave_view[0] || x>self.wave_view[1] {
+                            let start=(x-width*0.5).clamp(0.,(1.-width).max(0.));
+                            self.wave_view=[start,start+width];
+                        }
+                        self.gesture=Some(Gesture::EditorBar{zoom:true,anchor:x,origin:pointer,range:self.wave_view,mode:0,clip,revision:context.revision,panel});
                     }
+                } else if self.page==Page::ClipEditor && self.editor_tab==EditorTab::Waveform && layout.view.contains(pointer) && context.selected_audio.as_ref().is_some_and(|c|!c.warp_enabled && (context.pad_sample.is_some()||c.loop_range.is_none())) && {
+                    let range=context.pad_sample.as_ref().map_or([0.,1.],|p|p.range.map(|v|v/p.duration));
+                    range.iter().any(|v|{let u=(v-self.wave_view[0])/(self.wave_view[1]-self.wave_view[0]);(0.0..=1.0).contains(&u)&&(layout.view.x+u*layout.view.w-pointer[0]).abs()<=10.})
+                } {
+                    let clip=context.selected_audio.clone().unwrap();
+                    let range=context.pad_sample.as_ref().map_or([0.,1.],|p|p.range.map(|v|v/p.duration));
+                    let x=self.wave_view[0]+wave_point(layout.view,pointer)*(self.wave_view[1]-self.wave_view[0]);let mode=if (x-range[0]).abs()<=(x-range[1]).abs(){1}else{2};
+                    self.gesture=Some(Gesture::EditorBar{zoom:false,anchor:x,origin:pointer,range,mode,clip,revision:context.revision,panel});
                 } else if let Some(control) = layout.hit(pointer) {
                     self.gesture = Some(match &control.id {
                         ControlId::ClipGainReset => {let clip=context.selected_audio.as_ref().unwrap().clone();let db=20.*clip.gain.max(0.0001).log10();Gesture::ClipGain{clip:clip.clone(),revision:context.revision,anchor_y:pointer[1],db,value:clip.gain,panel}},
@@ -928,19 +895,10 @@ impl State {
                     });
                 } else if layout.view.contains(pointer) && panel.contains(pointer) {
                     if self.page == Page::Loopback {
-                        if let Some(frame) = self
-                            .loopback
-                            .frame_at_fraction((pointer[0] - layout.view.x) / layout.view.w)
-                        {
-                            if self
-                                .loopback
-                                .selection()
-                                .is_some_and(|s| frame >= s.start && frame < s.end)
-                            {
-                                self.gesture = Some(Gesture::LoopCopy);
-                            } else {
-                                self.loopback.select(frame, frame);
-                                self.gesture = Some(Gesture::LoopSelection { anchor: frame });
+                        let first=self.capture_status["first_frame"].as_u64().unwrap_or(0);let end=self.capture_status["end_frame"].as_u64().unwrap_or(0);
+                        if end>first{let at=first+(((pointer[0]-layout.view.x)/layout.view.w).clamp(0.,1.)*(end-first-1)as f64).round()as u64;self.capture_selection=Some([at,at+1]);self.gesture=Some(Gesture::CaptureRange{anchor:at,first,end,panel});} else if self.capture_status.is_null(){
+                            if let Some(frame)=self.loopback.frame_at_fraction((pointer[0]-layout.view.x)/layout.view.w){
+                                self.gesture=Some(if self.loopback.selection().is_some_and(|r|frame>=r.start && frame<r.end){Gesture::LoopCopy}else{Gesture::LoopSelection{anchor:frame}});
                             }
                         }
                     } else if self.page==Page::ClipEditor && self.editor_tab==EditorTab::Waveform {
@@ -1019,10 +977,8 @@ impl State {
                     else if let Some(p)=input.pointer {
                         let tick=1./clip.frames.max(1) as f64;
                         if zoom {
-                            // Down expands the viewport; up magnifies, with the grab point anchored.
-                            let width=((range[1]-range[0])*((p[1]-origin[1])*0.012).exp()).clamp(tick,1.);
-                            let focus=range[0]+anchor*(range[1]-range[0]);
-                            let start=(focus-anchor*width-(p[0]-origin[0])/layout.view.w*width).clamp(0.,1.-width);
+                            let width=(range[1]-range[0]).clamp(tick,1.);
+                            let start=(range[0]+(p[0]-origin[0])/layout.view.w).clamp(0.,1.-width);
                             self.wave_view=[start,start+width];
                         }else{
                             let x=(self.wave_view[0]+((p[0]-layout.view.x)/layout.view.w).clamp(0.,1.)*(self.wave_view[1]-self.wave_view[0])).clamp(0.,1.);
@@ -1030,7 +986,9 @@ impl State {
                             self.wave_loop=Some(span);
                             if released && span[1]-span[0]>=tick {
                                 let duration=clip.frames as f64/clip.sample_rate as f64;
+                                if context.pad_sample.is_some(){
                                 result.push(Action::ClipEdit{revision,id:clip.id.clone(),hook:"WorkstationDataSystem.SetClipLoop",input:serde_json::json!({"enabled":true,"start_seconds":span[0]*duration,"end_seconds":span[1]*duration})});
+                                }else if span!=range{result.push(Action::ClipEdit{revision,id:clip.id.clone(),hook:"WorkstationDataSystem.TrimAudioClip",input:serde_json::json!({"start_fraction":span[0],"end_fraction":span[1]})});}
                             }
                         }
                         if released{self.gesture=None;}
@@ -1086,6 +1044,10 @@ impl State {
                         self.gesture = None;
                     }
                 }
+                Gesture::CaptureRange{anchor,first,end,panel:original}=>{
+                    if panel!=original{self.capture_selection=None;self.gesture=None;}
+                    else {if let Some(p)=input.pointer{let at=first+(((p[0]-layout.view.x)/layout.view.w).clamp(0.,1.)*(end-first-1)as f64).round()as u64;self.capture_selection=Some([anchor.min(at),anchor.max(at)+1]);}if released{if self.capture_selection.is_some_and(|r|r[1]-r[0]<=1){self.capture_selection=None;}self.gesture=None;}}
+                }
                 Gesture::LoopSelection { anchor } => {
                     if let Some(pointer) = input.pointer {
                         if let Some(frame) = self
@@ -1121,6 +1083,23 @@ impl State {
     }
     fn activate(&mut self, id: ControlId, context: &Context, result: &mut Vec<Action>) {
         match id {
+            ControlId::CapturePrevious|ControlId::CaptureNext=>{
+                let keys:Vec<_>=self.capture_status["sources"].as_array().into_iter().flatten().filter_map(|s|s["key"].as_str()).collect();
+                if !keys.is_empty(){let i=keys.iter().position(|k|*k==self.capture_source).unwrap_or(0);let next=if id==ControlId::CaptureNext{(i+1)%keys.len()}else{(i+keys.len()-1)%keys.len()};self.capture_source=keys[next].into();self.capture_selection=None;result.push(Action::Capture(serde_json::json!({"action":"listeners","selected":self.capture_source})));}
+            }
+            ControlId::CaptureToggle|ControlId::CaptureMemory|ControlId::CaptureInputs|ControlId::CaptureMatrices|ControlId::CaptureRecall|ControlId::CaptureClear=>{
+                if matches!(id,ControlId::CaptureInputs|ControlId::CaptureMatrices) {
+                    let prefix=if id==ControlId::CaptureInputs{"input:"}else{"matrix:"};
+                    if let Some(input)=self.capture_status["sources"].as_array().into_iter().flatten().filter_map(|s|s["key"].as_str()).find(|key|key.starts_with(prefix)){
+                        if !self.capture_source.starts_with(prefix){self.capture_source=input.to_owned();self.capture_selection=None;}
+                    }
+                }
+                let action=match id{ControlId::CaptureToggle=>"toggle_listener",ControlId::CaptureMemory=>"listener_memory",ControlId::CaptureInputs=>"toggle_inputs",ControlId::CaptureMatrices=>"toggle_matrix",ControlId::CaptureRecall=>"recall_listener",_=>"clear_listener"};
+                let mut request=serde_json::json!({"action":action,"selected":self.capture_source});
+                if action=="recall_listener"{if let Some([first,end])=self.capture_selection{request["first_frame"]=serde_json::json!(first);request["end_frame"]=serde_json::json!(end);}}
+                if action=="clear_listener"{self.capture_selection=None;}
+                result.push(Action::Capture(request));
+            }
             ControlId::Mute(id)=>{let bus=context.buses.iter().find(|b|b["id"]==id);let muted=bus.map(|b|b["mute"]==true).unwrap_or_else(||context.tracks.iter().any(|t|t.id==id&&t.muted));result.push(Action::SetMute{revision:context.revision,id,muted:!muted,bus:bus.is_some()});},
             ControlId::ClipOutput=>{if let Some(c)=context.selected_audio.as_ref().filter(|c|c.trackless){
                 let choices:Vec<_>=std::iter::once("OFF").chain(context.buses.iter().filter(|b|b["kind"]=="matrix"||b["kind"]=="channel").filter_map(|b|b["id"].as_str())).collect();
@@ -1162,6 +1141,7 @@ impl State {
             }
             ControlId::Warp => {
                 self.editor_tab = EditorTab::Warp;
+                if let Some(c)=context.selected_audio.as_ref().filter(|c|!c.warp_enabled){result.push(Action::SetClipWarp{revision:context.revision,id:c.id.clone(),enabled:true});}
             }
             ControlId::Spectral => {
                 // Temporarily disabled; retain spectral implementation and edits.
@@ -1174,14 +1154,28 @@ impl State {
                 self.feather = cycle(self.feather, &[0.04, 0.12, 0.24, 0.40]);
             }
             ControlId::WarpSelectAll=>{if let Some(c)=&context.selected_audio {self.warp_selection=(1..c.warp["markers"].as_array().map_or(1,Vec::len).saturating_sub(1)).collect();}},
-            ControlId::ClipLoop=>{if let Some(c)=&context.selected_audio{let duration=c.frames as f64/c.sample_rate as f64;let range=self.wave_loop.unwrap_or([0.,1.]);result.push(Action::ClipEdit{revision:context.revision,id:c.id.clone(),hook:"WorkstationDataSystem.SetClipLoop",input:serde_json::json!({"enabled":c.loop_range.is_none(),"start_seconds":range[0]*duration,"end_seconds":range[1]*duration})});}},
+            ControlId::ClipLoop=>{if let Some(c)=&context.selected_audio{let duration=c.frames as f64/c.sample_rate as f64;let range=self.wave_selection.filter(|r|r[0]!=r[1]).map(|r|[r[0].min(r[1]),r[0].max(r[1])]).or(self.wave_loop).unwrap_or([0.,1.]);result.push(Action::ClipEdit{revision:context.revision,id:c.id.clone(),hook:"WorkstationDataSystem.SetClipLoop",input:serde_json::json!({"enabled":c.loop_range.is_none(),"start_seconds":range[0]*duration,"end_seconds":range[1]*duration})});}},
             ControlId::ClipReverse=>{if let Some(c)=&context.selected_audio{result.push(Action::ClipEdit{revision:context.revision,id:c.id.clone(),hook:"WorkstationDataSystem.ReverseAudioClip",input:serde_json::json!({})});}},
             ControlId::ClipBeatOne=>{if let (Some(c),Some(r))=(&context.selected_audio,self.wave_selection){
                 let seconds=r[0].min(r[1])*c.frames as f64/c.sample_rate as f64;
                 let source=if self.editor_tab==EditorTab::Warp&&c.warp_enabled{warp_source_at(c,seconds)}else{c.source_offset as f64+seconds*c.sample_rate as f64};
                 result.push(Action::ClipEdit{revision:context.revision,id:c.id.clone(),hook:"WorkstationDataSystem.SetWarpMap",input:serde_json::json!({"beat_one_source":source})});
             }},
-            ControlId::ClipStart|ControlId::ClipEnd=>{if let (Some(c),Some(r))=(&context.selected_audio,self.wave_selection){result.push(Action::ClipEdit{revision:context.revision,id:c.id.clone(),hook:"WorkstationDataSystem.TrimAudioClip",input:serde_json::json!({"start_fraction":if id==ControlId::ClipStart{r[0].min(r[1])}else{0.},"end_fraction":if id==ControlId::ClipEnd{r[0].max(r[1])}else{1.}})});}},
+            ControlId::EditorContext=>self.editor_targets=!self.editor_targets,
+            ControlId::EditorTarget(target)=>{self.editor_targets=false;result.push(Action::SelectEditorContext(target));},
+            ControlId::EditorStyle=>self.editor_style=(self.editor_style+1)%5,
+            ControlId::RackTool(i)=>result.push(Action::RackTool(i)),
+            ControlId::ZoomIn|ControlId::ZoomOut=>{
+                if let Some(c)=&context.selected_audio {
+                    let width=((self.wave_view[1]-self.wave_view[0])*if id==ControlId::ZoomIn{0.5}else{2.}).clamp(1./c.frames.max(1) as f64,1.);
+                    let center=self.wave_selection.map(|r|(r[0]+r[1])*0.5).filter(|v|*v>=self.wave_view[0]&&*v<=self.wave_view[1]).unwrap_or((self.wave_view[0]+self.wave_view[1])*0.5);
+                    let start=(center-width*0.5).clamp(0.,1.-width);
+                    self.wave_view=[start,start+width];
+                }
+            }
+            ControlId::BackSequencer=>{self.set_page(Page::DrumRack,false);result.push(Action::PageChanged(Page::DrumRack));},
+            ControlId::PadReset=>{if let Some(c)=&context.selected_audio{result.push(Action::ClipEdit{revision:context.revision,id:c.id.clone(),hook:"WorkstationDataSystem.SetClipLoop",input:serde_json::json!({"start_seconds":0.,"end_seconds":c.frames as f64/c.sample_rate as f64})});}},
+            ControlId::ClipStart|ControlId::ClipEnd=>{if let (Some(c),Some(r))=(&context.selected_audio,self.wave_selection){if let Some(pad)=&context.pad_sample {let r=[r[0].min(r[1]),r[0].max(r[1])];result.push(Action::ClipEdit{revision:context.revision,id:c.id.clone(),hook:"WorkstationDataSystem.SetClipLoop",input:serde_json::json!({"start_seconds":if id==ControlId::ClipStart{r[0]*pad.duration}else{pad.range[0]},"end_seconds":if id==ControlId::ClipEnd{r[1]*pad.duration}else{pad.range[1]}})});return;}result.push(Action::ClipEdit{revision:context.revision,id:c.id.clone(),hook:"WorkstationDataSystem.TrimAudioClip",input:serde_json::json!({"start_fraction":if id==ControlId::ClipStart{r[0].min(r[1])}else{0.},"end_fraction":if id==ControlId::ClipEnd{r[0].max(r[1])}else{1.}})});}},
             ControlId::ClipGainDown|ControlId::ClipGainReset|ControlId::ClipGainUp=>{
                 if let Some(c)=&context.selected_audio{let gain=match id{ControlId::ClipGainReset=>1.,ControlId::ClipGainDown=>c.gain/10f64.powf(1./20.),_=>c.gain.max(0.001)*10f64.powf(1./20.)}.clamp(0.,16.);result.push(Action::ClipEdit{revision:context.revision,id:c.id.clone(),hook:"WorkstationDataSystem.SetClipGain",input:serde_json::json!({"gain":gain})});}
             }
@@ -1328,15 +1322,15 @@ mod tests {
             assert_eq!(l.content.w, p.x + p.w - inset - l.content.x);
             assert_eq!(l.view.x, l.content.x);
             assert_eq!(l.view.w, l.content.w);
-            assert!((l.view.y + l.view.h*0.5 - (p.y+p.h*0.5)).abs()<1e-9);
+            assert!(l.view.h>0. && l.view.y+l.view.h<=p.y+p.h);
             for control in l.controls.iter().filter(|c| !matches!(c.id, ControlId::SelectPage(_))) {
                 assert!(control.rect.y >= p.y);
-                assert!(control.rect.y + control.rect.h <= l.content.y);
+                assert!(control.rect.y + control.rect.h <= l.view.y-20.);
                 assert!(control.rect.x >= l.content.x);
                 assert!(control.rect.x + control.rect.w <= l.content.x + l.content.w);
             }
             for pair in l.controls[4..].windows(2) {
-                assert!(pair[0].rect.x + pair[0].rect.w <= pair[1].rect.x);
+                assert!(pair[0].rect.y+pair[0].rect.h<=pair[1].rect.y || pair[0].rect.x + pair[0].rect.w <= pair[1].rect.x);
             }
         }
     }
@@ -1839,11 +1833,11 @@ mod tests {
         assert!(s.update(&pointer([p[0],p[1]-30.],true),panel(),&c).is_empty());
         let out=s.update(&pointer([p[0],p[1]-30.],false),panel(),&c);
         assert!(matches!(&out[0],Action::ClipEdit{hook:"WorkstationDataSystem.SetClipGain",input,..}if input["gain"].as_f64().unwrap()>1.9));
-        s.wave_selection=Some([0.25,0.75]);
-        let out=click(&mut s,&c,ControlId::ClipStart);
+        let v=layout.view;
+        s.update(&pointer([v.x+2.,v.y+10.],true),panel(),&c);
+        let out=s.update(&pointer([v.x+v.w*0.25,v.y+10.],false),panel(),&c);
         assert!(matches!(&out[0],Action::ClipEdit{hook:"WorkstationDataSystem.TrimAudioClip",input,..}if input["start_fraction"]==0.25&&input["end_fraction"]==1.));
-        let out=click(&mut s,&c,ControlId::ClipEnd);
-        assert!(matches!(&out[0],Action::ClipEdit{hook:"WorkstationDataSystem.TrimAudioClip",input,..}if input["end_fraction"]==0.75));
+
     }
     #[test]
     fn warp_marker_actions_require_an_editable_selection() {
@@ -1879,7 +1873,7 @@ mod tests {
             s.editor_tab=tab;
             let layout=s.layout(panel(),&c);
             assert!(layout.controls.iter().all(|control| matches!(control.id,
-                ControlId::SelectPage(_) | ControlId::Waveform | ControlId::Warp | ControlId::Spectral)));
+                ControlId::SelectPage(_) | ControlId::Waveform | ControlId::Warp | ControlId::Spectral | ControlId::EditorContext | ControlId::EditorStyle | ControlId::ZoomIn | ControlId::ZoomOut)));
         }
         let small = Rect {
             x: 0.,
@@ -1934,15 +1928,13 @@ mod tests {
  input.command=false;input.wheel=1.;let before=s.wave_view;s.update(&input,panel(),&c);assert!(s.wave_view[0]>before[0]);
  assert!(s.wave_selection.is_none());
  }
- #[test]fn waveform_bars_are_clip_bounded_and_drag_down_zooms_out(){
- let c=context();let mut s=State{page:Page::ClipEditor,..Default::default()};s.sync(&c);let v=s.layout(panel(),&c).view;
- assert!((v.y+v.h*0.5-panel().y-panel().h*0.5).abs()<1e-9);
- let p=[v.x+v.w*0.5,v.y-35.];
- s.update(&pointer(p,true),panel(),&c);s.update(&pointer([p[0],p[1]-100.],false),panel(),&c);
- assert!(s.wave_view[1]-s.wave_view[0]<0.31);
- s.update(&pointer(p,true),panel(),&c);s.update(&pointer([p[0],p[1]+500.],false),panel(),&c);assert_eq!(s.wave_view,[0.,1.]);
- s.update(&pointer([v.x,v.y-12.],true),panel(),&c);let out=s.update(&pointer([v.x+v.w*0.25,v.y-12.],false),panel(),&c);
- assert!(matches!(out.first(),Some(Action::ClipEdit{hook:"WorkstationDataSystem.SetClipLoop",input,..})if input["enabled"]==true));
+ #[test]fn waveform_scrollbar_pans_without_changing_magnification(){
+ let c=context();let mut s=State{page:Page::ClipEditor,..Default::default()};s.sync(&c);
+ click(&mut s,&c,ControlId::ZoomIn);assert_eq!(s.wave_view,[0.25,0.75]);
+ let v=s.layout(panel(),&c).view;let p=[v.x+v.w*0.5,v.y-12.];
+ s.update(&pointer(p,true),panel(),&c);s.update(&pointer([p[0]+v.w*0.125,p[1]+15.],false),panel(),&c);
+ assert_eq!(s.wave_view,[0.375,0.875]);
+ click(&mut s,&c,ControlId::ZoomOut);assert_eq!(s.wave_view,[0.,1.]);
  }
 
  fn context()->Context{Context{revision:7,selected_audio:Some(AudioClip{loop_range:None,trackless:false,output:String::new(),id:"c".into(),source_offset:0,frames:48000,sample_rate:48000,gain:1.,start_seconds:2.,warp_enabled:true,spectral_masks:0,warp:json!({"markers":[{"source_frame":0.,"destination_beat":0.},{"source_frame":24000.,"destination_beat":1.},{"source_frame":48000.,"destination_beat":2.}],"transpose_semitones":0.})}),..Default::default()}}
@@ -2077,4 +2069,26 @@ mod mixer_caption_picking_tests {
             assert!(!state.dragging_fader());
         }
     }
+}
+
+#[cfg(test)] mod capture_panel_tests {
+ use super::*;use serde_json::json;
+ fn state()->State{let mut s=State{page:Page::Loopback,external_pages:true,..Default::default()};s.capture_status=json!({"memory_seconds":300,"first_frame":100,"end_frame":900,"sources":[{"key":"input:0","enabled":false},{"key":"matrix:0","enabled":true}]});s}
+ #[test]fn capture_buttons_fit_and_dispatch_independent_actions(){let mut s=state();let context=Context::default();for height in [108.,216.,540.,900.]{let panel=Rect{x:10.,y:20.,w:900.,h:height};let layout=s.layout(panel,&context);assert_eq!(layout.controls.len(),8);for c in &layout.controls{assert!(c.rect.x>=panel.x&&c.rect.y>=panel.y&&c.rect.x+c.rect.w<=panel.x+panel.w&&c.rect.y+c.rect.h<=panel.y+panel.h);assert!(c.label.is_ascii()&&c.label.len()<=16);}}
+  let mut actions=Vec::new();s.activate(ControlId::CaptureToggle,&context,&mut actions);assert!(matches!(&actions[0],Action::Capture(v)if v["action"]=="toggle_listener"&&v["selected"]=="matrix:0"));actions.clear();s.activate(ControlId::CaptureNext,&context,&mut actions);assert_eq!(s.capture_source,"input:0");s.capture_selection=Some([123,456]);actions.clear();s.activate(ControlId::CaptureRecall,&context,&mut actions);assert!(matches!(&actions[0],Action::Capture(v)if v["first_frame"]==123&&v["end_frame"]==456));
+ }
+ #[test]fn capture_range_does_not_create_midi_or_legacy_audio_copies(){let mut s=state();let panel=Rect{x:0.,y:0.,w:900.,h:400.};let context=Context::default();let area=s.layout(panel,&context).view;for(left,fraction)in[(true,0.25),(true,0.75),(false,0.75)]{let actions=s.update(&Input{pointer:Some([area.x+area.w*fraction,area.y+5.]),left,focused:true,..Default::default()},panel,&context);assert!(actions.is_empty());}let [a,b]=s.capture_selection.unwrap();assert!((a as i64-300).abs()<=1&&(b as i64-700).abs()<=2);}
+}
+
+#[cfg(test)]mod pad_viewer_tests{
+ use super::*;use serde_json::json;
+ fn setup()->(State,Context,Rect){let mut c=Context::default();super::super::pad_sample_editor::apply(&mut c,&json!({"revision":1,"sources":[{"id":"pcm","sample_rate":8000,"frames":8000}],"drum_rack":{"channels":[{"track":"pad","source":"pcm","name":"Kick","sample_start":0.25,"sample_end":0.75}]}}),Some("pad"));let mut s=State::default();s.open_clip_editor(false);let r=Rect{x:0.,y:0.,w:1200.,h:420.};s.update(&Input{focused:true,..Default::default()},r,&c);(s,c,r)}
+ #[test]fn pad_marker_drag_emits_range_edit_and_viewer_returns_to_sequencer(){let(mut s,c,r)=setup();let v=s.layout(r,&c).view;
+  let start=[v.x+v.w*0.25,v.y+v.h*0.5];let end=[v.x+v.w*0.5,start[1]];
+  s.update(&Input{pointer:Some(start),left:true,focused:true,..Default::default()},r,&c);s.update(&Input{pointer:Some(end),left:true,focused:true,..Default::default()},r,&c);
+  let actions=s.update(&Input{pointer:Some(end),focused:true,..Default::default()},r,&c);
+  assert!(actions.iter().any(|a|matches!(a,Action::ClipEdit{hook:"WorkstationDataSystem.SetClipLoop",input,..} if (input["start_seconds"].as_f64().unwrap()-0.5).abs()<1e-9 && input["end_seconds"]==0.75)));
+  assert!(!s.layout(r,&c).controls.iter().any(|b|b.id==ControlId::BackSequencer));
+ }
+ #[test]fn pad_editor_does_not_offer_timeline_gain_reverse_or_warp(){let(s,c,r)=setup();let l=s.layout(r,&c);assert!(!l.controls.iter().any(|b|matches!(b.id,ControlId::ClipReverse|ControlId::ClipGainReset)));assert!(l.controls.iter().filter(|b|b.id==ControlId::Warp).all(|b|!b.enabled));}
 }

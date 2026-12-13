@@ -256,7 +256,7 @@ impl Kit {
             if super::color_distortion::is_inline(insert){
                 rows[POSE+2*i]=[0.;4];rows[POSE+2*i+1]=[0.;4];continue;
             }
-            if insert["stock"]==true {
+            if super::plugin_inserts::inline_stock(insert) {
                 let kit=self.stock.as_ref().ok_or("missing stock gem geometry")?;
                 let v=kit.variant(presentation["selected"]==insert["id"],insert["bypassed"]==true,
                     presentation["stock_bypass_pressed"]==insert["id"],presentation["stock_remove_pressed"]==insert["id"]);

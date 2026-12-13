@@ -244,7 +244,7 @@ pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, St
     ) {
         return command(s, hook, v);
     }
-    let record = ((hook == "DrumRack" && v["action"]!="trigger")
+    let record = ((hook == "DrumRack" && !matches!(v["action"].as_str(),Some("trigger"|"stop_sample")))
         || matches!(hook, "TrackFreezeAccept" | "TrackFreezeFlatten")
         || matches!(hook, "TrackFreezeAccept" | "TrackFreezeFlatten")
         || matches!(hook, "TrackFreezeAccept" | "TrackFreezeFlatten")
@@ -255,7 +255,7 @@ pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, St
                 | "CreateRangeClips"
                 | "RemoveClip"
                 | "TrimAudioClip"
-                | "TrimClip"
+                | "EditClip" | "TrimClip"
                 | "SetClipLoop" | "SetClipGain" | "ReverseAudioClip" | "SetClipRouting"
                 | "SplitClip"
                 | "SetClipFades"

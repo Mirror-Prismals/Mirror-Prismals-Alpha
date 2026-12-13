@@ -96,9 +96,9 @@
       },
       {
         "id": "pause_environment_sound_levels",
-        "description": "Apply the saved ambient master and independent wind, bird, insect, water, ocean and underwater gains to prepared environment routes on the control thread. Preserve unscaled routes so repeated refreshes do not compound volume. The pause loop refreshes routes without advancing the game.",
+        "description": "Apply the saved ambient master and independent wind, bird, insect, water, ocean and underwater gains to prepared environment routes on the control thread. Preserve unscaled routes so repeated refreshes do not compound volume. While paused, mute game dry and reflection routes without changing the stored mix; restore the saved routes on resume. The pause loop refreshes routes without advancing the game.",
         "retention": "supported",
-        "selection": "SetRoutes during normal environment playback; RefreshMix while paused. Defaults preserve existing playback levels.",
+        "selection": "SetRoutes during normal environment playback; RefreshMix applies the saved mix or the pause mute state on the control thread. Defaults preserve existing playback levels.",
         "implements": [
           "SetRoutes",
           "RefreshMix"
@@ -113,7 +113,7 @@
           {
             "id": "saved_environment_mix",
             "kind": "behavior",
-            "expectation": "Each named slider controls only its environment group, ambient master multiplies all groups, zero mutes, defaults restore the previous mix, saved values survive relaunch, and repeated refreshes do not compound gain. No preferences or UI work occurs in the audio callback.",
+            "expectation": "Each named slider controls only its environment group, ambient master multiplies all groups, zero mutes, defaults restore the previous mix, saved values survive relaunch, and repeated refreshes do not compound gain. Pause mutes all dry game routes and the corresponding world reflections while leaving the stored mix unchanged; resume restores it. No preferences or UI work occurs in the audio callback.",
             "procedure": "Run isolated native Cocoa sound-settings controls and persistence checks, inspect the live sound panel, and run embedded-VM mix mute/restore verification. Verify pause/resume input capture separately."
           }
         ]

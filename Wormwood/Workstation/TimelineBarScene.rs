@@ -1,7 +1,5 @@
-//! The loop retains its original Cardinal ruler gem; the overview is unlit UI.
-//! Slot zero stores ruler metadata with zero geometry scale: no ivory zoom gem.
-//! Preserve packet addresses and the loop geometry while the control layer
-//! draws the red overview window without any optical work.
+//! Separate zoom and loop faces reuse persistent ivory/ruby artwork.
+//! The clip overview stays an independent unlit UI layer.
 use super::{engraving,panel_layout::{self,Viewport,Options},panel_motion::Snapshot,piano_roll::Rect};
 use serde_json::Value;
 // Existing packet gap: monitors own [368,432), Edison owns [448,512).
@@ -32,12 +30,11 @@ pub(crate) fn append(rows:&mut[[f32;4]],view:Viewport,motion:&Snapshot,_options:
  let bars=&timeline["timeline_bars"];
  let mut faces=[None,None,None];
  if bars.is_object(){
-  // The overview owns the former zoom footprint, but it is a transparent
-  // hologram outline in the UI compositor. Never restore its ivory gem.
+  faces[0]=Some(rect(&bars["zoom"])?);
   faces[1]=Some(rect(&bars["loop"])?);
   faces[2]=bars.get("vertical").filter(|v|v.is_array()).map(rect).transpose()?;
  }
- // Keep the loop and optional vertical rail geometry unchanged.
+ // Reuse the original zoom/loop packet slots and optional vertical rail.
  for(i,r)in faces.into_iter().enumerate(){if let Some(r)=r{
   let shape=panel_layout::optical_shape(r.width*mpp,r.height*mpp)?;
   let mut c=world(r.left+r.width*0.5,r.top+r.height*0.5);let u=shape.local_unit_m;
@@ -53,12 +50,6 @@ pub(crate) fn append(rows:&mut[[f32;4]],view:Viewport,motion:&Snapshot,_options:
   let body=if bars.is_object()&&timeline["bar_body"].is_array(){rect(&timeline["bar_body"])?}else{super::arrangement::clip_body(Rect{left:timeline["canvas"]["left"].as_f64().unwrap_or(0.),top:timeline["canvas"]["top"].as_f64().unwrap_or(0.),width:timeline["canvas"]["width"].as_f64().unwrap_or(0.),height:timeline["canvas"]["height"].as_f64().unwrap_or(0.)})};
   let a=bars["loop_start_seconds"].as_f64().unwrap_or(0.);let b=bars["loop_end_seconds"].as_f64().unwrap_or(0.);
   let start=timeline["start_seconds"].as_f64().unwrap_or(0.);let span=timeline["seconds_per_width"].as_f64().filter(|s|*s>0.).unwrap_or(1.);
-  if let Ok(ruler)=rect(&bars["zoom"]) {
-   let p=world(body.left,ruler.top+12.);
-   // Reuse the retired zoom-face slots as scalar ruler metadata, not geometry.
-   rows[BASE]=[p[0]as f32,p[1]as f32,(body.width*mpp)as f32,0.];
-   rows[BASE+3]=[start as f32,span as f32,body.width as f32,(13.*mpp)as f32];
-  }
   let x=|t:f64|world(body.left+(t-start)/span*body.width,0.)[0];
   rows[BASE+6]=[x(a)as f32,x(b)as f32,world(0.,body.top)[1]as f32,world(0.,body.top+body.height)[1]as f32];
   rows[BASE+7][0]=if bars["loop_enabled"]==true{1.}else{0.};
@@ -72,18 +63,18 @@ pub(crate) fn append(rows:&mut[[f32;4]],view:Viewport,motion:&Snapshot,_options:
 
 #[cfg(test)]mod tests{
  use super::*;use serde_json::json;
- #[test]fn overview_has_no_optical_face_and_loop_keeps_original_geometry(){
+ #[test]fn separate_zoom_and_loop_reuse_original_reserved_geometry(){
   let view=Viewport{width:1280.,height:720.,canvas_scale:1.};let motion=super::super::panel_motion::State::default().snapshot();
   let mut rows=vec![[0.;4];BASE+ROWS+8];rows[35]=[0.2,0.05,0.,0.];rows[255]=[11.,12.,13.,14.];rows[BASE-1]=[7.;4];rows[BASE+ROWS]=[9.;4];
   let t=json!({"canvas":{"left":100.,"top":200.,"width":900.,"height":400.},"start_seconds":0.,"seconds_per_width":16.,"timeline_bars":{"zoom":[213.,223.,745.,26.],"loop":[228.,200.,446.875,13.],"playhead_handle":[222.,243.,12.,12.],"loop_start_seconds":0.,"loop_end_seconds":10.,"loop_enabled":true}});
   append(&mut rows,view,&motion,Options::default(),&t,&json!({"pressure":0.})).unwrap();
-  assert_eq!(rows[BASE+8],[32.,1.,TAG,1.]);assert_eq!(rows[BASE+8][0],32.);assert_eq!(rows[BASE-1],[7.;4]);assert_eq!(rows[BASE+ROWS],[9.;4]);assert_eq!(rows[255],[11.,12.,13.,14.]);
-  assert_eq!(rows[BASE][3],0.);assert!(rows[BASE+3][3]>0.);assert_eq!(rows[BASE+4][1],1.);assert_eq!(rows[BASE+7][0],1.);assert_eq!(rows[BASE+8][1],1.);
+  assert_eq!(rows[BASE+8],[32.,1.,TAG,2.]);assert_eq!(rows[BASE+8][0],32.);assert_eq!(rows[BASE-1],[7.;4]);assert_eq!(rows[BASE+ROWS],[9.;4]);assert_eq!(rows[255],[11.,12.,13.,14.]);
+  assert!(rows[BASE][3]>0.);assert_eq!(rows[BASE+3][3],1.);assert_eq!(rows[BASE+4][1],1.);assert_eq!(rows[BASE+7][0],1.);assert_eq!(rows[BASE+8][1],1.);
   let original=rows.clone();
   let mut moved=t.clone();moved["timeline_bars"]["overview"]=json!([50.,70.,900.,26.]);moved["timeline_bars"]["overview_window"]=json!([200.,70.,140.,26.]);
   moved["timeline_bars"]["zoom"]=json!([1.,2.,3.,4.]);
   append(&mut rows,view,&motion,Options::default(),&moved,&Value::Null).unwrap();
-  // Moving the overview moves its ruler; the loop geometry is independent.
+  // Overview is unlit; changing zoom updates its own face, never the loop.
   assert_eq!(rows[BASE+1],original[BASE+1]);assert_ne!(rows[BASE][1],original[BASE][1]);
   let neutral=rows[BASE+2];append(&mut rows,view,&motion,Options::default(),&t,&json!({"pressure":0.5})).unwrap();assert_eq!(rows[BASE+2],neutral);assert_eq!(neutral,[0.;4]);
   append(&mut rows,view,&motion,Options::default(),&Value::Null,&json!({"pressure":0.})).unwrap();assert_eq!(rows[BASE+8][3],0.);assert_eq!(rows[BASE],[0.;4]);assert_eq!(rows[BASE+7][3],0.);assert_eq!(rows[BASE+8][1],0.);

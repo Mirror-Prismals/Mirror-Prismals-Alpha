@@ -66,6 +66,8 @@ mod browser_bridge;
 
 #[path="Platform/Runtime.rs"]
 pub(crate) mod platform_runtime;
+#[path="Platform/Summer.rs"]
+pub(crate) mod timeline_summer;
 
 #[path = "Platform/Instances.rs"]
 pub mod instances;

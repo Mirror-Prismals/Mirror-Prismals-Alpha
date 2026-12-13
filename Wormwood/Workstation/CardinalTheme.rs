@@ -57,6 +57,7 @@ pub(crate) fn is_default_selection(name: &str) -> bool {
 /// Compatibility backends may use the old ruby path only for this exact
 /// appearance document. A custom theme merely named July is not equivalent.
 pub(crate) fn is_original_ruby(theme: &Theme) -> bool {
+    if super::theme_studio::Design::parse(&theme.document["visual_layers"]).is_ok_and(|d|d.has_layers()){return false;}
     static ORIGINAL: OnceLock<Value> = OnceLock::new();
     theme.matches_artwork(
         ORIGINAL.get_or_init(|| serde_json::from_str(JULY).expect("bundled July JSON")),
@@ -120,6 +121,7 @@ impl Theme {
         {
             return Err("expected salamander_theme_preset version 1..6".into());
         }
+        super::theme_studio::Design::parse(&document["visual_layers"])?;
         let name = document["name"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 256)
@@ -397,6 +399,22 @@ impl Theme {
         if !matches!(kind,"panel"|"button")&&!(kind=="surface"&&id.starts_with("track:")){return None;}
         match self.target_value("element_materials",&format!("{kind}:{id}")).as_str(){Some("brushed-aluminum")=>Some(0),Some("black-brushed-aluminum")=>Some(1),_=>None}
     }
+    pub fn geometry_id(&self, kind:&str, id:&str)->Option<u8>{
+        match self.target_value("element_geometry", &format!("{kind}:{id}")).as_str(){
+            Some("gem")=>Some(0),Some("classic-minimal")=>Some(1),Some("porcelain")=>Some(2),_=>None
+        }
+    }
+    /// Surface selection is independent of the target's geometry and dimensions.
+    pub fn surface_id(&self, kind: &str, id: &str) -> Option<u8> {
+        match self.target_value("element_materials", &format!("{kind}:{id}")).as_str() {
+            Some("classic-painted") => Some(11), Some("ruby-tips"|"ruby-dye") => Some(12),
+            Some("original") => Some(0), Some("rainbow") => Some(1),
+            Some("gem") => Some(2), Some("liquid-ink") => Some(3),
+            Some("brushed-aluminum") => Some(4), Some("porcelain") => Some(5),
+            Some("amethyst-dye") => Some(6), Some("velvet-plum") => Some(7),
+            Some("porcelain-colored") => Some(8), Some("liquid-ink-black") => Some(10), _ => None,
+        }
+    }
     pub fn material(&self, kind: &str, id: &str) -> Material {
         let ivory = [230. / 255., 224. / 255., 212. / 255., 1.];
         let generic = self.color(if kind == "panel" { "panel" } else { "button" }, ivory);
@@ -525,10 +543,10 @@ impl Theme {
         let mut expected = self.document.clone();
         let mut source = source.clone();
         if let Some(d) = expected.as_object_mut() {
-            d.remove("builtin");
+            for key in ["builtin","name","visual_layers","artwork_source"]{d.remove(key);}
         }
         if let Some(d) = source.as_object_mut() {
-            d.remove("builtin");
+            for key in ["builtin","name","visual_layers","artwork_source"]{d.remove(key);}
         }
         artwork_equal(&expected, &source)
     }

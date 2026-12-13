@@ -56,7 +56,7 @@ int main(int argc,char **argv) { @autoreleasepool {
     if (!validID(instance)) return alert(@"Invalid instance ID.",nil);
     NSString *output=[support() stringByAppendingPathComponent:@"Diagnostics"];
     if (![instance isEqual:@"default"]) output=[output stringByAppendingPathComponent:instance];
-    NSArray *args=@[@"--title",@"WebGPU"];
+    NSArray *args=@[@"--new-session",@"WebGPU"];
     NSDictionary *env=environment(instance,output);
     NSData *report=[NSJSONSerialization dataWithJSONObject:description(args,env) options:NSJSONWritingPrettyPrinted error:NULL];
     if (argc==2 && !strcmp(argv[1],"--inspect-launch")) {

@@ -66,7 +66,7 @@ pub(crate) fn dispatch(s: &mut Document, hook: &str, q: &Value) -> Result<Value,
             }
             let id = q["id"].as_str().ok_or("Select a track handle first")?;
             let track = s.tracks.get(id).ok_or("Unknown track")?;
-            if matches!(track.kind.as_str(),"cc"|"cc3d") || s.freeze.frozen(id) {
+            if matches!(track.kind.as_str(),"cc"|"cc3d"|"meter") || s.freeze.frozen(id) {
                 return Err("Select an unfrozen audio or MIDI track".into());
             }
             if s.recording.busy(id) {
@@ -126,7 +126,7 @@ pub(crate) fn dispatch(s: &mut Document, hook: &str, q: &Value) -> Result<Value,
                 snapshot.plugins=s.plugins.clone_tracks(&owners,rate,q["root"].as_str().unwrap_or("."))?;
             }
             for t in snapshot.tracks.values_mut(){
-                if t.id==id{t.mute=false;}else if !trigger_tracks.contains(&t.id){t.mute=!matches!(t.kind.as_str(),"cc"|"cc3d");}
+                if t.id==id{t.mute=false;}else if !trigger_tracks.contains(&t.id){t.mute=!matches!(t.kind.as_str(),"cc"|"cc3d"|"meter");}
                 t.solo=false;
                 if t.id==id{t.io.input_monitor_mode=0;}
             }
@@ -245,7 +245,7 @@ pub(crate) fn dispatch(s: &mut Document, hook: &str, q: &Value) -> Result<Value,
             );
             s.clips.insert(
                 clip.clone(),
-                Clip { mida_source:None, loop_range:None, output:String::new(),lane:0.,
+                Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0.,
                     id: clip.clone(),
                     track: job.track.clone(),
                     start: job.start as f64 / job.rate as f64,

@@ -18,7 +18,7 @@ def replace_body(s,name,body):
     return s[:a+1]+'\n'+body+'\n'+s[b-1:]
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--scene',type=Path,required=True);ap.add_argument('--stock',type=Path);ap.add_argument('--reuse',action='store_true');ap.add_argument('--only-stock',action='store_true',help='Rebuild the stock EQ variants at physical authoring scale');ap.add_argument('--only-tape',action='store_true',help='Preserve other artwork and rebuild the tape at close-zoom resolution');ap.add_argument('--only-mute',action='store_true',help='Preserve shipped artwork and bake the colorless mini/wide button variants');ap.add_argument('--only-comp',action='store_true',help='Preserve shipped artwork and bake only the ivory take handle');ap.add_argument('--probe',type=Path,required=True);ap.add_argument('--output',type=Path,default=ROOT/'Art/AudioWorkstation/Baked');args=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--scene',type=Path,required=True);ap.add_argument('--stock',type=Path);ap.add_argument('--reuse',action='store_true');ap.add_argument('--only-stock',action='store_true',help='Rebuild the stock EQ variants at physical authoring scale');ap.add_argument('--only-tape',action='store_true',help='Preserve other artwork and rebuild the tape at close-zoom resolution');ap.add_argument('--only-mute',action='store_true',help='Preserve shipped artwork and bake the colorless mini/wide button variants');ap.add_argument('--only-zoom',action='store_true',help='Bake the ivory panel gem for zoom, retaining other artwork');ap.add_argument('--only-comp',action='store_true',help='Preserve shipped artwork and bake only the ivory take handle');ap.add_argument('--probe',type=Path,required=True);ap.add_argument('--output',type=Path,default=ROOT/'Art/AudioWorkstation/Baked');args=ap.parse_args()
     if args.only_stock and not args.stock:ap.error('--only-stock requires --stock definitions')
     out=args.output.resolve();out.mkdir(parents=True,exist_ok=True);work=ROOT/'output/checks/daw-baked-assets-20261108/bake';work.mkdir(parents=True,exist_ok=True)
     rows=array.array('f');rows.frombytes(args.scene.read_bytes());source=(ROOT/'Procedures/Shaders/workstation.wgsl').read_text();entries=[]
@@ -28,6 +28,8 @@ def main():
     for p in range(4):
         base=32+40*p;c=rows[(base+2)*4:(base+2)*4+3];h=rows[(base+3)*4:(base+3)*4+3]
         add('Panel'+str(p),-p-1,0,[c[i]-h[i] for i in range(3)],[c[i]+h[i] for i in range(3)],base,0,p,512)
+    panel=entries[0]
+    add('TimelineZoomIvory',panel['root'],panel['end'],panel['min'],panel['max'],12992,0,0,512)
     d=read('DecorativeControls/controls.json')
     for a in d['assets']:add(a['name'],a['root'],a['end'],a['min'],a['max'],d['base'])
     for path in ['InputMonitor/runtime.json','CrosswalkArming/runtime.json','EdisonHardware/runtime.json','EdisonHardware/connected.json']:
@@ -53,8 +55,8 @@ def main():
     dynamic=d.get('dynamic_reserved_ranges',{})
     (work/'definitions.json').write_text(json.dumps({'entries':entries,'dynamic':dynamic},indent=2))
     retained=[];prefix_bytes=b'';baked={}
-    if args.only_stock or args.only_comp or args.only_mute or args.only_tape:
-        selected={e['name'] for e in entries if e['name'].startswith('StockEQ')} if args.only_stock else {'TapeClip_Long'} if args.only_tape else ({'MuteIvory','WideWhiteGem'} if args.only_mute else {'CompLaneIvory'})
+    if args.only_stock or args.only_comp or args.only_mute or args.only_tape or args.only_zoom:
+        selected={e['name'] for e in entries if e['name'].startswith('StockEQ')} if args.only_stock else {'TapeClip_Long'} if args.only_tape else ({'MuteIvory','WideWhiteGem'} if args.only_mute else {'TimelineZoomIvory'} if args.only_zoom else {'CompLaneIvory'})
         old=json.loads((out/'manifest.json').read_text())
         retained=[e for e in old['entries'] if e['name'] not in selected]
         old_pixels=(out/'images.rgba32f').read_bytes()
@@ -123,6 +125,23 @@ def main():
         setrow(3,[0,1,0,(hi[1]-lo[1])*0.5])
 
         setrow(192,[0,0,0,author_scale]);setrow(193,[e['root'],e['end'],0,e['material']]);setrow(13,[(lo[j]+hi[j])*.5 for j in range(3)]+[0]);setrow(14,[(hi[j]-lo[j])*.5+1e-5 for j in range(3)]+[0])
+        if e['name']=='TimelineZoomIvory':
+            # Material substitution only: retain Panel0's exact cut, bounds,
+            # optical path and camera. Never stretch the tall comp handle.
+            # Ivory is a pigment of this gem, not the fader housing material.
+            # Preserve the panel dielectric/roughness and derive absorption
+            # from the requested ivory transmission over its authored depth.
+            import math
+            # A captured ruby shadow cache carries ruby pigment. Recompute
+            # visibility in this OFFLINE bake for the substituted material.
+            setrow(10,[0,0,0,0])
+            ivory=[230/255,224/255,212/255]
+            linear=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in ivory]
+            depth=max(e['max'][2]-e['min'][2],1e-6)
+            setrow(33,[-math.log(v)/depth for v in linear]+[0])
+            e['source_geometry']='Panel0'
+            e['source_material']='Panel0 dielectric with ivory gem pigment'
+            e['ivory_srgb']='E6E0D4'
         if e['name']=='CompLaneIvory':
             # Panel zero's optical equations address row32. Copy all material
             # descriptors from GemFader_Ivory_Housing_CardinalIvory offline.
@@ -184,6 +203,6 @@ var rgb=vec3<f32>(0.0);for(var sample:i32=0;sample<2;sample++){{let random=fract
     image_output.replace(out/'images.rgba32f')
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     from bake_channel_gems import bake
-    if not (args.only_tape or args.only_stock):bake(out)
+    if not (args.only_tape or args.only_stock or args.only_zoom):bake(out)
     print(out,flush=True)
 if __name__=='__main__':main()

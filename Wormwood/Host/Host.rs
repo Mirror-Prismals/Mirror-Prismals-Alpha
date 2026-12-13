@@ -22,6 +22,7 @@ struct Hook {
 pub(crate) struct Host {
     pub(crate) mods: crate::modding::Manager,
     pub(crate) world: Option<crate::worlds::WorldLaunch>,
+    pub(crate) world_save_lock:Option<std::fs::File>,
     root: PathBuf,
     output: PathBuf,
     enabled: BTreeMap<String, bool>,
@@ -167,6 +168,7 @@ fn builtin(name: &str) -> Option<(u64, &'static str, &'static str)> {
         "WorkstationPanelSystem.View" => Some((4,"WorkstationData","Unit")),
         "WorkstationPanelSystem.Suspend" => Some((4,"Unit","Unit")),
         "WorkstationPanelSystem.Release" => Some((4,"Unit","Unit")),
+        "AudioWorkstationSystem.ConfirmQuit"=>Some((5,"Unit","GeometryData")),
         "AudioWorkstationSystem.Begin" | "AudioWorkstationSystem.Status" => Some((5,"Unit","WorkstationData")),
         "GraphicsConnectionSystem.ParkWorkstation" | "GraphicsConnectionSystem.FocusWorkstation" => Some((1,"EntityRef","Unit")),
         "GraphicsConnectionSystem.PrewarmWorkstation" => Some((1,"Unit","Unit")),
@@ -192,7 +194,7 @@ fn builtin(name: &str) -> Option<(u64, &'static str, &'static str)> {
         "WorkstationExportSystem.Open" | "WorkstationExportSystem.Step" | "WorkstationExportSystem.Status" | "WorkstationExportSystem.Cancel" | "WorkstationExportSystem.Close" => Some((5,"Unit","WorkstationData")),
         "WorkstationExportSystem.Begin" | "WorkstationExportSystem.Pump" => Some((5,"WorkstationData","WorkstationData")),
         "WorkstationDataSystem.BeginRetrospectiveAudio" | "WorkstationDataSystem.AppendRetrospectiveAudio" | "WorkstationDataSystem.CommitRetrospectiveAudio" | "WorkstationDataSystem.AbortRetrospectiveAudio" | "WorkstationDataSystem.InsertRetrospectiveMidi" | "WorkstationDataSystem.UndoRetrospective" | "WorkstationDataSystem.RedoRetrospective" | "WorkstationDataSystem.DrumRack" | "WorkstationDataSystem.PutBus" | "WorkstationDataSystem.SetBus" | "WorkstationDataSystem.RemoveBus" | "WorkstationDataSystem.PutTrack" | "WorkstationDataSystem.RemoveTrack" | "WorkstationDataSystem.PutClip" | "WorkstationDataSystem.CreateRangeClips" |
-        "WorkstationDataSystem.RemoveClip" | "WorkstationDataSystem.TrimAudioClip" | "WorkstationDataSystem.TrimClip" | "WorkstationDataSystem.SetClipLoop" | "WorkstationDataSystem.SetClipGain" | "WorkstationDataSystem.ReverseAudioClip" | "WorkstationDataSystem.SetClipRouting" | "WorkstationDataSystem.SplitClip" | "WorkstationDataSystem.SetClipFades" | "WorkstationDataSystem.MoveClip" | "WorkstationDataSystem.RebaseTimeline" | "WorkstationDataSystem.SetMusicalTime" |
+        "WorkstationDataSystem.RemoveClip" | "WorkstationDataSystem.TrimAudioClip" | "WorkstationDataSystem.EditClip" | "WorkstationDataSystem.TrimClip" | "WorkstationDataSystem.SetClipLoop" | "WorkstationDataSystem.SetClipGain" | "WorkstationDataSystem.ReverseAudioClip" | "WorkstationDataSystem.SetClipRouting" | "WorkstationDataSystem.SplitClip" | "WorkstationDataSystem.SetClipFades" | "WorkstationDataSystem.MoveClip" | "WorkstationDataSystem.RebaseTimeline" | "WorkstationDataSystem.SetMusicalTime" |
         "WorkstationDataSystem.SetMidiTempo" | "WorkstationDataSystem.SnapMidi" |
         "WorkstationDataSystem.SetTrackMix" | "WorkstationDataSystem.SetCcTarget" |
         "WorkstationDataSystem.ReorderTracks" | "WorkstationDataSystem.PutSource" | "WorkstationDataSystem.ImportAudio" |
@@ -319,6 +321,7 @@ fn builtin(name: &str) -> Option<(u64, &'static str, &'static str)> {
         "AppearanceSystem.Pump" => Some((4, "EntityRef", "WindowFrame")),
         "ApplicationSystem.Run" => Some((5, "ProcedureRef", "SessionReport")),
         "ApplicationSystem.Title" => Some((5, "Unit", "GeometryData")),
+        "ApplicationSystem.SaveWorld" => Some((5,"Unit","GeometryData")),
         "CueSystem.Begin" => Some((5, "ProcedureRef", "Unit")),
         "CueSystem.Advance" => Some((5, "Unit", "CueStatus")),
         "CueSystem.Cancel" => Some((5, "Unit", "Unit")),
@@ -467,7 +470,7 @@ fn check_payload(kind: &str, value: &Value) -> bool {
             let r=&value["range"];
             let point=|v:&Value|v.as_array().is_some_and(|a|a.len()==2&&a.iter().all(|n|n.as_f64().is_some_and(|n|n.is_finite()&&n.abs()<=32768.)));
             let selection=r.get("rect").is_none()||(rect(&r["rect"])&&r["holes"].as_array().is_some_and(|a|a.len()<=129&&a.iter().all(rect)));
-            let fades=r.get("fades").is_none()||r["fades"].as_array().is_some_and(|a|a.len()<=128&&a.iter().all(|f|{let cc=f["kind"]=="cc";if f["kind"]=="cc3d" {return rect(&f["clip"])&&f["mesh"].as_array().is_some_and(|mesh|mesh.len()<=3584&&mesh.iter().all(|face|face["polygon"].as_array().is_some_and(|p|p.len()==4&&p.iter().all(point))&&face["color"].as_array().is_some_and(|c|c.len()==3&&c.iter().all(|v|v.as_f64().is_some_and(|v|v.is_finite()&&(0. ..=255.).contains(&v))))));}rect(&f["clip"])&&f["points"].as_array().is_some_and(|p|p.len()<=if cc{2050}else{35}&&p.iter().all(point))&&f["handles"].as_array().is_some_and(|p|p.len()<=if cc{2048}else{2}&&p.iter().all(point))}));
+            let fades=r.get("fades").is_none()||r["fades"].as_array().is_some_and(|a|a.len()<=128&&a.iter().all(|f|{let cc=f["kind"]=="cc";if f["kind"]=="meter" {return rect(&f["clip"])&&f["reading"].as_str().is_some_and(|s|s.len()<=128&&!s.chars().any(char::is_control))&&f["ticks"].as_array().is_some_and(|a|a.len()<=512&&a.iter().all(|t|t["x"].as_f64().is_some_and(|v|v.is_finite()&&v.abs()<=32768.)&&t["bar"].is_boolean()&&t["label"].as_str().is_some_and(|s|s.len()<=32&&!s.chars().any(char::is_control))));}if f["kind"]=="cc3d" {return rect(&f["clip"])&&f["mesh"].as_array().is_some_and(|mesh|mesh.len()<=3584&&mesh.iter().all(|face|face["polygon"].as_array().is_some_and(|p|p.len()==4&&p.iter().all(point))&&face["color"].as_array().is_some_and(|c|c.len()==3&&c.iter().all(|v|v.as_f64().is_some_and(|v|v.is_finite()&&(0. ..=255.).contains(&v))))));}rect(&f["clip"])&&f["points"].as_array().is_some_and(|p|p.len()<=if cc{2050}else{35}&&p.iter().all(point))&&f["handles"].as_array().is_some_and(|p|p.len()<=if cc{2048}else{2}&&p.iter().all(point))}));
             check_payload("EntityRef",value)&&(r.is_null()||(r.is_object()&&selection&&fades&&(r.get("clip").is_none()||rect(&r["clip"]))&&(r.get("rect").is_some()||r.get("fades").is_some())))
         }
         "CursorLabelRequest" => {
@@ -851,6 +854,7 @@ impl Host {
         );
         Ok(Self {
             world: None,
+            world_save_lock:None,
             root: root.into(),
             output: output.into(),
             enabled,
@@ -1802,14 +1806,14 @@ impl Host {
             "AudioWorkstationSystem.RunEmbedded" => crate::base_system::layer_five::audio_workstation_system::run_embedded(self,&input),
             "AudioWorkstationSystem.Suspend" | "AudioWorkstationSystem.Resume" => crate::base_system::layer_five::audio_workstation_system::dispatch(self,target.rsplit('.').next().unwrap(),&input),
             "GraphicsConnectionSystem.ParkWorkstation" | "GraphicsConnectionSystem.FocusWorkstation" | "GraphicsConnectionSystem.PrewarmWorkstation" | "GraphicsConnectionSystem.Suspend" | "GraphicsConnectionSystem.Resume" => crate::base_system::layer_one::graphics_connection_system::dispatch(self,target.rsplit('.').next().unwrap(),&input),
-            "AudioWorkstationSystem.PrimeWorld" | "AudioWorkstationSystem.Background" | "AudioWorkstationSystem.Prewarm" | "AudioWorkstationSystem.PreparePlugins" | "AudioWorkstationSystem.Begin" | "AudioWorkstationSystem.Step" | "AudioWorkstationSystem.SetPanel" | "AudioWorkstationSystem.DrumRack" | "AudioWorkstationSystem.OpenPianoRoll" | "AudioWorkstationSystem.ComputerKeyboard" | "AudioWorkstationSystem.Close" | "AudioWorkstationSystem.Status" => crate::base_system::layer_five::audio_workstation_system::dispatch(self,target.rsplit('.').next().unwrap(),&input),
+            "AudioWorkstationSystem.ConfirmQuit" | "AudioWorkstationSystem.PrimeWorld" | "AudioWorkstationSystem.Background" | "AudioWorkstationSystem.Prewarm" | "AudioWorkstationSystem.PreparePlugins" | "AudioWorkstationSystem.Begin" | "AudioWorkstationSystem.Step" | "AudioWorkstationSystem.SetPanel" | "AudioWorkstationSystem.DrumRack" | "AudioWorkstationSystem.OpenPianoRoll" | "AudioWorkstationSystem.ComputerKeyboard" | "AudioWorkstationSystem.Close" | "AudioWorkstationSystem.Status" => crate::base_system::layer_five::audio_workstation_system::dispatch(self,target.rsplit('.').next().unwrap(),&input),
             "WorkstationExportSystem.Open" | "WorkstationExportSystem.Begin" | "WorkstationExportSystem.Step" | "WorkstationExportSystem.Pump" | "WorkstationExportSystem.Status" | "WorkstationExportSystem.Cancel" | "WorkstationExportSystem.Close" => crate::base_system::layer_five::workstation_export_system::dispatch(self,target.rsplit('.').next().unwrap(),&input),
             "WorkstationDataSystem.Undo" | "WorkstationDataSystem.Redo" | "WorkstationDataSystem.UndoStatus" | "WorkstationDataSystem.BeginUndoTransaction" | "WorkstationDataSystem.CommitUndoTransaction" | "WorkstationDataSystem.CancelUndoTransaction" | "WorkstationDataSystem.ClearUndo" |
             "WorkstationDataSystem.TrackFreezeBegin" | "WorkstationDataSystem.TrackFreezeStep" | "WorkstationDataSystem.TrackFreezeAccept" | "WorkstationDataSystem.TrackFreezeCancel" | "WorkstationDataSystem.TrackFreezeFlatten" | "WorkstationDataSystem.TrackFreezeStatus" |
             "WorkstationDataSystem.ProjectSave" | "WorkstationDataSystem.ProjectOpen" | "WorkstationDataSystem.ExportBegin" | "WorkstationDataSystem.ExportStep" | "WorkstationDataSystem.ExportCancel" | "WorkstationDataSystem.ExportStatus" |
             "WorkstationDataSystem.BeginRetrospectiveAudio" | "WorkstationDataSystem.AppendRetrospectiveAudio" | "WorkstationDataSystem.CommitRetrospectiveAudio" | "WorkstationDataSystem.AbortRetrospectiveAudio" | "WorkstationDataSystem.InsertRetrospectiveMidi" | "WorkstationDataSystem.UndoRetrospective" | "WorkstationDataSystem.RedoRetrospective" | "WorkstationDataSystem.Snapshot" | "WorkstationDataSystem.CaptureStatus" | "WorkstationDataSystem.DrumRack" | "WorkstationDataSystem.PutBus" | "WorkstationDataSystem.SetBus" | "WorkstationDataSystem.RemoveBus" | "WorkstationDataSystem.PutTrack" | "WorkstationDataSystem.RemoveTrack" |
             "WorkstationDataSystem.PutClip" | "WorkstationDataSystem.CreateRangeClips" | "WorkstationDataSystem.RemoveClip" |
-            "WorkstationDataSystem.TrimAudioClip" | "WorkstationDataSystem.TrimClip" | "WorkstationDataSystem.SetClipLoop" | "WorkstationDataSystem.SetClipGain" | "WorkstationDataSystem.ReverseAudioClip" | "WorkstationDataSystem.SetClipRouting" | "WorkstationDataSystem.SplitClip" | "WorkstationDataSystem.SetClipFades" | "WorkstationDataSystem.MoveClip" | "WorkstationDataSystem.RebaseTimeline" | "WorkstationDataSystem.SetMusicalTime" | "WorkstationDataSystem.SetMidiTempo" |
+            "WorkstationDataSystem.TrimAudioClip" | "WorkstationDataSystem.EditClip" | "WorkstationDataSystem.TrimClip" | "WorkstationDataSystem.SetClipLoop" | "WorkstationDataSystem.SetClipGain" | "WorkstationDataSystem.ReverseAudioClip" | "WorkstationDataSystem.SetClipRouting" | "WorkstationDataSystem.SplitClip" | "WorkstationDataSystem.SetClipFades" | "WorkstationDataSystem.MoveClip" | "WorkstationDataSystem.RebaseTimeline" | "WorkstationDataSystem.SetMusicalTime" | "WorkstationDataSystem.SetMidiTempo" |
             "WorkstationDataSystem.SnapMidi" | "WorkstationDataSystem.PianoRoll" |
             "WorkstationDataSystem.SetTrackMix" | "WorkstationDataSystem.SetCcTarget" |
             "WorkstationDataSystem.ReorderTracks" | "WorkstationDataSystem.PutSource" | "WorkstationDataSystem.ImportAudio" |
@@ -2056,6 +2060,7 @@ impl Host {
             "InverseKinematicsSystem.Configure"|"InverseKinematicsSystem.SolveChains"|"InverseKinematicsSystem.Solve"|"InverseKinematicsSystem.Active"|"InverseKinematicsSystem.Release"=>crate::base_system::layer_two::inverse_kinematics_system::dispatch(self,target.rsplit('.').next().unwrap(),&input),
             "PlayerRigSystem.Prepare"|"PlayerRigSystem.Plan"|"PlayerRigSystem.Advance"|"PlayerRigSystem.Release"=>crate::base_system::layer_four::player_rig_system::dispatch(self,target.rsplit('.').next().unwrap(),&input),
             "GraphicsConnectionSystem.Texture"|"GraphicsConnectionSystem.ReleaseTexture"=>crate::base_system::layer_one::graphics_connection_system::dispatch(self,target.rsplit('.').next().unwrap(),&input),
+            "ApplicationSystem.SaveWorld" => crate::base_system::layer_five::application_system::save_world(self),
             "ApplicationSystem.Title" => crate::base_system::layer_five::title_screen::run(self,&input),
             "ApplicationSystem.Run" => {
                 crate::base_system::layer_five::application_system::run(self, &input)
@@ -3299,6 +3304,7 @@ mod tests {
     }
     include!("../Workstation/PianoRollIntegrationTests.rs");
     include!("../Workstation/MobileWorkflowIntegrationTests.rs");
+    include!("../Workstation/CaptureHistoryIntegrationTests.rs");
     include!("../Workstation/FullscreenPanelIntegrationTests.rs");
     include!("../Workstation/PluginIntegrationTests.rs");
     include!("AudioLibraryIntegrationTests.rs");

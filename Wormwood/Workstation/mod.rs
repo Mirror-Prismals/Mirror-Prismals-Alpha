@@ -186,6 +186,8 @@ pub(crate) mod plugin_browser;
 pub(crate) mod plugin_surface;
 #[path = "StockEq.rs"]
 pub(crate) mod stock_eq;
+#[path = "StockVuMeter.rs"]
+pub(crate) mod stock_vu_meter;
 #[path = "StockTuner.rs"]
 pub(crate) mod stock_tuner;
 #[path = "StockBalancePan.rs"]
@@ -265,6 +267,7 @@ pub(crate) mod cc_parameter_picker;
 
 
 #[path="RetrospectiveBuffer.rs"] pub(crate) mod retrospective_buffer;
+#[path="CaptureListeners.rs"] pub(crate) mod capture_listeners;
 #[path="RetrospectiveInsert.rs"] mod retrospective_insert;
 #[path="RetrospectiveRuntime.rs"] pub(crate) mod retrospective_runtime;
 
@@ -296,6 +299,7 @@ pub(crate) mod fft_waveform;
 pub(crate) mod amplitude_rgb;
 
 #[path="PianoWorkspace.rs"] pub(crate) mod piano_workspace;
+#[path="RhythmPerformance.rs"] pub(crate) mod rhythm_performance;
 
 #[path="DrumRack.rs"] pub(crate) mod drum_rack;
 #[path="DrumRackUi.rs"] pub(crate) mod drum_rack_ui;
@@ -414,3 +418,22 @@ pub(crate) mod onboarding_stage;
 pub(crate) mod localization;
 
 #[path="Controls.rs"] pub(crate) mod controls;
+
+#[path="AutomationWorkspace.rs"]
+pub(crate) mod automation_workspace;
+
+#[path="ThemeStudio.rs"]
+pub(crate) mod theme_studio;
+
+#[path="OnboardingAudio.rs"]
+pub(crate) mod onboarding_audio;
+
+#[path="PluginDiscovery.rs"]
+pub(crate) mod plugin_discovery;
+
+#[path="MeterTrack.rs"]
+pub(crate) mod meter_track;
+
+#[path="PadSampleEditor.rs"] pub(crate) mod pad_sample_editor;
+
+#[path="ClipEditing.rs"] pub(crate) mod clip_editing;

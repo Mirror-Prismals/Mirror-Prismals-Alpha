@@ -1,11 +1,12 @@
-//! Timeline overview navigation plus the existing independent loop controls.
+//! Independent zoom bar, clip overview and loop controls.
 //! Control-side geometry and captured gestures. No audio work or allocation here.
 use super::piano_roll::{Input, Rect};
 
 pub(crate) const ZOOM_HEIGHT: f64 = 26.;
+pub(crate) const OVERVIEW_HEIGHT:f64=26.;
 pub(crate) const LOOP_HEIGHT: f64 = 13.;
 pub(crate) const GAP: f64 = 10.;
-pub(crate) const HEADER_HEIGHT: f64 = ZOOM_HEIGHT + LOOP_HEIGHT + GAP + 14.;
+pub(crate) const HEADER_HEIGHT: f64 = ZOOM_HEIGHT + OVERVIEW_HEIGHT + LOOP_HEIGHT + 2.*GAP + 14.;
 pub(crate) const MIN_SECONDS: f64 = 0.00001;
 pub(crate) const MAX_SECONDS: f64 = 3600.;
 const DAY: f64 = 86400.;
@@ -24,6 +25,7 @@ impl Default for LoopRange {
 }
 #[derive(Clone, Copy, Debug)]
 enum Drag {
+    Zoom { last:[f64;2], initial_seconds:f64, dy:f64, direction:f64, anchor_fraction:f64, anchor_seconds:f64 },
     Overview { domain:[f64;2], mode:OverviewDrag },
     Move { origin_y: f64, offset: f64 },
     Start,
@@ -35,9 +37,8 @@ enum Drag {
 enum OverviewDrag { Pan {offset:f64, span:f64, origin_y:f64} }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Geometry {
-    // Full overview footprint retains the old bar slot; the red outline is
-    // overview_window, not the full width of this region.
     pub zoom: Rect,
+    pub overview:Rect,
     pub overview_window:Rect,
     pub overview_start:f64,
     pub overview_end:f64,
@@ -105,11 +106,11 @@ impl Bars {
     pub fn geometry(&self, canvas: Rect, body: Rect, start: f64, seconds: f64,
         playhead: Option<f64>) -> Geometry {
         let min = canvas.top;
-        let max = (canvas.top + canvas.height - ZOOM_HEIGHT - GAP - LOOP_HEIGHT).max(min);
+        let max = (canvas.top + canvas.height - ZOOM_HEIGHT - OVERVIEW_HEIGHT - 2.*GAP - LOOP_HEIGHT).max(min);
         let zoom_top = (min + self.offset_y).clamp(min, max);
-        // Cardinal extends the two bar faces fifteen points beyond lane edges.
-        let left = body.left - 15.;
-        let right = body.left + body.width + 15.;
+        // Headers span the canvas even when lane controls occupy an edge.
+        let left = canvas.left;
+        let right = canvas.left + canvas.width;
         let x = |time: f64| body.left + (time - start) / seconds * body.width;
         let loop_left = x(self.range.start).clamp(left, right);
         let loop_right = x(self.range.end).clamp(left, right);
@@ -118,9 +119,10 @@ impl Bars {
         let overview_left=overview_x(start);let overview_right=overview_x(start+seconds);
         Geometry {
             zoom: Rect { left, top: zoom_top, width: right-left, height: ZOOM_HEIGHT },
-            overview_window:Rect{left:overview_left,top:zoom_top,width:(overview_right-overview_left).max(1.).min(right-overview_left),height:ZOOM_HEIGHT},
+            overview:Rect{left,top:zoom_top+ZOOM_HEIGHT+GAP,width:right-left,height:OVERVIEW_HEIGHT},
+            overview_window:Rect{left:overview_left,top:zoom_top+ZOOM_HEIGHT+GAP,width:(overview_right-overview_left).max(1.).min(right-overview_left),height:OVERVIEW_HEIGHT},
             overview_start:domain[0],overview_end:domain[1],
-            loop_face: Rect { left: loop_left, top: zoom_top+ZOOM_HEIGHT+GAP,
+            loop_face: Rect { left: loop_left, top: zoom_top+ZOOM_HEIGHT+OVERVIEW_HEIGHT+2.*GAP,
                 width: (loop_right-loop_left).max(1.), height: LOOP_HEIGHT },
             playhead: playhead.map(|time| Rect { left: x(time).clamp(body.left, body.left+body.width)-6.,
                 top: body.top-20., width: 12., height: 12. }),
@@ -128,7 +130,7 @@ impl Bars {
         }
     }
     pub fn over_zoom(&self, canvas: Rect, body: Rect, start: f64, seconds: f64, point: [f64;2]) -> bool {
-        contains(self.geometry(canvas, body, start, seconds, None).zoom, point)
+        {let g=self.geometry(canvas,body,start,seconds,None);contains(g.zoom,point)||contains(g.overview,point)}
     }
     pub fn select_loop(&mut self, a: f64, b: f64) -> bool {
         if !a.is_finite() || !b.is_finite() || a == b || a.min(b)<0. || a.max(b)>DAY { return false; }
@@ -137,10 +139,10 @@ impl Bars {
     }
     /// `snap` is the owning timeline's actual grid; never infer a new BPM here.
     /// `dt` and `screen_height` remain in the interface for owning timelines;
-    /// overview dragging is direct and no longer uses edge-driven velocity.
+    /// overview dragging is direct; the separate zoom bar retains screen-edge velocity.
     pub fn update(&mut self, input: &Input, pressed: bool, canvas: Rect, body: Rect,
         start: &mut f64, seconds: &mut f64, playhead: Option<f64>, sample_rate: f64,
-        _dt: f64, _screen_height: f64, snap: impl Fn(f64)->f64) -> Update {
+        dt: f64, screen_height: f64, snap: impl Fn(f64)->f64) -> Update {
         let mut out=Update::default();
         let Some(p)=input.pointer.filter(|p|p.iter().all(|v|v.is_finite())) else {self.cancel();return out;};
         if input.escape || body.width<=0. || !start.is_finite() || !seconds.is_finite() || *seconds<=0. {
@@ -153,11 +155,14 @@ impl Bars {
             self.drag=if g.playhead.is_some_and(|r|contains(r,p)) {
                 Some(Drag::Playhead {offset:g.playhead.unwrap().left+6.-p[0]})
             } else if contains(g.zoom,p) {
+                if input.shift {Some(Drag::Move{origin_y:p[1],offset:self.offset_y})}
+                else{let f=fraction(p[0]);Some(Drag::Zoom{last:p,initial_seconds:*seconds,dy:0.,direction:0.,anchor_fraction:f,anchor_seconds:*start+f**seconds})}
+            } else if contains(g.overview,p) {
                 if input.shift { Some(Drag::Move {origin_y:p[1],offset:self.offset_y}) }
-                else if p[1]<g.zoom.top+14. { ruler_pressed=true;Some(Drag::Playhead{offset:0.}) }
+                else if p[1]<g.overview.top+14. { ruler_pressed=true;Some(Drag::Playhead{offset:0.}) }
                 else {
                     let domain=[g.overview_start,g.overview_end];
-                    let time=domain[0]+((p[0]-g.zoom.left)/g.zoom.width).clamp(0.,1.)*(domain[1]-domain[0]);
+                    let time=domain[0]+((p[0]-g.overview.left)/g.overview.width).clamp(0.,1.)*(domain[1]-domain[0]);
                     let window=g.overview_window;
                     if !contains(window,p) {*start=(time-*seconds*0.5).clamp(domain[0],domain[1]-*seconds);}
                     let mode=OverviewDrag::Pan{offset:time-*start,span:*seconds,origin_y:p[1]};
@@ -182,8 +187,21 @@ impl Bars {
             let rate=if sample_rate.is_finite() && sample_rate>0. {sample_rate}else{44100.};
             let tick=1./rate;
             match &mut drag {
+                Drag::Zoom {last,initial_seconds,dy,direction,anchor_fraction,anchor_seconds} => {
+                    let dx=p[0]-last[0];let mut delta=p[1]-last[1];*last=p;
+                    if delta.abs()>0.001 {*direction=delta.signum();}
+                    let dt=if dt.is_finite(){dt.clamp(0.,0.1)}else{0.};
+                    if p[1]<=1. && *direction<0. {delta-=420.*dt;}
+                    else if p[1]>=screen_height-1. && *direction>0. {delta+=420.*dt;}
+                    *dy+=delta;
+                    let next=(*initial_seconds*(-*dy*0.01).exp()).clamp(MIN_SECONDS,MAX_SECONDS);
+                    *anchor_seconds-=dx*next/body.width;
+                    if dx!=0. || delta!=0. {
+                        *seconds=next;*start=(*anchor_seconds-*anchor_fraction*next).clamp(-DAY,DAY-next);
+                    }
+                }
                 Drag::Overview {domain,mode} => {
-                    let time=domain[0]+((p[0]-g.zoom.left)/g.zoom.width).clamp(0.,1.)*(domain[1]-domain[0]);
+                    let time=domain[0]+((p[0]-g.overview.left)/g.overview.width).clamp(0.,1.)*(domain[1]-domain[0]);
                     let limit=MAX_SECONDS.min(domain[1]-domain[0]).max(MIN_SECONDS);
                     match mode {
                         OverviewDrag::Pan{offset,span,origin_y}=>{
@@ -196,7 +214,7 @@ impl Bars {
                     }
                 }
                 Drag::Move {origin_y,offset} => {
-                    let limit=(canvas.height-ZOOM_HEIGHT-LOOP_HEIGHT-GAP).max(0.);
+                    let limit=(canvas.height-ZOOM_HEIGHT-OVERVIEW_HEIGHT-LOOP_HEIGHT-2.*GAP).max(0.);
                     self.offset_y=(*offset+p[1]-*origin_y).clamp(0.,limit);
                 }
                 Drag::Playhead {offset} => {
@@ -240,8 +258,14 @@ impl Bars {
             self.drag=Some(drag);return out;
         }
         if contains(g.zoom,p) && input.wheel[1].is_finite() && input.wheel[1]!=0. {
+            let f=fraction(p[0]);let anchor=*start+f**seconds;
+            // Original uses sign only, not event magnitude, with no modifier.
+            *seconds=(*seconds*if input.wheel[1]>0. {1.18}else{1./1.18}).clamp(MIN_SECONDS,MAX_SECONDS);
+            *start=(anchor-f**seconds).clamp(-DAY,DAY-*seconds);out.consumed=true;
+        }
+        if contains(g.overview,p) && input.wheel[1].is_finite() && input.wheel[1]!=0. {
             let domain=[g.overview_start,g.overview_end];
-            let anchor=domain[0]+((p[0]-g.zoom.left)/g.zoom.width).clamp(0.,1.)*(domain[1]-domain[0]);
+            let anchor=domain[0]+((p[0]-g.overview.left)/g.overview.width).clamp(0.,1.)*(domain[1]-domain[0]);
             let f=((anchor-*start)/ *seconds).clamp(0.,1.);
             *seconds=(*seconds*if input.wheel[1]>0. {1.18}else{1./1.18})
                 .clamp(MIN_SECONDS,MAX_SECONDS).min(domain[1]-domain[0]);
@@ -261,17 +285,32 @@ mod tests {
         b.update(&i,pressed,canvas(),body(),start,span,None,48000.,1./60.,600.,|x|(x/2.).round()*2.)
     }
     fn close(a:f64,b:f64){assert!((a-b).abs()<1e-9,"{a} != {b}");}
+    #[test] fn restored_zoom_drag_is_anchored_and_can_exceed_project_extent() {
+        let mut b=Bars::default();b.set_overview_range(0.,16.);let(mut a,mut span)=(0.,16.);
+        let g=b.geometry(canvas(),body(),a,span,None);
+        assert!(g.zoom.top+g.zoom.height<g.overview.top);
+        assert!(g.overview.top+g.overview.height<g.loop_face.top);
+        let initial=b.range;
+        step(&mut b,input(500.,13.,true),true,&mut a,&mut span);
+        step(&mut b,input(500.,3.,true),false,&mut a,&mut span);
+        assert!(span>16.);close(a+span*0.5,8.);assert_eq!(b.range,initial);
+        step(&mut b,input(500.,13.,true),false,&mut a,&mut span);close(a,0.);close(span,16.);
+        step(&mut b,input(500.,13.,false),false,&mut a,&mut span);assert!(!b.active());
+        let mut wheel=input(500.,13.,false);wheel.wheel=[0.,1.];step(&mut b,wheel,false,&mut a,&mut span);
+        close(span,16.*1.18);assert_eq!(b.range,initial);
+    }
     #[test] fn seconds_ruler_scrubs_visible_time_without_changing_zoom() {
         let mut b=Bars::default();b.set_overview_range(-100.,100.);let(mut a,mut span)=(10.,20.);
-        let u=step(&mut b,input(500.,5.,true),true,&mut a,&mut span);
+        let u=step(&mut b,input(500.,41.,true),true,&mut a,&mut span);
         close(u.seek.unwrap(),20.);close(a,10.);close(span,20.);
-        let u=step(&mut b,input(700.,5.,true),false,&mut a,&mut span);
+        let u=step(&mut b,input(700.,41.,true),false,&mut a,&mut span);
         close(u.seek.unwrap(),25.);
     }
     #[test] fn zoom_is_above_loop_with_shared_render_and_pointer_geometry() {
         let g=Bars::default().geometry(canvas(),body(),0.,16.,None);
         close(g.zoom.top,canvas().top);
-        close(g.loop_face.top,g.zoom.top+ZOOM_HEIGHT+GAP);
+        close(g.loop_face.top,g.overview.top+OVERVIEW_HEIGHT+GAP);
+        close(g.overview.top,g.zoom.top+ZOOM_HEIGHT+GAP);
         assert!(g.loop_face.top+LOOP_HEIGHT<body().top);
         let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut start,mut seconds)=(0.,16.);
         let mut wheel=input(500.,g.zoom.top+ZOOM_HEIGHT*0.5,false);wheel.wheel=[0.,1.];
@@ -289,20 +328,20 @@ mod tests {
     #[test] fn overview_pan_uses_full_extent() {
         let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut a,mut s)=(16.,16.);
         let g=b.geometry(canvas(),body(),a,s,None);let center=g.overview_window.left+g.overview_window.width*0.5;
-        step(&mut b,input(center,20.,true),true,&mut a,&mut s);
-        step(&mut b,input(center+g.zoom.width/8.,20.,true),false,&mut a,&mut s);close(a,24.);close(s,16.);
+        step(&mut b,input(center,56.,true),true,&mut a,&mut s);
+        step(&mut b,input(center+g.zoom.width/8.,56.,true),false,&mut a,&mut s);close(a,24.);close(s,16.);
         // Moving the document bounds during capture must not rescale the drag.
         b.set_overview_range(0.,128.);
-        step(&mut b,input(center+g.zoom.width/4.,20.,true),false,&mut a,&mut s);close(a,32.);close(s,16.);
+        step(&mut b,input(center+g.zoom.width/4.,56.,true),false,&mut a,&mut s);close(a,32.);close(s,16.);
     }
     #[test] fn overview_vertical_drag_zooms_at_grabbed_time() {
         let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut a,mut s)=(16.,16.);
         let g=b.geometry(canvas(),body(),a,s,None);
         let x=g.overview_window.left+g.overview_window.width*0.5;
-        step(&mut b,input(x,20.,true),true,&mut a,&mut s);
-        step(&mut b,input(x,140.,true),false,&mut a,&mut s);
+        step(&mut b,input(x,56.,true),true,&mut a,&mut s);
+        step(&mut b,input(x,176.,true),false,&mut a,&mut s);
         close(s,16./std::f64::consts::E);close(a+s/2.,24.);
-        step(&mut b,input(x,20.,true),false,&mut a,&mut s);close(a,16.);close(s,16.);
+        step(&mut b,input(x,56.,true),false,&mut a,&mut s);close(a,16.);close(s,16.);
     }
     #[test] fn wheel_is_unmodified_sign_only_and_pointer_anchored() {
         for magnitude in [1.,9.] {let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut a,mut s)=(24.,16.);
@@ -313,7 +352,7 @@ mod tests {
     #[test] fn shift_moves_both_faces_and_clamps_complete_assembly_inside_canvas() {
         let mut b=Bars::default();let(mut a,mut s)=(0.,16.);let mut i=input(500.,20.,true);i.shift=true;
         step(&mut b,i.clone(),true,&mut a,&mut s);i.pointer=Some([500.,2000.]);step(&mut b,i.clone(),false,&mut a,&mut s);
-        let g=b.geometry(canvas(),body(),a,s,None);close(g.loop_face.top+g.loop_face.height,600.);close(g.loop_face.top-(g.zoom.top+g.zoom.height),10.);
+        let g=b.geometry(canvas(),body(),a,s,None);close(g.loop_face.top+g.loop_face.height,600.);close(g.loop_face.top-(g.overview.top+g.overview.height),10.);
         i.pointer=Some([500.,-2000.]);step(&mut b,i,false,&mut a,&mut s);close(b.geometry(canvas(),body(),a,s,None).zoom.top,0.);
         close(a,0.);close(s,16.);
     }
@@ -327,20 +366,20 @@ mod tests {
     }
     #[test] fn loop_handles_use_eight_point_hit_region_and_cannot_cross() {
         let mut b=Bars::default();let(mut a,mut s)=(0.,16.);
-        step(&mut b,input(608.,42.,true),true,&mut a,&mut s); // end at 600, +8 hit margin
-        assert!(b.active());step(&mut b,input(100.,42.,true),false,&mut a,&mut s);
+        step(&mut b,input(608.,78.,true),true,&mut a,&mut s); // end at 600, +8 hit margin
+        assert!(b.active());step(&mut b,input(100.,78.,true),false,&mut a,&mut s);
         close(b.range.end,1./48000.);assert!(!b.range.enabled);
     }
     #[test] fn command_bypasses_loop_snap_and_body_drag_preserves_length() {
         let mut b=Bars::default();b.range=LoopRange{start:2.,end:10.,enabled:false};let(mut a,mut s)=(0.,16.);
-        step(&mut b,input(400.,42.,true),true,&mut a,&mut s);
-        let mut i=input(463.,42.,true);i.command=true;let u=step(&mut b,i,false,&mut a,&mut s);
+        step(&mut b,input(400.,78.,true),true,&mut a,&mut s);
+        let mut i=input(463.,78.,true);i.command=true;let u=step(&mut b,i,false,&mut a,&mut s);
         assert!(u.loop_changed);close(b.range.start,3.26);close(b.range.end-b.range.start,8.);assert!(!b.range.enabled);
     }
     #[test] fn loop_drag_snaps_target_without_enabling_transport() {
         let mut b=Bars::default();let(mut a,mut s)=(0.,16.);
-        step(&mut b,input(600.,42.,true),true,&mut a,&mut s);
-        step(&mut b,input(663.,42.,true),false,&mut a,&mut s);close(b.range.end,12.);assert!(!b.range.enabled);
+        step(&mut b,input(600.,78.,true),true,&mut a,&mut s);
+        step(&mut b,input(663.,78.,true),false,&mut a,&mut s);close(b.range.end,12.);assert!(!b.range.enabled);
         assert!(b.select_loop(9.,3.));assert_eq!(b.range,LoopRange{start:3.,end:9.,enabled:true});
     }
     #[test] fn pointer_loss_and_escape_cancel_capture() {
@@ -353,14 +392,14 @@ mod tests {
         }
     }
     #[test] fn panel_resize_preserves_zoom_and_loop_capture() {
-        for y in [20.,42.] {
+        for y in [20.,78.] {
             let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut a,mut s)=(0.,16.);
             step(&mut b,input(500.,y,true),true,&mut a,&mut s);
             let mut c=canvas();c.width-=100.;
             let mut lane=body();lane.width-=100.;
             let update=b.update(&input(550.,y+2.,true),false,c,lane,&mut a,&mut s,None,48000.,0.01,600.,|x|x);
             assert!(b.active() && update.consumed);
-            assert!(if y==42. {update.loop_changed} else {a!=0.});
+            assert!(if y==78. {update.loop_changed} else {a!=0.});
         }
     }
     #[test] fn playhead_handle_drags_continuously_but_grab_is_inert() {
@@ -372,8 +411,8 @@ mod tests {
     }
     #[test]fn negative_loop_drag_proposes_original_free_clock_rebase_before_mutating(){
         let mut b=Bars::default();let(mut a,mut span)=(-4.,16.);let before=b.range;
-        step(&mut b,input(300.,42.,true),true,&mut a,&mut span);
-        let mut i=input(200.,42.,true);i.command=true;
+        step(&mut b,input(300.,78.,true),true,&mut a,&mut span);
+        let mut i=input(200.,78.,true);i.command=true;
         let u=step(&mut b,i,false,&mut a,&mut span);let r=u.rebase.unwrap();
         close(r.shift,4.);close(r.range.start,2.);close(r.range.end,14.);
         assert_eq!(b.range,before);assert!(!u.loop_changed);assert!(b.active());

@@ -38,6 +38,33 @@ impl Geometry {
   for p in [[x,y],[right,y],[right,bottom],[x,y],[right,bottom],[x,bottom]]{self.vertices.push(self.vertex(p,[u(p[0]),v(p[1])],c));}
  }
  fn rect(&mut self,r:[f64;4],c:[f32;4]){self.quad(r,[self.white[0],self.white[1],0.,0.],c);}
+ // Clip convex display polygons before triangulating; alpha remains straight
+ // source alpha, matching Audiopint/egui's translucent overlay composition.
+ fn polygon(&mut self,points:&[[f64;2]],c:[f32;4]){
+  let mut p=points.to_vec();
+  for (axis,bound,lower) in [(0,self.clip[0],true),(0,self.clip[0]+self.clip[2],false),(1,self.clip[1],true),(1,self.clip[1]+self.clip[3],false)]{
+   let mut out=Vec::new();if p.is_empty(){return;}
+   let mut prev=*p.last().unwrap();
+   for &next in &p{let inside=|v:[f64;2]|if lower{v[axis]>=bound}else{v[axis]<=bound};
+    if inside(prev)!=inside(next){let t=(bound-prev[axis])/(next[axis]-prev[axis]);out.push([prev[0]+t*(next[0]-prev[0]),prev[1]+t*(next[1]-prev[1])]);}
+    if inside(next){out.push(next);}prev=next;
+   }p=out;
+  }
+  for i in 1..p.len().saturating_sub(1){for v in [p[0],p[i],p[i+1]]{self.vertices.push(self.vertex(v,self.white,c));}}
+ }
+ fn rounded_rect(&mut self,r:[f64;4],radius:f64,c:[f32;4]){
+  let radius=radius.min(r[2]*0.5).min(r[3]*0.5).max(0.);if radius==0.{self.rect(r,c);return;}
+  let mut points=Vec::new();
+  for (x,y,a) in [(r[0]+r[2]-radius,r[1]+radius,-std::f64::consts::FRAC_PI_2),(r[0]+r[2]-radius,r[1]+r[3]-radius,0.),(r[0]+radius,r[1]+r[3]-radius,std::f64::consts::FRAC_PI_2),(r[0]+radius,r[1]+radius,std::f64::consts::PI)]{
+   for i in 0..=8{let angle=a+i as f64*std::f64::consts::FRAC_PI_2/8.;points.push([x+angle.cos()*radius,y+angle.sin()*radius]);}
+  }self.polygon(&points,c);
+ }
+ fn disk(&mut self,r:[f64;4],c:[f32;4]){
+  let center=[r[0]+r[2]*0.5,r[1]+r[3]*0.5];
+  for i in 0..48{let angle=|n:usize|n as f64*std::f64::consts::TAU/48.;let point=|a:f64|[center[0]+a.cos()*r[2]*0.5,center[1]+a.sin()*r[3]*0.5];
+   for p in [center,point(angle(i)),point(angle(i+1))]{self.vertices.push(self.vertex(p,self.white,c));}
+  }
+ }
  fn gradient(&mut self,r:[f64;4],colors:[[f32;4];4]){
   if r[2]<=0.||r[3]<=0.{return;}let x=r[0].max(self.clip[0]);let y=r[1].max(self.clip[1]);
   let right=(r[0]+r[2]).min(self.clip[0]+self.clip[2]);let bottom=(r[1]+r[3]).min(self.clip[1]+self.clip[3]);
@@ -101,14 +128,23 @@ pub(super) fn build(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_menu::Frame>
    return g;
   }
   g.rect([0.,0.,size[0],size[1]],[0.015,0.015,0.015,0.78]);
-  g.quad(m.logo,[a.logo[0]/a.width as f64,a.logo[1]/a.height as f64,a.logo[2]/a.width as f64,a.logo[3]/a.height as f64],[1.;4]);
-  g.text("prismals",m.brand,28.,[0.18,1.,0.32,1.],a);g.text(&m.heading,m.title,26.,[1.;4],a);
+  if let Some(src)=a.title_logo{for i in 0..72{let t=i as f64/72.;let r=m.logo;g.sprite([r[0]+(t*18.+m.animation_seconds*1.1).sin()*8.,r[1]+r[3]*t,r[2],r[3]/72.+0.5],[src[0],src[1]+src[3]*t,src[2],src[3]/72.],a);}}
+  else{g.quad(m.logo,[a.logo[0]/a.width as f64,a.logo[1]/a.height as f64,a.logo[2]/a.width as f64,a.logo[3]/a.height as f64],[1.;4]);}
+  if m.show_prismals{g.text("prismals",m.brand,28.,[0.18,1.,0.32,1.],a);}g.text(&m.heading,m.title,26.,[1.;4],a);
   g.clip=m.clip;
   for row in &m.rows{
    let r=row.rect;g.rect([r[0],r[1]+4.,r[2],r[3]],[0.81,0.78,0.72,1.]);
    g.rect(r,if row.selected{[0.96,0.94,0.88,1.]}else{[0.90,0.88,0.83,1.]});
    g.rect([r[0],r[1],r[2],2.],[1.,1.,1.,0.6]);
-   let color=if row.enabled{0.12}else{0.45};g.text(&row.label,[r[0]+4.,r[1]+3.,r[2]-8.,r[3]-6.],24.,[color,color,color,1.],a);
+   let color=if row.enabled{0.12}else{0.45};
+   if let Some(value)=row.control{
+    g.text(&row.label,[r[0]+4.,r[1]+2.,r[2]-8.,r[3]*0.52],21.,[color,color,color,1.],a);
+    let left=r[0]+20.;let width=(r[2]-40.).max(1.);let y=r[1]+r[3]-13.;
+    g.rect([left,y,width,4.],[0.18,0.19,0.18,1.]);
+    g.rect([left,y,width*value.clamp(0.,1.),4.],[0.30,0.78,0.34,1.]);
+    g.rect([left+width*value.clamp(0.,1.)-3.,y-5.,6.,14.],[0.12,0.13,0.12,1.]);
+    g.rect([left+width*value.clamp(0.,1.)-2.,y-4.,4.,12.],[0.84,0.90,0.82,1.]);
+   }else{g.text(&row.label,[r[0]+4.,r[1]+3.,r[2]-8.,r[3]-6.],24.,[color,color,color,1.],a);}
   }
   g.text(&m.help,m.help_rect,22.,[1.;4],a);g.clip=[0.,0.,size[0],size[1]];
   g.text(&m.notice,m.footer,18.,[0.85,0.85,0.85,1.],a);
@@ -184,7 +220,11 @@ pub(super) fn build_workstation(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_
   let clip=bounds(&group["clip"]).unwrap_or(screen);
   geometry.clip=clip;
   for face in group["faces"].as_array().into_iter().flatten().chain(group["browser_faces"].as_array().into_iter().flatten()) {
-   if let Some(rect)=bounds(&face["rect"]) { geometry.rect(rect,color(face)); }
+   if let Some(rect)=bounds(&face["rect"]) {
+    if let Ok(points)=serde_json::from_value::<[[f64;2];4]>(face["polygon"].clone()){geometry.polygon(&points,color(face));}
+    else if face["circle"]==true{geometry.disk(rect,color(face));}
+    else{geometry.rounded_rect(rect,face["radius"].as_f64().unwrap_or(0.),color(face));}
+   }
   }
   for gradient in group["gradients"].as_array().into_iter().flatten(){
    if let (Some(rect),Ok(mut colors))=(bounds(&gradient["rect"]),serde_json::from_value::<[[f32;4];4]>(gradient["colors"].clone())){
@@ -214,6 +254,13 @@ pub(super) fn build_workstation(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn translucent_border_uses_polygon_coverage_and_alpha(){
+  let a=Atlas::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();let mut g=Geometry::new([100.;2],&a);
+  g.polygon(&[[0.,0.],[100.,0.],[100.,0.7],[0.,0.7]],[1.,1.,1.,55./255.]);
+  assert_eq!(g.vertices.len(),6);assert!(g.vertices.iter().all(|v|v[1]>0.98&&(v[7]-55./255.).abs()<1e-6));
+  g.vertices.clear();g.rounded_rect([0.,0.,100.,100.],8.,[230./255.,247./255.,1.,20./255.]);
+  assert!(g.vertices.iter().all(|v|v[7]==20./255.));assert!(!g.vertices.iter().any(|v|v[0]==-1.&&v[1]==1.));
+ }
  #[test]fn clipping_keeps_vertices_inside_the_screen(){let a=Atlas::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();let mut g=Geometry::new([100.;2],&a);g.rect([-20.,-20.,200.,200.],[1.;4]);assert_eq!(g.vertices.len(),6);assert!(g.vertices.iter().all(|v|v[0].abs()<=1.&&v[1].abs()<=1.));}
  #[test]
  fn portable_drag_uses_the_component_artwork_and_clears() {

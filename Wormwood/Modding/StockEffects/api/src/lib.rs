@@ -19,3 +19,27 @@ pub const SAVE: u32 = 1;
 pub const RESTORE: u32 = 2;
 pub const LOAD_DECK_A: u32 = 3;
 pub const LOAD_DECK_B: u32 = 4;
+// Optional native editor commands. SIZE returns two little-endian u32s.
+// ATTACH takes a native parent-view pointer, encoded as native-endian usize.
+// The parent remains valid until DETACH. All three run on the UI thread.
+pub const EDITOR_SIZE: u32 = 5;
+pub const EDITOR_ATTACH: u32 = 6;
+pub const EDITOR_DETACH: u32 = 7;
+
+// Optional timeline mixer supplied by stock packages. All calls are serialized
+// on Mirror's control/preparation side. UI toggles run on its main thread.
+#[repr(C)]
+pub struct SummerInput { pub id:Slice,pub stereo:*const [f32;2],pub left:i32,pub right:i32 }
+#[repr(C)]
+pub struct SummerApi {
+ pub version:u32,
+ pub create:extern "C" fn()->*mut c_void,
+ pub destroy:unsafe extern "C" fn(*mut c_void),
+ pub sources:unsafe extern "C" fn(*mut c_void,Slice)->bool,
+ pub toggle:unsafe extern "C" fn(*mut c_void)->bool,
+ pub enabled:unsafe extern "C" fn(*mut c_void)->bool,
+ pub save:unsafe extern "C" fn(*mut c_void)->Buffer,
+ pub restore:unsafe extern "C" fn(*mut c_void,Slice)->bool,
+ pub render:unsafe extern "C" fn(*mut c_void,*const SummerInput,usize,*const [f32;4],*mut [f32;2],usize,u32,bool)->bool,
+ pub free:unsafe extern "C" fn(Buffer),
+}

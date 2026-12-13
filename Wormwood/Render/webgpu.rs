@@ -2549,7 +2549,7 @@ impl Client {
         frame.pass=(api.wgpuCommandEncoderBeginRenderPass)(frame.encoder,&WGPURenderPassDescriptor{colorAttachmentCount:1,colorAttachments:&color,depthStencilAttachment:&depth,..Default::default()});
         if frame.pass.is_null(){return Err("resident display pass failed".into());}
         self.baked.as_mut().ok_or("resident display requires baked artwork")?.animate(self.queue);
-        self.baked.as_ref().ok_or("resident display requires baked artwork")?.draw(frame.pass,0,self.galaxy.as_ref().filter(|_|self.galaxy_visible).map(|renderer|(renderer,[self.width,self.height],galaxy.clip)));
+        self.baked.as_ref().ok_or("resident display requires baked artwork")?.draw(frame.pass,0,self.galaxy.as_ref().filter(|_|self.galaxy_visible).map(|renderer|(renderer,[self.width,self.height],galaxy.revealed_rect())));
         (api.wgpuRenderPassEncoderEnd)(frame.pass);
         let source=WGPUTexelCopyTextureInfo{texture:frame.texture,aspect:WGPUTextureAspect_All,..Default::default()};
         let destination=WGPUTexelCopyBufferInfo{buffer:self.read_buffer,layout:WGPUTexelCopyBufferLayout{bytesPerRow:self.stride,rowsPerImage:self.height,..Default::default()}};
@@ -2890,7 +2890,7 @@ impl Client {
                 (api.wgpuRenderPassEncoderSetBindGroup)(frame.pass,0,self.bind_groups[0],0,ptr::null());
                 (api.wgpuRenderPassEncoderDraw)(frame.pass,self.count-6,1,0,0);
             }
-            baked.draw(frame.pass,self.count.saturating_sub(6),self.galaxy.as_ref().filter(|_|self.galaxy_visible).map(|renderer|(renderer,[self.width,self.height],galaxy.clip)));
+            baked.draw(frame.pass,self.count.saturating_sub(6),self.galaxy.as_ref().filter(|_|self.galaxy_visible).map(|renderer|(renderer,[self.width,self.height],galaxy.revealed_rect())));
         } else if final_plan.as_ref().is_none_or(|p|p.original_draw()){
             if let Some(r)=final_plan.as_ref().and_then(|p|p.partial()).filter(|_|final_plan.as_ref().unwrap().eligible){
                 (api.wgpuRenderPassEncoderSetScissorRect)(frame.pass,r.x,r.y,r.width,r.height);
@@ -3010,7 +3010,7 @@ impl Client {
             let depth=WGPURenderPassDepthStencilAttachment{view:self.depth_view,depthLoadOp:WGPULoadOp_Clear,depthStoreOp:WGPUStoreOp_Store,depthClearValue:1.,..Default::default()};
             let overlay=(api.wgpuCommandEncoderBeginRenderPass)(frame.encoder,&WGPURenderPassDescriptor{colorAttachmentCount:1,colorAttachments:&color,depthStencilAttachment:&depth,..Default::default()});
             if overlay.is_null(){return Err("world workstation overlay pass failed".into());}
-            if let Some(baked)=&self.baked{baked.draw(overlay,self.count-6,self.galaxy.as_ref().filter(|_|self.galaxy_visible).map(|renderer|(renderer,[self.width,self.height],galaxy.clip)));}else{
+            if let Some(baked)=&self.baked{baked.draw(overlay,self.count-6,self.galaxy.as_ref().filter(|_|self.galaxy_visible).map(|renderer|(renderer,[self.width,self.height],galaxy.revealed_rect())));}else{
             (api.wgpuRenderPassEncoderSetPipeline)(overlay,pipeline);
             (api.wgpuRenderPassEncoderSetBindGroup)(overlay,0,bind_group,0,ptr::null());
             (api.wgpuRenderPassEncoderDraw)(overlay,6,1,self.count-6,0);

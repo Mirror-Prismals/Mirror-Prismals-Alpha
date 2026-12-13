@@ -2,7 +2,7 @@
 //! use cached, unlit theme paint. Pointer playing shares the keyboard MIDI path.
 use super::{
     midi_keyboard::{KEY_MAP, Keys, Sender},
-    panel_layout::{Rect, Viewport},
+    panel_layout::Viewport,
 };
 use serde_json::{Value, json};
 
@@ -35,13 +35,20 @@ pub(crate) struct Popout {
     down: bool,
     mouse_key: Option<usize>,
     chord: bool,
+    full: bool,
+    held_full:u64,
     held_piano: [bool; 22],
     held_chord: [bool; 28],
-    launcher: Option<[f64; 4]>,
     bounds: [f64; 4],
     scale: f64,
 }
 impl Popout {
+    pub fn toggle(&mut self, sender: &mut Sender) {
+        self.cancel();
+        self.open = !self.open;
+        if self.open { sender.set_enabled(true); }
+        else if sender.full_mode { sender.set_enabled(false); }
+    }
     fn place(&mut self, view: Viewport, chord: bool) {
         self.chord = chord;
         self.scale = ((view.width - 24.) / 940.)
@@ -90,8 +97,12 @@ impl Popout {
             width * if black { 3.1 / 0.605 } else { 5. / 1.04 },
         )
     }
+    fn full_rect(&self,i:usize)->[f64;4]{
+        let (row,col,start)=if i<10{(3,i,148.)}else if i<22{(2,i-10,86.)}else if i<36{(1,i-22,24.)}else{(0,i-36,24.)};
+        self.rect(start+col as f64*62.,112.+row as f64*64.,58.,56.)
+    }
     fn key_at(&self, p: [f64; 2]) -> Option<usize> {
-        if self.chord {
+        if self.full { (0..50).find(|&i|inside(self.full_rect(i),p)) } else if self.chord {
             (0..27).find(|&i| inside(self.chord_rect(i), p))
         } else {
             // Raised accidentals take precedence over the ivory underneath.
@@ -114,17 +125,17 @@ impl Popout {
         self.mouse_key = None;
         self.held_piano = [false; 22];
         self.held_chord = [false; 28];
+        self.held_full=0;
     }
     /// Consume pointer gestures only; typing and transport remain available.
     pub fn update(
         &mut self,
         input: &Value,
         view: Viewport,
-        launcher: Option<Rect>,
         sender: &mut Sender,
         blocked: bool,
     ) -> bool {
-        self.launcher = launcher.map(|r| [r.x, r.y, r.width, r.height]);
+        self.full=sender.full_mode;
         self.place(view, sender.chord_mode);
         if blocked || input["focused"] == false || input["transport_pointer_cancelled"] == true {
             self.cancel();
@@ -162,30 +173,30 @@ impl Popout {
         view: Viewport,
     ) -> bool {
         let hover = p.is_some_and(|p| {
-            self.launcher.is_some_and(|r| inside(r, p)) || (self.open && inside(self.bounds, p))
+            self.open && inside(self.bounds, p)
         });
         let owned = hover || self.captured;
         if down && !self.down {
             if let Some(p) = p {
-                if self.launcher.is_some_and(|r| inside(r, p))
-                    && !(self.open && inside(self.bounds, p))
-                {
-                    self.open = !self.open;
-                    self.captured = true;
-                    if self.open {
-                        sender.set_enabled(true);
-                    }
-                } else if self.open && inside(self.bounds, p) {
+                if self.open && inside(self.bounds, p) {
                     self.captured = true;
                     if inside(self.rect(892., 10., 36., 30.), p) {
                         self.open = false;
+                        if sender.full_mode {sender.set_enabled(false);}
+                    } else if inside(self.rect(328., 12., 130., 30.), p) {
+                        sender.set_enabled(!sender.enabled());
+                    } else if inside(self.rect(468.,12.,150.,30.),p){
+                        sender.choose_full();
+                    } else if sender.full_mode && inside(self.rect(24.,376.,140.,30.),p){sender.shift_full_octave(-1);
+                    } else if sender.full_mode && inside(self.rect(176.,376.,140.,30.),p){sender.shift_full_octave(1);
                     } else if inside(self.rect(628., 12., 112., 30.), p) {
                         sender.choose_mode(false);
                     } else if inside(self.rect(750., 12., 124., 30.), p) {
                         sender.choose_mode(true);
-                    } else if inside(self.rect(12., 8., 592., 40.), p) {
+                    } else if inside(self.rect(12., 8., 300., 40.), p) {
                         self.drag = Some([p[0] - self.bounds[0], p[1] - self.bounds[1]]);
                     }
+                    self.full=sender.full_mode;
                     self.place(view, sender.chord_mode);
                 }
             }
@@ -193,6 +204,7 @@ impl Popout {
         if down && self.captured && self.open {
             if let (Some(offset), Some(p)) = (self.drag, p) {
                 self.position = Some([p[0] - offset[0], p[1] - offset[1]]);
+                self.full=sender.full_mode;
                 self.place(view, sender.chord_mode);
             }
             self.mouse_key = if self.drag.is_none() {
@@ -213,21 +225,23 @@ impl Popout {
     pub fn merge_keys(&mut self, keys: &mut Keys, blocked: bool, sender: &Sender) {
         if !blocked && sender.enabled() {
             if let Some(i) = self.mouse_key {
-                if sender.chord_mode {
+                if sender.full_mode { keys.full[i]=true; } else if sender.chord_mode {
                     keys.chords[i] = true;
                 } else {
                     keys.down[i] = true;
                 }
             }
+            self.held_full=keys.full.iter().enumerate().fold(0,|bits,(i,down)|bits|if *down{1u64<<i}else{0});
             self.held_piano = keys.down;
             self.held_chord = keys.chords;
         } else {
             self.held_piano = [false; 22];
             self.held_chord = [false; 28];
+            self.held_full=0;
         }
     }
     pub fn surface(&self, view: Viewport, sender: &Sender) -> Value {
-        if !self.open && self.launcher.is_none() {
+        if !self.open {
             return Value::Null;
         }
         let mut faces = Vec::new();
@@ -237,6 +251,8 @@ impl Popout {
             .ok()
             .flatten();
         let material = |kind: &str, id: &str| theme.as_ref().map(|t| t.material(kind, id));
+        let ruby_panel = theme.as_ref().is_some_and(|t| t.document["gem_name"] == "Ruby" && t.dimension("panel", "panel_bottom") == super::cardinal_theme::Dimension::Three);
+        let ruby_button = theme.as_ref().is_some_and(|t| t.document["gem_name"] == "Ruby" && t.dimension("button", "control:__default") == super::cardinal_theme::Dimension::Three);
         let panel = material("panel", "panel_bottom");
         let button = material("button", "control:__default");
         let mut face = |rect: [f64; 4],
@@ -252,7 +268,8 @@ impl Popout {
             );
             faces.push(
                 json!({"rect":rect,"color":[color[0]*255.,color[1]*255.,color[2]*255.],
-                "radius":radius,"alpha":color[3],"theme_gradient":gradient}),
+                "radius":radius,"alpha":color[3],"theme_gradient":gradient,
+                "baked_panel":ruby_panel && rect == self.bounds, "gem":ruby_button && rect != self.bounds, "active":selected}),
             );
         };
         let mut label = |text: String, rect: [f64; 4], size: f64, color: [f64; 3]| {
@@ -278,19 +295,10 @@ impl Popout {
             Some("classic") => 0., Some("pill") => 24., _ => 8.,
         };
         let ink = [35., 30., 25.];
-        if let Some(r) = self.launcher {
-            face(r, &button, if pill { r[3] * 0.5 } else if classic_button {0.} else {7.}, self.open);
-            label(
-                if self.open { "HIDE KEYS" } else { "SHOW KEYS" }.into(),
-                r,
-                12.,
-                light,
-            );
-        }
         if self.open {
             face(self.bounds, &panel, panel_radius * self.scale, false);
             label(
-                if sender.chord_mode {
+                if sender.full_mode {"QWERTY — 50 NOTES"} else if sender.chord_mode {
                     "CHORD MACHINE"
                 } else {
                     "COMPUTER PIANO"
@@ -301,7 +309,9 @@ impl Popout {
                 light,
             );
             for (text, x, w, selected) in [
-                ("PIANO", 628., 112., !sender.chord_mode),
+                (if sender.enabled() {"INPUT ON"} else {"INPUT OFF"}, 328., 130., sender.enabled()),
+                ("QWERTY",468.,150.,sender.full_mode),
+                ("PIANO", 628., 112., !sender.chord_mode && !sender.full_mode),
                 ("CHORDS", 750., 124., sender.chord_mode),
                 ("X", 892., 36., false),
             ] {
@@ -322,7 +332,21 @@ impl Popout {
                     light,
                 );
             }
-            if sender.chord_mode {
+            if sender.full_mode {
+                label("Every key is a different note · rows ascend from bottom to top · Caps Lock excluded".into(),self.rect(24.,64.,892.,24.),12.*self.scale,light);
+                for i in 0..50 {
+                    let r=self.full_rect(i);face(r,&button,5.*self.scale,self.held_full&(1u64<<i)!=0);
+                    let pitch=(36+i as i16+sender.octave() as i16*12) as u8;
+                    let mut key_label=r;key_label[3]*=0.55;
+                    label(super::midi_keyboard::FULL_LABELS[i].into(),key_label,if i==49{10.}else{13.}*self.scale,light);
+                    let mut note_label=r;note_label[1]+=r[3]*0.55;note_label[3]*=0.4;
+                    label(format!("{}{}",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][(pitch%12)as usize],pitch as i16/12-1),note_label,10.*self.scale,light);
+                }
+                for (text,x) in [("OCTAVE −",24.),("OCTAVE +",176.)]{
+                    let r=self.rect(x,376.,140.,30.);face(r,&button,5.*self.scale,false);label(text.into(),r,12.*self.scale,light);
+                }
+                label("Mouse: INPUT OFF restores shortcuts · Close also turns QWERTY off".into(),self.rect(330.,376.,586.,30.),11.*self.scale,light);
+            } else if sender.chord_mode {
                 for (i, root) in ROOTS.iter().enumerate() {
                     label(
                         (*root).into(),
@@ -418,4 +442,53 @@ impl Popout {
         }
         json!({"clip":[0.,0.,view.width,view.height],"labels":labels,"browser_faces":faces,"preview_images":images})
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn view() -> Viewport { Viewport {width:1200.,height:800.,canvas_scale:1.} }
+    #[test]
+    fn unified_launcher_preserves_mode_and_closing_releases_pointer() {
+        let mut p=Popout::default();let mut sender=Sender::default();
+        sender.choose_mode(true);p.toggle(&mut sender);p.place(view(),sender.chord_mode);
+        assert!(p.open && sender.enabled() && sender.chord_mode);
+        let r=p.chord_rect(0);p.pointer(true,Some([r[0]+5.,r[1]+5.]),&mut sender,view());
+        assert_eq!(p.mouse_key,Some(0));
+        p.toggle(&mut sender);
+        assert!(!p.open && sender.enabled() && sender.chord_mode);
+        assert_eq!(p.mouse_key,None);
+        assert!(p.surface(view(),&sender).is_null());
+    }
+    #[test]
+    fn input_switch_and_mode_tabs_remain_inside_window() {
+        let mut p=Popout::default();let mut sender=Sender::default();
+        p.toggle(&mut sender);p.place(view(),false);
+        let r=p.rect(328.,12.,130.,30.);let at=Some([r[0]+10.,r[1]+10.]);
+        p.pointer(true,at,&mut sender,view());p.pointer(false,at,&mut sender,view());
+        assert!(p.open && !sender.enabled());
+        let r=p.rect(750.,12.,124.,30.);let at=Some([r[0]+10.,r[1]+10.]);
+        p.pointer(true,at,&mut sender,view());p.pointer(false,at,&mut sender,view());
+        assert!(sender.chord_mode && sender.enabled());
+        assert!(p.surface(view(),&sender)["labels"].as_array().unwrap().iter().all(|v|v["text"]!="SHOW KEYS"));
+    }
+}
+
+#[cfg(test)] mod full_window_tests {
+ use super::*;
+ #[test] fn full_mode_is_mouse_selected_and_closing_disables_typing(){
+  let view=Viewport{width:1200.,height:800.,canvas_scale:1.};
+  let mut p=Popout::default();let mut s=Sender::default();p.toggle(&mut s);p.place(view,false);
+  let r=p.rect(468.,12.,150.,30.);let at=Some([r[0]+10.,r[1]+10.]);p.pointer(true,at,&mut s,view);p.pointer(false,at,&mut s,view);
+  assert!(s.full_mode && s.capture_typing());
+  let r=p.full_rect(49);let at=Some([r[0]+10.,r[1]+10.]);p.pointer(true,at,&mut s,view);
+  let mut keys=Keys::default();keys.focused=true;p.merge_keys(&mut keys,false,&s);assert!(keys.full[49]);
+  p.toggle(&mut s);assert!(!p.open && !s.capture_typing());assert_eq!(p.mouse_key,None);
+ }
+ #[test] fn full_rows_are_disjoint_and_inside_window(){
+  let view=Viewport{width:1200.,height:800.,canvas_scale:1.};let mut p=Popout::default();p.place(view,false);
+  for i in 0..50{let a=p.full_rect(i);assert!(inside(p.bounds,[a[0],a[1]])&&inside(p.bounds,[a[0]+a[2],a[1]+a[3]]));
+   for j in i+1..50{let b=p.full_rect(j);assert!(a[0]+a[2]<=b[0]||b[0]+b[2]<=a[0]||a[1]+a[3]<=b[1]||b[1]+b[3]<=a[1]);}
+  }
+ }
 }

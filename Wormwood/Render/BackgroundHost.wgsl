@@ -1,6 +1,6 @@
 // Host interface: resolution in pixels, elapsed seconds, and a stereo level.
 // Custom files implement background(uv, time, resolution) -> vec4f.
-struct BackgroundFrame { size_time:vec4f, levels:vec4f, parameters:vec4f };
+struct BackgroundFrame { size_time:vec4f, levels:vec4f, parameters:vec4f, eye:vec4f, right:vec4f, up:vec4f, forward:vec4f };
 @group(0) @binding(0) var<uniform> frame:BackgroundFrame;
 struct BackgroundVertex { @builtin(position) position:vec4f, @location(0) uv:vec2f };
 @vertex fn background_vertex(@builtin(vertex_index) index:u32)->BackgroundVertex {

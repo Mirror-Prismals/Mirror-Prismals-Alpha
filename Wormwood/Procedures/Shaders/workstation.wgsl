@@ -1834,10 +1834,12 @@ fn gemBottomSurfaceColor(point:vec3<f32>)->vec3<f32> {
         var stereo:bool=info.y>1.5&&info.y<2.5&&full.z>1.5;
         if(info.y>1.5&&info.y<2.5){height=0.42;if(stereo){center=0.73;height=0.20;}halfColumn=max(0.55*pixel.x*f32(columns),0.42);}
         var amplitude:f32=(uv.y-center)/height;
-        if(amplitude>=low-pixel.y/height&&amplitude<=high+pixel.y/height&&abs(uv.x*f32(columns)-f32(x)-0.5)<=halfColumn){color=vec3<f32>(0.35,0.82,0.95);}
+        var waveColor:vec3<f32>=vec3<f32>(0.35,0.82,0.95);
+        if(info.y>2.5&&full.z>3.5){var rgb:f32=gemRow(i32(full.x)+120+x/4)[x%4];waveColor=gemPcmRgb(rgb);}
+        if(amplitude>=low-pixel.y/height&&amplitude<=high+pixel.y/height&&abs(uv.x*f32(columns)-f32(x)-0.5)<=halfColumn){color=waveColor;}
         if(abs(uv.y-center)<pixel.y*0.5){color=mix(color,vec3<f32>(0.2),0.5);}
         if(stereo){var right:vec4<f32>=gemRow(wave+120+x/2);var rightLow:f32=right[(x%2)*2];var rightHigh:f32=right[(x%2)*2+1];var a:f32=(uv.y-0.27)/0.20;
-            if(a>=rightLow&&a<=rightHigh&&abs(uv.x*f32(columns)-f32(x)-0.5)<=halfColumn){color=mix(vec3<f32>(0.35,0.82,0.95),vec3<f32>(0.35,0.72,0.95),0.45);}
+            if(a>=rightLow&&a<=rightHigh&&abs(uv.x*f32(columns)-f32(x)-0.5)<=halfColumn){color=mix(waveColor,vec3<f32>(0.35,0.72,0.95),0.45);}
             if(abs(uv.y-0.27)<pixel.y*0.5){color=mix(color,vec3<f32>(0.2),0.5);}
         }
         for(var i:i32=0;i<64;i++){if(f32(i)>=extra.y){break;}var marker:f32=gemRow(base+263+i/4)[i%4];if(abs(uv.x-marker)<pixel.x*1.5){color=vec3<f32>(0.85,0.68,0.12);}}

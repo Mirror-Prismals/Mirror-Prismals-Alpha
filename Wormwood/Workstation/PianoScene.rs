@@ -57,6 +57,16 @@ pub(crate) fn append(rows: &mut Vec<[f32; 4]>, root: &Path, packet: &Value) -> R
     let edo = packet["edo"].as_u64().unwrap_or(12) as u16;
     let palette=super::piano_appearance::config();
     let cc_editor = packet["cc_editor"] == true;
+    rows[BASE+8][1]=if cc_editor{1.}else{0.};
+    if cc_editor {
+        let points=packet["automation_curve"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        rows[BASE+8][2]=points.len().min(4096) as f32;
+        for (i,p) in points.iter().take(4096).enumerate(){
+            let x=p[0].as_f64().ok_or("invalid automation x")?;let y=p[1].as_f64().ok_or("invalid automation y")?;
+            rows[SPECTRAL+i]=[((x-w*0.5)*mpp) as f32,((h*0.5-y)*mpp) as f32,0.,0.];
+        }
+    }
+
     let scale = packet["scale"].as_u64().unwrap_or(0) as u8;
     let root_key = packet["root"].as_u64().unwrap_or(0) as u8;
     rows[BASE + 2] = [low as f32, count as f32, edo as f32, 0.];
@@ -175,7 +185,7 @@ pub(crate) fn append(rows: &mut Vec<[f32; 4]>, root: &Path, packet: &Value) -> R
         );
     }
     rows[BASE + 4] = [key_count as f32, planes.len() as f32, 0., 0.];
-    for (i,value) in packet["control_rects"].as_array().into_iter().flatten().take(18).enumerate(){rows[BASE+1980+i]=array(value)?.map(|v|v as f32);}
+    for (i,value) in packet["control_rects"].as_array().into_iter().flatten().take(19).enumerate(){rows[BASE+1980+i]=array(value)?.map(|v|v as f32);}
     rows[BASE+8][0]=packet["labels"].as_array().map_or(0,Vec::len)as f32;
     let mut label = |s: &str, x: f64, y: f64, font: f64, color: [f32; 3]| {
         if text_count >= 80 {
@@ -203,12 +213,12 @@ pub(crate) fn append(rows: &mut Vec<[f32; 4]>, root: &Path, packet: &Value) -> R
     let controls=packet["control_rects"].as_array();
     for (i,value) in packet["labels"].as_array().into_iter().flatten().enumerate() {
         let bounds=controls.and_then(|r|r.get(i)).map(&array).transpose()?.unwrap_or([0.,0.,100.,34.]);
-        let text=value.as_str().unwrap_or("");let font=13f64.min((w/((w/106.).floor().clamp(4.,9.))-12.)/(text.len().max(1)as f64*0.55));
+        let text=value.as_str().unwrap_or("");let font=13f64.min((super::piano_workspace::control_cell_width(super::piano_roll::Rect{left:0.,top:0.,width:w,height:h})-6.).max(1.)/(text.len().max(1)as f64*0.55));
         label(text,bounds[0]+(bounds[2]-text.len()as f64*font*0.55)*0.5,bounds[1]-6.,font,[0.85,0.88,0.9]);
     }
     for (i,value) in packet["control_headings"].as_array().into_iter().flatten().enumerate(){
         let bounds=controls.and_then(|r|r.get(i)).map(&array).transpose()?.unwrap_or([0.,0.,100.,34.]);
-        let text=value.as_str().unwrap_or("");let font=10f64.min((w/((w/106.).floor().clamp(4.,9.))-12.)/(text.len().max(1)as f64*0.55));
+        let text=value.as_str().unwrap_or("");let font=10f64.min((super::piano_workspace::control_cell_width(super::piano_roll::Rect{left:0.,top:0.,width:w,height:h})-6.).max(1.)/(text.len().max(1)as f64*0.55));
         label(text,bounds[0]+(bounds[2]-text.len()as f64*font*0.55)*0.5,bounds[1]-23.,font,[0.86,0.89,0.92]);
     }
     label(

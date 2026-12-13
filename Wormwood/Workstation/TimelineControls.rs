@@ -50,12 +50,12 @@ pub(crate) fn clip_body(mut canvas:super::piano_roll::Rect,f:[bool;3])->super::p
  use super::*;
  #[test]fn independent_flags_keep_columns_outside_elapsed_time_and_share_track_levels(){
   for bits in 0..8{let flags=std::array::from_fn(|i|bits&(1<<i)!=0);
-   let t=json!({"canvas":{"left":100.,"top":50.,"width":900.,"height":400.},"lane_controls":flags,"scroll_tracks":0,"tracks":[{"id":"m","kind":"midi","gain":0.5,"arm_mode":3},{"id":"c","kind":"cc"},{"id":"take","kind":"audio","comp_parent":"a"},{"id":"a","kind":"audio","gain":1.,"arm_mode":1}]});
+   let t=json!({"canvas":{"left":100.,"top":50.,"width":900.,"height":600.},"lane_controls":flags,"scroll_tracks":0,"tracks":[{"id":"m","kind":"midi","gain":0.5,"arm_mode":3},{"id":"c","kind":"cc"},{"id":"take","kind":"audio","comp_parent":"a"},{"id":"a","kind":"audio","gain":1.,"arm_mode":1}]});
    let b=json!({"track_levels":[{"track":"a","levels":[0.2,0.7]},{"track":"m","levels":[0.8,0.3]}]});let(f,i)=packets(&t,&b);
    assert_eq!(f["faders"].as_array().unwrap().len(),if flags[0]||flags[1]{2}else{0});assert_eq!(i["controls"].as_array().unwrap().len(),if flags[2]{2}else{0});
    if flags[0]||flags[1]{assert_eq!(f["faders"][0]["levels"],json!([0.8,0.3]));assert_eq!(f["faders"][1]["levels"],json!([0.2,0.7]));}
    if flags[2]{assert_eq!(i["controls"][0]["crosswalk_palette"],1);assert_eq!(i["controls"][1]["crosswalk_palette"],2);}
-   assert_eq!(clip_body(super::super::piano_roll::Rect{left:100.,top:50.,width:900.,height:400.},flags).width,900.-arrangement::body_offset()-arrangement::MONITOR_GUTTER_WIDTH-reserve(flags));
+   assert_eq!(clip_body(super::super::piano_roll::Rect{left:100.,top:50.,width:900.,height:400.},flags).width,900.-reserve(flags));
   }
  }
  #[test]fn lane_fader_law_and_picking_geometry_agree(){for h in [24.,56.,88.,248.]{for normalized in [0.,0.2,0.5,0.8,1.]{let gain=bottom_panel::fader_to_gain(normalized);let r=[100.,80.,24.,h];let k=knob(r,gain);assert!((drag_gain(k[1]+k[3]*0.5,r[1],h)-gain).abs()<1e-9);}}}

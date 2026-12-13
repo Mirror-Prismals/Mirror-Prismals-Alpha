@@ -27,6 +27,27 @@ pub(crate) const KEY_MAP: [(i32, u8); 22] = [
     (257, 67),
     (92, 68),
 ];
+/// Full typing surface, ascending left-to-right from the bottom row upward.
+/// C2..C#6: 50 distinct semitones. Caps Lock/modifiers/space are not notes.
+pub(crate) const FULL_KEYS: [i32;50] = [
+ 90,88,67,86,66,78,77,44,46,47,
+ 65,83,68,70,71,72,74,75,76,59,39,257,
+ 258,81,87,69,82,84,89,85,73,79,80,91,93,92,
+ 96,49,50,51,52,53,54,55,56,57,48,45,61,259,
+];
+pub(crate) const FULL_LABELS: [&str;50] = [
+ "Z","X","C","V","B","N","M",",",".","/",
+ "A","S","D","F","G","H","J","K","L",";","'","ENTER",
+ "TAB","Q","W","E","R","T","Y","U","I","O","P","[","]","\\",
+ "`","1","2","3","4","5","6","7","8","9","0","-","=","BACK",
+];
+/// Keep pointing/playing live while mapped typing keys cannot edit the DAW.
+pub(crate) fn performance_editor(raw:&Value)->Value{
+ let mut editor=raw.clone();
+ if let Some(fields)=editor.as_object_mut(){fields.retain(|key,_|matches!(key.as_str(),
+  "computer_midi"|"pointer"|"left"|"right"|"wheel"|"focused"|"transport_pointer_events"|"transport_pointer_cancelled"|"escape"|"command"|"alt"|"shift"|"sfx_key_press"));}
+ editor
+}
 /// Columns follow the prototype's circle-of-fifths root order.
 /// Top row major, home row minor, bottom row seventh (third + flat seventh).
 pub(crate) const CHORD_KEYS: [i32; 28] = [
@@ -37,9 +58,10 @@ const CHORD_ROOTS: [u8; 9] = [63, 58, 65, 60, 55, 62, 57, 64, 59];
 
 /// Fixed performance velocity; computer keys never sample a microphone.
 const KEY_VELOCITY: f64 = 0.80;
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Keys {
     pub down: [bool; 22],
+    pub full: [bool;50],
     pub chords: [bool; 28],
     release_ms: [Option<f64>; 22],
     pub octave: [bool; 2],
@@ -47,10 +69,14 @@ pub(crate) struct Keys {
     pub cancelled: bool,
     pub modifier: bool,
 }
+impl Default for Keys {
+ fn default()->Self{Self{down:[false;22],full:[false;50],chords:[false;28],release_ms:[None;22],octave:[false;2],focused:false,cancelled:false,modifier:false}}
+}
 impl Keys {
     pub fn parse(editor: &Value) -> Self {
         let v = &editor["computer_midi"];
         Self {
+            full: std::array::from_fn(|i| v["full"][i] == true),
             down: std::array::from_fn(|i| v["keys"][i] == true),
             chords: std::array::from_fn(|i| v["chords"][i] == true),
             release_ms: std::array::from_fn(|i| {
@@ -81,6 +107,9 @@ type Key = (String, u8, bool);
 pub(crate) struct Sender {
     enabled: bool,
     pub chord_mode: bool,
+    pub full_mode: bool,
+    full_down: [bool;50],
+    full_attack: [f64;50],
     chord_down: [bool; 28],
     chord_attack: [f64; 28],
     octave: i8,
@@ -98,6 +127,7 @@ impl Default for Sender {
         Self {
             enabled: false,
             chord_mode: false,
+            full_mode:false,full_down:[false;50],full_attack:[0.;50],
             chord_down: [false; 28],
             chord_attack: [0.; 28],
             octave: 0,
@@ -117,13 +147,21 @@ impl Sender {
         self.octave
     }
     pub fn choose_mode(&mut self, chord: bool) {
-        if self.chord_mode != chord {
+        if self.chord_mode != chord || self.full_mode {
             self.release_all();
         }
         self.enabled = true;
         self.chord_mode = chord;
+        self.full_mode = false;
     }
+    pub fn choose_full(&mut self) {
+        self.release_all();self.full_mode=true;self.chord_mode=false;
+        self.full_down=[false;50];self.octave=self.octave.clamp(-3,3);self.enabled=true;
+    }
+    pub fn shift_full_octave(&mut self,delta:i8){self.release_all();self.full_down=[false;50];self.octave=(self.octave+delta).clamp(-3,3);}
+    pub fn capture_typing(&self)->bool{self.enabled && self.full_mode}
     pub fn cycle_mode(&mut self) {
+        self.full_mode=false;
         self.release_all();
         if !self.enabled {
             self.enabled = true;
@@ -143,6 +181,7 @@ impl Sender {
         if !v {
             self.desired.retain(|(_, _, preview), _| *preview);
             self.attack = [0.; 22];
+            self.full_attack=[0.;50];
         }
     }
     pub fn release_all(&mut self) {
@@ -150,9 +189,10 @@ impl Sender {
         self.desired.clear();
         self.attack = [0.; 22];
         self.chord_attack = [0.; 28];
+        self.full_attack=[0.;50];
     }
     pub fn status(&self) -> Value {
-        json!({"enabled":self.enabled,"mode":if self.chord_mode {"chords"} else {"piano"},"octave":self.octave,"selected_midi_track":self.remembered,"sounding_notes":self.delivered.len(),"pending_events":self.events().len(),"preview_enabled":self.preview_enabled})
+        json!({"enabled":self.enabled,"mode":if self.full_mode {"qwerty"} else if self.chord_mode {"chords"} else {"piano"},"octave":self.octave,"selected_midi_track":self.remembered,"sounding_notes":self.delivered.len(),"pending_events":self.events().len(),"preview_enabled":self.preview_enabled})
     }
     pub fn target(
         &mut self,
@@ -188,6 +228,18 @@ impl Sender {
         self.release_ms.clear();
         let unavailable = blocked || !keys.focused || keys.cancelled;
         let keyboard_blocked = unavailable || !self.enabled || keys.modifier;
+        if self.full_mode {
+            for i in 0..FULL_KEYS.len(){
+                if keyboard_blocked || !keys.full[i]{self.full_attack[i]=0.;}
+                else if !self.full_down[i]{self.full_attack[i]=KEY_VELOCITY;}
+                if !keyboard_blocked && keys.full[i] {
+                    if let Some(target)=target {
+                        self.desired.insert((target.into(),(36+i as i16+self.octave as i16*12) as u8,false),self.full_attack[i]);
+                    }
+                }
+            }
+            self.full_down=keys.full;
+        }
         if self.chord_mode {
             if !keyboard_blocked {
                 if let Some(target) = target {
@@ -217,7 +269,7 @@ impl Sender {
             }
             self.chord_down = keys.chords;
         }
-        if keyboard_blocked || self.chord_mode {
+        if keyboard_blocked || self.chord_mode || self.full_mode {
             self.was_down = keys.down;
             self.was_octave = keys.octave;
             self.attack = [0.; 22];
@@ -430,4 +482,53 @@ mod tests {
         assert_eq!(s.target(&doc, Some("m"), Some("p")), Some("p".into()));
         assert_eq!(s.target(&doc, Some("a"), None), Some("m".into()));
     }
+}
+
+#[cfg(test)] mod full_qwerty_tests {
+ use super::*;
+ #[test] fn fifty_unique_physical_keys_span_four_octaves_and_one_semitone(){
+  let distinct=FULL_KEYS.into_iter().collect::<std::collections::BTreeSet<_>>();
+  assert_eq!(distinct.len(),50);assert!(!distinct.contains(&280));
+  for code in [258,257,259]{assert!(distinct.contains(&code));}
+  let mut s=Sender::default();s.choose_full();
+  let keys=Keys{full:[true;50],focused:true,..Default::default()};
+  s.update(&keys,Some("track"),false,0.,None);
+  let events=s.events();assert_eq!(events.len(),50);
+  assert_eq!(events.first().unwrap().pitch,36);assert_eq!(events.last().unwrap().pitch,85);
+  assert!(events.iter().all(|e|e.velocity==0.8));
+ }
+ #[test] fn full_mode_does_not_play_piano_or_use_z_x_as_octave_buttons(){
+  let mut s=Sender::default();s.choose_full();
+  let mut keys=Keys{focused:true,down:[true;22],octave:[true;2],..Default::default()};keys.full[0]=true;keys.full[1]=true;
+  s.update(&keys,Some("track"),false,0.,None);
+  assert_eq!(s.octave(),0);assert_eq!(s.events().iter().map(|e|e.pitch).collect::<Vec<_>>(),vec![36,37]);
+ }
+ #[test] fn full_octave_buttons_remain_unique_at_midi_bounds(){
+  for delta in [-127,127]{let mut s=Sender::default();s.choose_full();s.shift_full_octave(delta);
+   s.update(&Keys{full:[true;50],focused:true,..Default::default()},Some("track"),false,0.,None);
+   assert_eq!(s.events().len(),50);assert!(s.events().iter().all(|e|e.pitch<=127));
+  }
+ }
+ #[test] fn full_snapshot_parser_accepts_all_fifty_keys(){
+  let keys=Keys::parse(&json!({"focused":true,"computer_midi":{"full":vec![true;50]}}));assert!(keys.full.iter().all(|v|*v));
+ }
+}
+
+#[cfg(test)] mod full_input_tests {
+ use super::*;
+ #[test] fn typing_notes_cannot_delete_switch_editors_record_or_change_camera(){
+  let raw=json!({"pointer":[10.,20.],"left":true,"focused":true,"computer_midi":{"full":vec![true;50]},"tab":true,"enter":true,"delete":true,"record":true,"snap_toggle":true,"draw":true,"paint":true,"security_camera":{"cycle":true},"transport_pointer_events":[{"left":true,"pointer":[10.,20.]}],"escape":true});
+  let out=performance_editor(&raw);
+  for key in ["tab","enter","delete","record","snap_toggle","draw","paint","security_camera"]{assert!(out[key].is_null());}
+  assert_eq!(out["pointer"],raw["pointer"]);assert_eq!(out["transport_pointer_events"],raw["transport_pointer_events"]);assert_eq!(out["computer_midi"],raw["computer_midi"]);assert_eq!(out["escape"],true);
+ }
+ #[test] fn disabling_focus_loss_and_mode_change_release_every_delivered_note(){
+  let mut s=Sender::default();s.choose_full();let keys=Keys{full:[true;50],focused:true,..Default::default()};
+  s.update(&keys,Some("track"),false,0.,None);for event in s.events(){s.acknowledge(&event);}
+  s.set_enabled(false);assert_eq!(s.events().len(),50);assert!(s.events().iter().all(|e|e.velocity==0.));
+  for event in s.events(){s.acknowledge(&event);}s.choose_full();s.update(&keys,Some("track"),false,0.,None);for event in s.events(){s.acknowledge(&event);}
+  s.update(&Keys{focused:false,..keys.clone()},Some("track"),false,0.,None);assert_eq!(s.events().len(),50);assert!(s.events().iter().all(|e|e.velocity==0.));
+  for event in s.events(){s.acknowledge(&event);}s.choose_full();s.update(&keys,Some("track"),false,0.,None);for event in s.events(){s.acknowledge(&event);}
+  s.choose_mode(false);assert!(!s.full_mode);assert_eq!(s.events().len(),50);assert!(s.events().iter().all(|e|e.velocity==0.));
+ }
 }

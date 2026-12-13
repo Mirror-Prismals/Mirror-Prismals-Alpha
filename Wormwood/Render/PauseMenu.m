@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 #import <CoreImage/CoreImage.h>
 #import <AVFoundation/AVFoundation.h>
+#import "WorkstationAccessPreferences.h"
 #include <fcntl.h>
 #include <unistd.h>
 #import "../Platform/LocalProjectSync.h"
@@ -49,7 +50,7 @@ static uint32_t cloudScale=1;
 static uint32_t displayMode=1;
 static BOOL permissionWindow;
 static BOOL permissionHold;
-static BOOL activeNative, savedNative, restartRequested;
+static BOOL activeNative, savedNative, restartRequested, titleRequested;
 static void loadGraphics(void) {
     static dispatch_once_t once;
     dispatch_once(&once,^{
@@ -83,6 +84,10 @@ bool ww_workstation_input_authorized(void) {
 void ww_workstation_request_access(void) {
     int expected=0;
     if(!atomic_compare_exchange_strong(&workstationAccess,&expected,1))return;
+    if(ww_access_explanation_accepted(NSUserDefaults.standardUserDefaults) && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]!=AVAuthorizationStatusNotDetermined){
+        atomic_store(&workstationAccess,2);
+        return;
+    }
     dispatch_async(dispatch_get_main_queue(),^{
         NSAlert *alert=[NSAlert new];
         alert.messageText=@"Documents and audio access";
@@ -101,8 +106,8 @@ void ww_workstation_request_access(void) {
                     // behind an unseen microphone authorization prompt.
                     AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
                     if(status==AVAuthorizationStatusNotDetermined){
-                        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted){(void)granted;atomic_store(&workstationAccess,2);}];
-                    }else{atomic_store(&workstationAccess,2);}
+                        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted){(void)granted;ww_access_explanation_accept(NSUserDefaults.standardUserDefaults);atomic_store(&workstationAccess,2);}];
+                    }else{ww_access_explanation_accept(NSUserDefaults.standardUserDefaults);atomic_store(&workstationAccess,2);}
                 });
             });
         };
@@ -144,6 +149,8 @@ void ww_apply_window_mode(void *pointer,uint32_t mode) {
 uint32_t ww_cloud_divisor(void) { loadGraphics();return cloudScale; }
 bool ww_game_native_pixels(void) { loadGraphics();return activeNative; }
 bool ww_game_restart_requested(void) { return restartRequested; }
+bool ww_game_title_requested(void) { return titleRequested; }
+void ww_game_cancel_restart(void) { restartRequested=NO;titleRequested=NO; }
 static BOOL saveGraphics(uint32_t scale,BOOL native,NSError **error) {
     NSURL *file=graphicsFile();
     if(![[NSFileManager defaultManager] createDirectoryAtURL:file.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:error])return NO;
@@ -282,9 +289,8 @@ static NSRect pauseRect(NSArray *value) {
     NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.alignment=NSTextAlignmentCenter;
     [text drawInRect:rect withAttributes:@{NSFontAttributeName:[NSFont fontWithName:self.font.fontName size:size],NSForegroundColorAttributeName:color,NSParagraphStyleAttributeName:style}];
 }
--(void)drawTitle:(NSDictionary *)packet visual:(NSDictionary *)visual {
-    [[NSColor colorWithWhite:0 alpha:.16]setFill];NSRectFill(self.bounds);
-    NSRect target=pauseRect(packet[@"logo"]);double time=[visual[@"seconds"] doubleValue];
+-(void)drawMirrorLogo:(NSRect)target seconds:(double)time {
+    if(!self.titleLogo){[self.logo drawInRect:target fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];return;}
     const int rows=72;NSSize src=self.titleLogo.size;
     for(int i=0;i<rows;i++){
         double v=(double)i/rows;
@@ -292,6 +298,10 @@ static NSRect pauseRect(NSArray *value) {
         NSRect from=NSMakeRect(0,src.height*(1.-v-1./rows),src.width,src.height/rows+0.5);
         [self.titleLogo drawInRect:to fromRect:from operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     }
+}
+-(void)drawTitle:(NSDictionary *)packet visual:(NSDictionary *)visual {
+    [[NSColor colorWithWhite:0 alpha:.16]setFill];NSRectFill(self.bounds);
+    [self drawMirrorLogo:pauseRect(packet[@"logo"]) seconds:[visual[@"seconds"] doubleValue]];
     for(NSArray *points in visual[@"scope"]){
         NSBezierPath *path=[NSBezierPath bezierPath];BOOL first=YES;
         for(NSArray *p in points){NSPoint q=NSMakePoint([p[0] doubleValue],[p[1] doubleValue]);if(first){[path moveToPoint:q];first=NO;}else{[path lineToPoint:q];}}
@@ -320,8 +330,8 @@ static NSRect pauseRect(NSArray *value) {
     NSDictionary *packet=self.framePacket;if(!packet)return;
     if([packet[@"title_screen"] isKindOfClass:NSDictionary.class]){[self drawTitle:packet visual:packet[@"title_screen"]];return;}
     [[NSColor colorWithWhite:0.015 alpha:0.78]setFill];NSRectFill(self.bounds);
-    [self.logo drawInRect:pauseRect(packet[@"logo"]) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-    [self text:@"prismals" rect:pauseRect(packet[@"brand"]) size:28 color:[NSColor colorWithSRGBRed:0.18 green:1 blue:0.32 alpha:1]];
+    [self drawMirrorLogo:pauseRect(packet[@"logo"]) seconds:[packet[@"animation_seconds"] doubleValue]];
+    if([packet[@"show_prismals"] boolValue])[self text:@"prismals" rect:pauseRect(packet[@"brand"]) size:28 color:[NSColor colorWithSRGBRed:0.18 green:1 blue:0.32 alpha:1]];
     [self text:packet[@"heading"]?:@"" rect:pauseRect(packet[@"title"]) size:26 color:NSColor.whiteColor];
     [NSGraphicsContext saveGraphicsState];NSRectClip(pauseRect(packet[@"clip"]));
     for(NSDictionary *row in packet[@"rows"]){
@@ -329,7 +339,15 @@ static NSRect pauseRect(NSArray *value) {
         [[NSColor colorWithSRGBRed:0.81 green:0.78 blue:0.72 alpha:1]setFill];NSRectFill(NSOffsetRect(r,0,4));
         [[NSColor colorWithSRGBRed:hot?0.96:0.90 green:hot?0.94:0.88 blue:hot?0.88:0.83 alpha:1]setFill];NSRectFill(r);
         [[NSColor colorWithWhite:1 alpha:0.6]setFill];NSRectFill(NSMakeRect(r.origin.x,r.origin.y,r.size.width,2));
-        [self text:row[@"label"]?:@"" rect:NSInsetRect(r,4,3) size:24 color:[NSColor colorWithWhite:enabled?0.12:0.45 alpha:1]];
+        NSColor *ink=[NSColor colorWithWhite:enabled?0.12:0.45 alpha:1];
+        if(row[@"control"]&&row[@"control"]!=NSNull.null){
+            [self text:row[@"label"]?:@"" rect:NSMakeRect(r.origin.x+4,r.origin.y+2,r.size.width-8,r.size.height*0.52) size:21 color:ink];
+            CGFloat left=r.origin.x+20,width=r.size.width-40,y=r.origin.y+r.size.height-13,value=MAX(0,MIN(1,[row[@"control"] doubleValue]));
+            [[NSColor colorWithSRGBRed:.18 green:.19 blue:.18 alpha:1]setFill];NSRectFill(NSMakeRect(left,y,width,4));
+            [[NSColor colorWithSRGBRed:.30 green:.78 blue:.34 alpha:1]setFill];NSRectFill(NSMakeRect(left,y,width*value,4));
+            [[NSColor colorWithSRGBRed:.12 green:.13 blue:.12 alpha:1]setFill];NSRectFill(NSMakeRect(left+width*value-3,y-5,6,14));
+            [[NSColor colorWithSRGBRed:.84 green:.90 blue:.82 alpha:1]setFill];NSRectFill(NSMakeRect(left+width*value-2,y-4,4,12));
+        }else{[self text:row[@"label"]?:@"" rect:NSInsetRect(r,4,3) size:24 color:ink];}
     }
     [self text:packet[@"help"]?:@"" rect:pauseRect(packet[@"help_rect"]) size:22 color:NSColor.whiteColor];
     [NSGraphicsContext restoreGraphicsState];
@@ -343,8 +361,9 @@ static NSRect pauseRect(NSArray *value) {
 -(void)scrollWheel:(NSEvent *)event {[self enqueue:@{@"type":@"scroll",@"delta":@(event.scrollingDeltaY)}];}
 -(void)keyDown:(NSEvent *)event {
     NSString *key=nil;
-    switch(event.keyCode){case 53:key=@"escape";break;case 43:key=@"comma";break;case 125:key=@"down";break;case 126:key=@"up";break;case 123:key=@"left";break;case 124:key=@"right";break;case 36:key=@"enter";break;case 49:key=@"space";break;case 51:key=@"backspace";break;}
-    if(self.framePacket[@"title_screen"]!=NSNull.null && [self.framePacket[@"title_screen"] isKindOfClass:NSDictionary.class] && !(event.modifierFlags&(NSEventModifierFlagCommand|NSEventModifierFlagControl)) && event.characters.length && event.keyCode!=36 && event.keyCode!=51 && event.keyCode!=53 && event.keyCode<123){
+    switch(event.keyCode){case 53:key=@"escape";break;case 43:key=@"comma";break;case 125:key=@"down";break;case 126:key=@"up";break;case 123:key=@"left";break;case 124:key=@"right";break;case 36:key=@"enter";break;case 49:key=@"space";break;case 51:key=@"backspace";break;case 56:key=@"left_shift";break;case 60:key=@"right_shift";break;case 59:key=@"left_ctrl";break;case 62:key=@"right_ctrl";break;case 58:key=@"left_alt";break;case 61:key=@"right_alt";break;case 55:key=@"left_super";break;case 54:key=@"right_super";break;}
+    BOOL typing=self.framePacket[@"title_screen"]!=NSNull.null && [self.framePacket[@"title_screen"] isKindOfClass:NSDictionary.class];
+    if((typing||[self.framePacket[@"capturing_control"] boolValue]) && !(event.modifierFlags&(NSEventModifierFlagCommand|NSEventModifierFlagControl)) && event.characters.length && event.keyCode!=36 && event.keyCode!=51 && event.keyCode!=53 && event.keyCode<123){
         [self enqueue:@{@"type":@"text",@"text":event.characters}];
     }
     if(event.keyCode==12&&(event.modifierFlags&NSEventModifierFlagCommand))key=@"quit";
@@ -388,7 +407,7 @@ size_t ww_pause_events(void *nativeWindow,uint8_t *out,size_t capacity){
 }
 size_t ww_pause_environment(uint8_t *out,size_t capacity){
     loadGraphics();loadSound();NSMutableArray *levels=[NSMutableArray new];for(int i=0;i<7;i++)[levels addObject:@(soundLevels[i])];
-    return pauseCopyJson(@{@"game_world":@YES,@"super_key":@YES,@"graphics":@YES,@"sound":@YES,@"hosting":@YES,@"remote_pairing":@YES,@"title_return":@([NSProcessInfo.processInfo.arguments containsObject:@"--title"]),@"display_mode":@(displayMode),@"cloud_scale":@(cloudScale),@"native_pixels":@(savedNative),@"active_native_pixels":@(activeNative),@"sound_levels":levels,@"reflection_wet":@(reflectionWet)},out,capacity);
+    return pauseCopyJson(@{@"game_world":@YES,@"super_key":@YES,@"graphics":@YES,@"sound":@YES,@"hosting":@YES,@"remote_pairing":@YES,@"title_return":WWPauseTitleReturn(NSProcessInfo.processInfo.arguments),@"display_mode":@(displayMode),@"cloud_scale":@(cloudScale),@"native_pixels":@(savedNative),@"active_native_pixels":@(activeNative),@"sound_levels":levels,@"reflection_wet":@(reflectionWet)},out,capacity);
 }
 bool ww_pause_service(uint32_t action,double fraction){
     NSError *error=nil;
@@ -396,7 +415,8 @@ bool ww_pause_service(uint32_t action,double fraction){
         case 20:displayMode=(displayMode+1)%3;saveGraphics(cloudScale,savedNative,&error);break;
         case 21:cloudScale=cloudScale==1?2:cloudScale==2?4:1;saveGraphics(cloudScale,savedNative,&error);break;
         case 22:saveGraphics(cloudScale,!savedNative,&error);break;
-        case 23:case 51:restartRequested=YES;break;
+        case 23:restartRequested=YES;break;
+        case 51:restartRequested=YES;titleRequested=YES;break;
         case 37:reflectionWet=!reflectionWet;saveSound(&error);break;
         case 38:for(int i=0;i<7;i++)soundLevels[i]=1;saveSound(&error);break;
         case 50:atomic_store(&remotePairRequested,true);break;

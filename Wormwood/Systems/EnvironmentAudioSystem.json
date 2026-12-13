@@ -230,7 +230,7 @@
           {
             "id": "cardinal_loop_transport",
             "kind": "behavior",
-            "expectation": "Loop playback consumes pre-boundary PCM before wrapping at the exact boundary sample, uses monotonic queue sequence separately from project position, and preserves generation through natural wraps. Explicit seeks past the end resume at loop start. Editing disabled endpoints preserves PCM and DSP history. Original continuous effect history and bounded render invocation cost remain requirements before the new UI is released.",
+            "expectation": "Loop playback consumes pre-boundary PCM before wrapping at the exact boundary sample, uses monotonic queue sequence separately from project position, and preserves generation through natural wraps. Author revision December 8, 2026: explicit seeks stay at the requested frame, including beyond an enabled loop. A generation starting beyond its end plays linearly; seeking back before its end re-engages looping. The saved loop remains enabled. This retires redirecting explicit seeks to loop start. Editing disabled endpoints preserves PCM and DSP history. Original continuous effect history and bounded render invocation cost remain requirements.",
             "procedure": "Run native-free producer/consumer, source-observation and registered EnvironmentAudioSystem.Transport tests. Test continuous plugin tails, very short loops and audible playback separately; isolated queue tests do not establish those requirements."
           },
           {
@@ -242,8 +242,8 @@
           {
             "id": "prepared_retrospective_storage",
             "kind": "behavior",
-            "expectation": "Begin allocates and initializes the retrospective history ring before native output activation. Same-rate capture epoch resets and rewound capture clocks retain that storage and invalidate old samples without clearing the full ring. First capture timestamps, MIDI reset, missing-frame gaps and recall chronology remain intact.",
-            "procedure": "Run retrospective_storage_tests and the worker capture tests. Verify the native startup trace and queued-frame/underrun counters separately; allocation reuse alone does not establish hardware latency."
+            "expectation": "The normal capture history retains only opted-in physical inputs and pre-monitor L/S/FF/R outputs on the native device clock. The old MIC/PLAYER ring remains an explicit compatibility API and does not collect PCM by default. Its explicit prepare operation still allocates before use and retains storage across legacy epoch resets.",
+            "procedure": "Run retrospective_storage_tests, capture_listeners tests, capture_history_long_recall and capture_panel_tests. Verify native device capture and callback underruns separately."
           },
           {
             "id": "preparation_worker_priority",
@@ -379,9 +379,9 @@
       },
       {
         "id": "pause_environment_sound_levels",
-        "description": "Apply the saved ambient master and independent wind, bird, insect, water, ocean and underwater gains to prepared environment routes on the control thread. Preserve unscaled routes so repeated refreshes do not compound volume. The pause loop refreshes routes without advancing the game.",
+        "description": "Apply the saved ambient master and independent wind, bird, insect, water, ocean and underwater gains to prepared environment routes on the control thread. Preserve unscaled routes so repeated refreshes do not compound volume. While paused, mute game dry and reflection routes without changing the stored mix; restore the saved routes on resume. The pause loop refreshes routes without advancing the game.",
         "retention": "supported",
-        "selection": "SetRoutes during normal environment playback; RefreshMix while paused. Defaults preserve existing playback levels.",
+        "selection": "SetRoutes during normal environment playback; RefreshMix applies the saved mix or the pause mute state on the control thread. Defaults preserve existing playback levels.",
         "implements": [
           "RefreshMix"
         ],
@@ -395,7 +395,7 @@
           {
             "id": "saved_environment_mix",
             "kind": "behavior",
-            "expectation": "Each named slider controls only its environment group, ambient master multiplies all groups, zero mutes, defaults restore the previous mix, saved values survive relaunch, and repeated refreshes do not compound gain. No preferences or UI work occurs in the audio callback.",
+            "expectation": "Each named slider controls only its environment group, ambient master multiplies all groups, zero mutes, defaults restore the previous mix, saved values survive relaunch, and repeated refreshes do not compound gain. Pause mutes all dry game routes and the corresponding world reflections while leaving the stored mix unchanged; resume restores it. No preferences or UI work occurs in the audio callback.",
             "procedure": "Run isolated native Cocoa sound-settings controls and persistence checks, inspect the live sound panel, and run embedded-VM mix mute/restore verification. Verify pause/resume input capture separately."
           }
         ]
@@ -551,6 +551,60 @@
             "kind": "behavior",
             "expectation": "Repeated Sample Galaxy selection or Space restarts the selected cached source rather than pausing it; default preview toggles remain unchanged. The display envelope reflects current source frames and reaches zero when playback stops.",
             "procedure": "Run audio_preview tests including repeated_galaxy_audition_restarts_cached_audio_instead_of_pausing; audition the same star repeatedly in the normal app and compare its pulse to Cardinal."
+          }
+        ]
+      },
+      {
+        "id": "independent_capture_history",
+        "description": "Retain independently enabled physical interface inputs and four actual matrix buses without track arming, track effects or stereo-master folding. Present source selection, group toggles, five/ten/twenty-minute history, range recall and clear on the shared capture page.",
+        "retention": "experimental",
+        "selection": "All listeners start off unless restored from explicit saved capture preferences. History lives for the audio-service lifetime. The legacy thirty-second MIC/PLAYER controls are disconnected from the normal capture page.",
+        "implements": [
+          "Retrospective"
+        ],
+        "sources": [
+          "Audio/Transport.rs",
+          "Audio/InputCapture.rs",
+          "Audio/chuck.rs",
+          "Workstation/CaptureListeners.rs",
+          "Workstation/RetrospectiveRuntime.rs",
+          "Workstation/BottomPanel.rs",
+          "Workstation/BottomPanelRuntime.rs",
+          "Workstation/BottomOverlay.rs",
+          "BaseSystem/LayerFive/EnvironmentAudioSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "independent_listener_history_and_recall",
+            "kind": "behavior",
+            "expectation": "Only selected sources retain PCM. Disabling preserves the existing span, re-enabling resumes with a fresh contiguous span after a gap, and clear affects one source. Transport seek/loop generations never reset device-time history. Clock rewind and rate changes do. Five/ten/twenty-minute capacities are bounded by a three-GiB history budget. Recall retains immutable blocks across wrap, resamples in bounded UI steps, inserts mono at the playhead without overwriting clips, and commits atomically with undo/redo.",
+            "procedure": "Run capture_history, capture_panel_tests, capture_listeners and capture_tap_keeps_matrix_channels_before_stereo_fold. Verify actual interface input selection, native frame time and audio continuity with the canonical app."
+          }
+        ]
+      },
+      {
+        "id": "desktop_audio_track_input",
+        "description": "Capture desktop audio as an independent stereo track source through native platform services, excluding Mirror output. Existing hardware and virtual microphone sources remain independent.",
+        "retention": "experimental",
+        "selection": "Explicit Desktop Audio track input selection requests native permission. macOS uses ScreenCaptureKit; other platform adapters report unavailable pending implementation.",
+        "implements": [
+          "Status",
+          "Pump"
+        ],
+        "sources": [
+          "Audio/DesktopAudio.rs",
+          "Platform/DesktopAudio.m",
+          "Workstation/TrackIo.rs",
+          "Workstation/TrackInputBlock.rs",
+          "Workstation/Recording.rs",
+          "BaseSystem/LayerFive/EnvironmentAudioSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "desktop_stereo_capture_routing",
+            "kind": "behavior",
+            "expectation": "Desktop selection persists with backward-compatible defaults. Missing capture never substitutes hardware input. Captured stereo is recorded and monitored through the shared path. Permission denial is visible without stopping hardware playback.",
+            "procedure": "Run desktop_audio tests, track_io and recording suites, native DesktopAudio PCM fixture and parity checks. Build canonical app. Separately verify permission grant/denial, browser capture, feedback exclusion, output changes and long-duration clock stability in the native app; fixtures do not establish these."
           }
         ]
       }

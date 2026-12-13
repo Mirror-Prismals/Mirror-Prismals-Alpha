@@ -1,0 +1,36 @@
+Theme Studio — first editable layer implementation, December 2, 2026
+
+Open DAW Settings > Theme Studio. The active theme remains the base. Panel
+layers and imported geometry are opt-in. An untouched design emits no extra
+sprites and retains the default July artwork exactly.
+
+Click a panel or use Panel to select it. Edit border thickness, inset, corner
+cut, border treatment, stripes and face overlay. Palette channels link these
+layers across panels. Edit linked channel color opens the continuous picker;
+click outside it to return. Left-click or wheel-up increases a value;
+right-click or wheel-down decreases it. Undo and Redo cover accepted edits.
+
+Custom geometry: select meshes in Blender, model in XY with +Z facing the
+viewer, and run BuildSupport/Blender/export_theme_sticker.py with an output
+JSON path after --. The exporter resolves fixed face shading offline.
+Theme Studio > Import custom geometry uses the in-app browser. Choose an
+import, then Add custom sticker. No stock decoration library is added.
+
+Click a sticker to select and drag it. Set its panel anchor, rotation, size,
+opacity, clipping, linked color and resize behavior. Keep size retains pixel
+size; Scale uses the panel's reference dimensions; Tile repeats within the
+panel. Nonzero move groups drag together. Duplicate and Remove are reversible.
+
+Reactive decoration is disabled initially. When enabled, stickers may respond
+to playing, recording, beat or output level with a selectable amount. Activity
+is smoothed outside the audio callback. No physical lighting or optical bake
+runs during editing or playback.
+
+Save panel design stores that panel and its stickers in PanelDesigns beside
+the user settings. Applying a panel preset uses the current linked palette.
+Save as new theme adds a self-contained copy to the normal Themes catalog;
+Cancel discards the live draft. Original presets and artwork remain immutable.
+
+This implementation does not yet supply bitmap/PNG stickers, attachment to an
+individual button/fader, arbitrary control-model replacement, or a full visual
+layer tree. Existing custom model-style/theme restrictions remain in force.

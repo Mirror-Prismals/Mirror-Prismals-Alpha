@@ -46,5 +46,11 @@
       "name": "Workspace swoosh",
       "script": "Procedures/chuck/daw/workspace_swoosh.ck"
     }
+  ],
+  "button_hover": [
+    {
+      "name": "Soft keycap",
+      "script": "Procedures/chuck/daw/button_hover.ck"
+    }
   ]
 }

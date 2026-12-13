@@ -185,7 +185,7 @@ class FinderLaunchVerificationTests(unittest.TestCase):
         self.metadata = {'engine_sha256': build_app.digest(self.engine)}
         (resources / 'build-info.json').write_text(json.dumps(self.metadata))
         self.report = {
-            'arguments': ['--title', 'WebGPU'],
+            'arguments': ['--new-session', 'WebGPU'],
             'engine': str(self.engine),
             'configuration': {'WORMWOOD_ASSET_ROOT': str(resources / 'EngineAssets')},
             'build': self.metadata,
@@ -202,7 +202,7 @@ class FinderLaunchVerificationTests(unittest.TestCase):
         self.report['arguments'] = ['--workstation', 'WebGPU']
         with patch.object(build_app.subprocess, 'run', return_value=SimpleNamespace(
                 stdout=json.dumps(self.report))):
-            with self.assertRaisesRegex(ValueError, 'open the game title'):
+            with self.assertRaisesRegex(ValueError, 'open a fresh theatre DAW session'):
                 build_app.verify_launch(self.app)
 
     def test_missing_microphone_description_prevents_publication(self):

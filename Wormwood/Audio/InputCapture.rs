@@ -18,8 +18,9 @@ pub(crate) struct Frame {
     pub virtual_mic:f32,
     pub virtual_mic_available:bool,
     pub player_audio:[f32;2],
+    pub matrix:[f32;4],
 }
-impl Default for Frame {fn default()->Self{Self{device_frame:0,playback_position:0,playback_sequence:0,playing:false,recording:false,generation:0,physical:[0.;MAX_INPUTS],physical_count:0,virtual_mic:0.,virtual_mic_available:false,player_audio:[0.;2]}}}
+impl Default for Frame {fn default()->Self{Self{device_frame:0,playback_position:0,playback_sequence:0,playing:false,recording:false,generation:0,physical:[0.;MAX_INPUTS],physical_count:0,virtual_mic:0.,virtual_mic_available:false,player_audio:[0.;2],matrix:[0.;4]}}}
 struct Shared {
     slots:Box<[UnsafeCell<Frame>]>,read:AtomicUsize,write:AtomicUsize,
     dropped:AtomicU64,physical_count:AtomicUsize,
@@ -44,6 +45,7 @@ impl Writer {
         for (channel,value) in frame.physical.iter_mut().enumerate(){if channel>=frame.physical_count as usize||!value.is_finite(){*value=0.;}}
         if !frame.virtual_mic_available||!frame.virtual_mic.is_finite(){frame.virtual_mic=0.;}
         for value in &mut frame.player_audio{if !value.is_finite(){*value=0.;}}
+        for value in &mut frame.matrix{if !value.is_finite(){*value=0.;}}
         let write=self.shared.write.load(Ordering::Relaxed);let next=(write+1)%CAPACITY;
         if next==self.shared.read.load(Ordering::Acquire){self.shared.dropped.fetch_add(1,Ordering::Relaxed);return false;}
         unsafe{*self.shared.slots[write].get()=frame;}

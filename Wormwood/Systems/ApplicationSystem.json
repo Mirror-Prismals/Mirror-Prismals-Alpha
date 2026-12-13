@@ -48,7 +48,9 @@
         "MonasterySystem.Input",
         "MonasterySystem.Close",
         "AppearanceSystem.View",
-        "AudioWorkstationSystem.SleepHost"
+        "AudioWorkstationSystem.SleepHost",
+        "ApplicationSystem.SaveWorld",
+        "AudioWorkstationSystem.ConfirmQuit"
       ]
     },
     "Title": {
@@ -67,6 +69,12 @@
         "AppearanceSystem.Pump",
         "AppearanceSystem.Release",
         "GraphicsConnectionSystem.InputMode"
+      ]
+    },
+    "SaveWorld": {
+      "calls": [
+        "VegetationSystem.Snapshot",
+        "PlanetSurfaceSystem.Save"
       ]
     }
   },
@@ -103,9 +111,9 @@
       },
       {
         "id": "in_world_computer_focus",
-        "description": "The title screen opens the selected instance\u2019s world catalog. A theatre-computer world prepares the theatre, seats the player at its computer, and opens the fullscreen workstation security-camera view before processing gameplay input. Initial workstation preparation failure is reported as a startup failure after restoring graphics ownership; it does not silently select bare gameplay. The player return view is prepared and drawn offscreen during initial world loading. Clicking a computer directly focuses the resident fullscreen workstation; the blocking eighteen-frame camera fly-in is retired to avoid rebuilding intermediate scenes; Escape exits the embedded workstation directly to the preserved game. Comma opens its custom-drawn in-window pause/title overlay, whose prominent Exit Computer action also returns to the game. The exit press is consumed before ordinary game pause input resumes. The overlay uses Cardinal title art and cream buttons, darkens the current image, and plays the bundled local pause theme only while visible, without an on-screen soundtrack filename or credit.",
+        "description": "Normal launch opens a fresh unnamed session at the theatre computer in an unsaved world. Explicit Exit to Title opens the selected instance\u2019s world catalog. A theatre-computer world prepares the theatre, seats the player at its computer, and opens the fullscreen workstation security-camera view before processing gameplay input. Initial workstation preparation failure is reported as a startup failure after restoring graphics ownership; it does not silently select bare gameplay. The player return view is prepared and drawn offscreen during initial world loading. Clicking a computer directly focuses the resident fullscreen workstation; the blocking eighteen-frame camera fly-in is retired to avoid rebuilding intermediate scenes; Escape exits the embedded workstation directly to the preserved game. Comma opens its custom-drawn in-window pause/title overlay, whose prominent Exit Computer action also returns to the game. The exit press is consumed before ordinary game pause input resumes. The overlay uses Cardinal title art and cream buttons, darkens the current image, and plays the bundled local pause theme only while visible, without an on-screen soundtrack filename or credit.",
         "retention": "experimental",
-        "selection": "Mirror opens the title directly. The separate launcher chooses an instance before opening the same game. World creation offers the theatre computer, exploration, or a standalone DAW session. In-game DAW only mode is available from the pause menu only with cheats enabled. Explicit diagnostic launches retain their own entry conditions.",
+        "selection": "Mirror opens a fresh theatre DAW directly; the title screen is entered explicitly through Exit to Title. The separate launcher chooses an instance before opening the same game. World creation offers the theatre computer, exploration, or a standalone DAW session. In-game DAW only mode is available from the pause menu only with cheats enabled. Explicit diagnostic launches retain their own entry conditions.",
         "implements": [
           "Run"
         ],
@@ -159,7 +167,7 @@
         "id": "in_world_title",
         "description": "Title selection uses the production world renderer, a fixed theatre-entry observer, alpha-masked waving Mirror artwork, and local playlist. An enabled Prismals package supplies its Nightworld camera and soundtrack and enables oscilloscope lettering. Title has no player or project/network session.",
         "retention": "supported",
-        "selection": "Normal native desktop title entry.",
+        "selection": "Explicit Exit to Title or the --title entry; normal launch skips the title and its soundtrack.",
         "implements": [
           "Title"
         ],
@@ -175,6 +183,35 @@
             "kind": "behavior",
             "expectation": "Base title has no Prismals content. Enabled Prismals selects its local assets. Existing catalog selection and cancellation preserve user data; graphics and music close before entering a project.",
             "procedure": "Run title menu/camera tests, normal build, inspect both active-mod configurations and exercise world selection."
+          }
+        ]
+      },
+      {
+        "id": "fresh_unsaved_daw_startup",
+        "retention": "supported",
+        "description": "Normal launch creates a fresh temporary world and a fresh unnamed DAW session, seated at the theatre computer, without title music. World and DAW session saves remain independent. Save World preserves the world; session Save chooses a project filename. Opening another DAW session retains the same world. Exit to Title preserves the existing title screen and soundtrack as an explicit destination.",
+        "selection": "The normal native game entry uses --new-session WebGPU. Explicit title and diagnostic entries retain their own behavior.",
+        "implements": [
+          "Run",
+          "SaveWorld"
+        ],
+        "sources": [
+          "Platform/Desktop.rs",
+          "Worlds/mod.rs",
+          "Workstation/Project.rs",
+          "Platform/PauseMenu.rs",
+          "Render/PauseMenu.m",
+          "BuildSupport/macOS/GameEntry.m",
+          "main.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
+          "BaseSystem/LayerFive/PlanetNavigationSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "independent_world_and_session_saves",
+            "kind": "behavior",
+            "expectation": "Fresh worlds do not appear in the saved catalog until Save World. Normal close removes scratch state; a saved world outlives it. Save World does not persist an unnamed DAW document. Session save/open do not promote a temporary world. The Finder launch report uses --new-session; Exit to Title selects --title on restart.",
+            "procedure": "Run worlds tests, pause-menu action tests, project tests, build-entry tests, intent inspection and Build.command. Check native initial DAW, absent soundtrack, both save flows, session switching and explicit title exit separately."
           }
         ]
       }

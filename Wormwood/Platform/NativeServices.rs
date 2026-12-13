@@ -6,6 +6,25 @@ use crate::platform_profile::{Target,CURRENT};
 #[path = "Vst2Compat/WindowsHost.rs"]
 pub(crate) mod windows_vst2;
 
+pub(crate) fn cancel_restart(){
+    #[cfg(target_os="macos")]
+    unsafe {unsafe extern "C" {fn ww_game_cancel_restart();}ww_game_cancel_restart();}
+}
+
+/// macOS owns these grants; open the corresponding system privacy pane on the
+/// control thread, rather than implying Mirror can revoke a grant itself.
+pub(crate) fn open_privacy_settings(kind:usize)->Result<(),String>{
+    if CURRENT!=Target::MacOS{return Err("Privacy settings are managed by your operating system.".into());}
+    let url=privacy_settings_url(kind).ok_or("Unknown privacy setting")?;
+    Command::new("/usr/bin/open").arg(url).spawn().map(|_|()).map_err(|e|format!("Open System Settings → Privacy & Security: {e}"))
+}
+fn privacy_settings_url(kind:usize)->Option<&'static str>{match kind{
+    0=>Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"),
+    1=>Some("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"),
+    2=>Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Photos"),
+    _=>None,
+}}
+
 pub(crate) fn settings_path()->Option<PathBuf>{
     settings_in(CURRENT,std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).map(PathBuf::from),std::env::var_os("LOCALAPPDATA").map(PathBuf::from),std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
 }
@@ -90,6 +109,13 @@ pub(crate) fn confirm_close()->Result<i32,String>{
 }
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]fn privacy_settings_map_to_distinct_system_panes(){
+        let panes:Vec<_>=(0..3).map(|id|privacy_settings_url(id).unwrap()).collect();
+        assert!(panes[0].ends_with("Privacy_Microphone"));
+        assert!(panes[1].ends_with("Privacy_FilesAndFolders"));
+        assert!(panes[2].ends_with("Privacy_Photos"));
+        assert_eq!(privacy_settings_url(3),None);
+    }
     #[test]fn picker_paths_are_data_and_cancel_is_distinct(){
         assert!(parse_path("null",true).unwrap().is_none());
         assert!(parse_path("relative.wormwood",false).is_err());
@@ -108,18 +134,21 @@ pub(crate) fn confirm_close()->Result<i32,String>{
 }
 
 // Local title playback is a device service; file paths never leave this machine.
-pub(crate) fn title_music(paths:&[std::path::PathBuf])->Result<(),String>{
+pub(crate) fn title_music(paths:&[std::path::PathBuf])->Result<(),String>{native_ui_audio(&serde_json::json!(paths))}
+
+// Reviewed native output boundary shared by title and onboarding playback.
+pub(crate) fn native_ui_audio(command:&serde_json::Value)->Result<(),String>{
     #[cfg(target_os="macos")]
     {
         unsafe extern "C" {fn ww_title_music_playlist(paths:*const std::ffi::c_char)->bool;}
-        let value=serde_json::to_string(paths).map_err(|e|e.to_string())?;
+        let value=serde_json::to_string(command).map_err(|e|e.to_string())?;
         let value=std::ffi::CString::new(value).map_err(|e|e.to_string())?;
         if unsafe{ww_title_music_playlist(value.as_ptr())} {return Ok(());}
         return Err("Title soundtrack could not open its audio file or start the audio output".into());
     }
     #[cfg(not(target_os="macos"))]
     {
-        if !paths.is_empty(){eprintln!("Title soundtrack is unavailable on this native audio service; the title screen remains usable.");}
+        if command.as_array().is_some_and(|v|!v.is_empty()){eprintln!("Title soundtrack is unavailable on this native audio service; the title screen remains usable.");}
         Ok(())
     }
 }

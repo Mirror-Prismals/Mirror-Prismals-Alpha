@@ -111,5 +111,5 @@ fn drum_rack_preview_stops_on_scene_close_and_patterns_remain(){
  h.invoke("AudioWorkstationSystem.DrumRack",json!({"action":"preview","enabled":true})).unwrap();
  assert_eq!(h.invoke("WorkstationDataSystem.Snapshot",Value::Null).unwrap()["drum_rack"]["preview"],true);
  h.invoke("AudioWorkstationSystem.Close",Value::Null).unwrap();
- let snapshot=h.invoke("WorkstationDataSystem.Snapshot",Value::Null).unwrap();assert_eq!(snapshot["drum_rack"]["preview"],false);assert_eq!(snapshot["tracks"][0]["id"],"drum");
+ let snapshot=h.invoke("WorkstationDataSystem.Snapshot",Value::Null).unwrap();assert_eq!(snapshot["drum_rack"]["preview"],false);assert_eq!(snapshot["drum_rack"]["channels"][0]["track"],"drum");assert!(snapshot["tracks"].as_array().unwrap().is_empty(),"An unloaded pad retains its sequence state without an empty MIDI lane");
 }

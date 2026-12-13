@@ -1,8 +1,9 @@
 // DOM input adapter for the existing ApplicationSystem flight packet.
 // The browser owns event collection; game Systems own interpretation.
 const MIDI_NOTE_KEYS=['CapsLock','KeyA','KeyW','KeyS','KeyE','KeyD','KeyF','KeyT','KeyG','KeyY','KeyH','KeyU','KeyJ','KeyK','KeyO','KeyL','KeyP','Semicolon','Quote','BracketRight','Enter','Backslash'];
+const FULL_KEYS=['KeyZ','KeyX','KeyC','KeyV','KeyB','KeyN','KeyM','Comma','Period','Slash','KeyA','KeyS','KeyD','KeyF','KeyG','KeyH','KeyJ','KeyK','KeyL','Semicolon','Quote','Enter','Tab','KeyQ','KeyW','KeyE','KeyR','KeyT','KeyY','KeyU','KeyI','KeyO','KeyP','BracketLeft','BracketRight','Backslash','Backquote','Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9','Digit0','Minus','Equal','Backspace'];
 const MIDI_OCTAVE_KEYS=['KeyZ','KeyX'];
-const MIDI_KEYS=new Set([...MIDI_NOTE_KEYS,...MIDI_OCTAVE_KEYS]);
+const MIDI_KEYS=new Set([...MIDI_NOTE_KEYS,...MIDI_OCTAVE_KEYS,...FULL_KEYS]);
 const MAX_MIDI_EDGES_PER_KEY=8;
 
 export class BrowserInput {
@@ -94,14 +95,15 @@ export class BrowserInput {
     const pressed = code => this.focused && this.presses.has(code);
     // The MIDI sender consumes key levels. Deliver each key's retained edges
     // on consecutive samples so a tap between polls still produces both edges.
-    const releases={};
+    const releases={}, midiLevels=new Map();
     const midiHeld=code=>{
+      if(midiLevels.has(code))return midiLevels.get(code);
       const edges=this.midiEdges.get(code);
       if(!edges)return this.focused&&this.midiHeld.has(code);
       const {down,duration}=edges.shift();
       if(duration!==null)releases[code]=duration;
       if(!edges.length)this.midiEdges.delete(code);
-      return this.focused&&down;
+      const level=this.focused&&down;midiLevels.set(code,level);return level;
     };
     const shift = held('ShiftLeft') || held('ShiftRight');
     const command = held('ControlLeft') || held('ControlRight') || held('MetaLeft') || held('MetaRight');
@@ -137,7 +139,7 @@ export class BrowserInput {
           select_all: command && held('KeyA'), arrows: ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].map(held),
           numbers: ['Digit1','Digit2','Digit3','Digit4','Digit5'].map(held), record: held('KeyR')&&!command&&!held('AltLeft')&&!held('AltRight'),
           security_camera:{cycle:held('KeyC'),cycle_pressed:pressed('KeyC'),next_camera:held('KeyV'),next_camera_pressed:pressed('KeyV'),pan:['KeyA','KeyD','KeyW','KeyS'].map(held)},
-          computer_midi:{keys:MIDI_NOTE_KEYS.map(midiHeld),octave:MIDI_OCTAVE_KEYS.map(midiHeld),release_ms:MIDI_NOTE_KEYS.map(code=>releases[code]??null),cancelled:this.cancelled},
+          computer_midi:{full:FULL_KEYS.map(midiHeld),keys:MIDI_NOTE_KEYS.map(midiHeld),octave:MIDI_OCTAVE_KEYS.map(midiHeld),release_ms:MIDI_NOTE_KEYS.map(code=>releases[code]??null),cancelled:this.cancelled},
           key_events:true,browser_keys:this.keyEvents,transport_pointer_events:this.pointerEvents,enter_modifiers:(shift?1:0)|(command?2:0)|(alt?4:0),
           transport_toggle_pressed:pressed('Space'),transport_toggle_timeline_pressed:pressed('Space'),
           transport_pointer_cancelled: this.cancelled,

@@ -59,6 +59,9 @@ pub(crate) fn layout_filtered(view:Viewport,motion:&Snapshot,options:Options,cat
     layout_with_notice(view,motion,options,catalog,category,scroll,query,None)
 }
 pub(crate) fn layout_with_notice(view:Viewport,motion:&Snapshot,options:Options,catalog:&[Value],category:usize,scroll:f64,query:&str,notice:Option<&str>)->Result<Layout,String>{
+    layout_sections(view,motion,options,catalog,category,scroll,query,notice,&Default::default())
+}
+pub(crate) fn layout_sections(view:Viewport,motion:&Snapshot,options:Options,catalog:&[Value],category:usize,scroll:f64,query:&str,notice:Option<&str>,collapsed:&std::collections::BTreeSet<String>)->Result<Layout,String>{
     let surface = if super::panel_pages::enabled(){super::panel_pages::surface(6,view,motion,options)?}else{panel_layout::resolved_surface(view, motion, options, 2)?};
     let mpp = 1.3 / view.height;
     let c = view.ui_scale();
@@ -88,11 +91,12 @@ pub(crate) fn layout_with_notice(view:Viewport,motion:&Snapshot,options:Options,
             ("CC Track", "cc"),
             ("3D CC Track", "cc3d"),
             ("Varispeed Track", "varispeed"),
+            ("Meter Track", "meter"),
             ("Comp Lane", "comp"),
             ("Matrix Bus", "matrix"),
             ("Mix Bus", "mix"),
         ] {
-            let core = matches!(kind, "audio" | "midi" | "cc");
+            let core = matches!(kind, "audio" | "midi" | "cc" | "meter");
             if (category != 5 || core) && (category != 6 || !core) {
                 specs.push((name.into(), Some(Item::Component(kind)), false));
             }
@@ -155,6 +159,16 @@ pub(crate) fn layout_with_notice(view:Viewport,motion:&Snapshot,options:Options,
     let previews=motion.fullscreen[2]>=0.999;
     let columns=((content[2]/(300.*c)).floor() as usize).clamp(1,4);
     let card_height=210.*c;
+    if query.is_empty() {
+        let mut hide_section=false;
+        specs.retain_mut(|(name,_,header)|{
+            if *header && matches!(name.as_str(),"DAW COMPONENTS"|"CORE"|"OTHER"|"STOCK PLUGINS"|"VST3 / VST2"|"USER_CLAP"|"USER_AUDIOUNIT"|"USER_SAMPLES"|"MIDI CLIPS") {
+                hide_section=collapsed.contains(name);
+                name.insert_str(0,if hide_section {"> "} else {"v "});
+                true
+            } else { !hide_section }
+        });
+    }
     let mut positions=Vec::with_capacity(specs.len());let mut y=0.;let mut column=0;
     for (_,_,header) in &specs {
         if previews {
@@ -355,6 +369,7 @@ const DROP_SPARKLE_DIRECTIONS: [[f64; 2]; 8] = [
 #[derive(Default)]
 pub(crate) struct Ui {
     pub previews: super::browser_previews::Cache,
+    pub collapsed:std::collections::BTreeSet<String>,
     pub category: usize,
     pub query:String,
     pub search_active:bool,
@@ -614,6 +629,12 @@ impl Ui {
                 self.captured=true;self.footer_press=Some(i);return None;
             }
             if inside(layout.search,p){self.captured=true;return None;}
+            if inside(layout.screen,p) && inside(layout.content,p) {
+                if let Some(name)=layout.rows.iter().find(|row|row.header&&inside(row.rect,p)).and_then(|row|row.text.strip_prefix("> ").or_else(||row.text.strip_prefix("v "))){
+                    if !self.collapsed.remove(name){self.collapsed.insert(name.to_owned());}
+                    self.captured=true;return None;
+                }
+            }
             if let Some(i) = layout
                 .categories
                 .iter()
@@ -703,3 +724,26 @@ impl Drop for Ui{fn drop(&mut self){self.cancel_wave();}}
 #[path = "QuickSearch.rs"]
 mod quick_search;
 pub(crate) use quick_search::QuickSearch;
+
+
+#[cfg(test)] mod meter_track_catalog_tests {
+    use super::*;
+    #[test] fn meter_track_is_in_the_active_left_browser_and_its_click_route() {
+        let view=Viewport{width:1280.,height:900.,canvas_scale:1.};
+        let mut motion=super::super::panel_motion::State::default();motion.set_all_open(true);motion.advance(1.);
+        let ui=Ui::default();
+        // All, Components search, root search, and the actual Core page.
+        for category in [0,1,4,5] {
+            let layout=layout_filtered(view,&motion.snapshot(),Options::default(),&[],category,0.,"meter").unwrap();
+            let row=layout.rows.iter().find(|r|r.item==Some(Item::Component("meter"))).expect("active left panel must list Meter Track");
+            assert_eq!(row.text,"Meter Track");
+            let point=[row.rect[0]+row.rect[2]*0.5,row.rect[1]+row.rect[3]*0.5];
+            assert_eq!(layout.hit(point),Some(Item::Component("meter")));
+            assert_eq!(ui.component_hit(&layout,point),Some(browser::Action::NewTrack("meter")));
+            let action=super::super::arrangement::create_track(&json!({"revision":0,"tracks":[],"clips":[]}),"meter").unwrap();
+            assert!(matches!(action,super::super::arrangement::Action::Document{request,..}if request["kind"]=="meter"));
+        }
+        let layout=layout(view,&motion.snapshot(),Options::default(),&[],5,0.).unwrap();
+        assert!(layout.rows.iter().any(|r|r.item==Some(Item::Component("meter"))),"unfiltered Core page must include it too");
+    }
+}

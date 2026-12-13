@@ -60,6 +60,7 @@ impl Default for Params {
 /// A copy of the circuit and output-meter state, suitable for a UI handoff.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Snapshot {
+    pub palette21: bool,
     /// Readouts A, then B, mapped and normalized for the selected encoding.
     pub colors: [f64; 6],
     /// Real and imaginary parts in |00>, |01>, |10>, |11> order.
@@ -451,6 +452,7 @@ impl Processor {
     /// Returns a snapshot and clears the peak accumulator, as in the JS renderer.
     pub fn snapshot(&mut self) -> Snapshot {
         let snapshot = Snapshot {
+            palette21: false,
             colors: self.firmware.colors(self.dyn_output.colors(self.color_encoding.output_colors(self.engine.colors, self.subhex))),
             amplitudes: self.engine.q,
             concurrence: self.engine.concurrence(),

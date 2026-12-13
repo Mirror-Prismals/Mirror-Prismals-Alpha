@@ -46,10 +46,10 @@ static void WWPageGemDisplay(const float *lut,const float *rgb,unsigned char *ou
   out[c]=(unsigned char)lrint(fmax(0.,fmin(1.,display))*255.);
  }
 }
-static NSImage *WWPageGemImage(NSString *root,BOOL active){
+static NSImage *WWBakedKeyboardImage(NSString *root,BOOL active,BOOL panel){
  if(!root)return nil;
  static NSCache *cache;static dispatch_once_t once;dispatch_once(&once,^{cache=[NSCache new];cache.totalCostLimit=8*1024*1024;});
- NSString *key=[NSString stringWithFormat:@"%@:%d",root,active];
+ NSString *key=[NSString stringWithFormat:@"%@:%d:%d",root,active,panel];
  NSImage *cached=[cache objectForKey:key];if(cached)return cached;
  NSString *directory=[root stringByAppendingPathComponent:@"Art/AudioWorkstation/Baked"];
  NSData *json=[NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:@"manifest.json"]];
@@ -59,7 +59,7 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){
  NSDictionary *entry=nil;
  for(NSDictionary *candidate in manifest[@"entries"]){
   if(![candidate isKindOfClass:NSDictionary.class])continue;
-  if([candidate[@"root"]longLongValue]==2911427&&[candidate[@"material"]unsignedIntegerValue]==(active?12704:2911387)){entry=candidate;break;}
+  if((panel && [candidate[@"name"]isEqual:@"Panel0"]) || (!panel && [candidate[@"root"]longLongValue]==2911427&&[candidate[@"material"]unsignedIntegerValue]==(active?12704:2911387))){entry=candidate;break;}
  }
  if(!entry)return nil;
  NSUInteger edge=[entry[@"edge"]unsignedIntegerValue];
@@ -87,6 +87,7 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){
  NSImage *image=[[NSImage alloc]initWithSize:NSMakeSize(edge,edge)];[image addRepresentation:bitmap];
  [cache setObject:image forKey:key cost:edge*edge*4];return image;
 }
+static NSImage *WWPageGemImage(NSString *root,BOOL active){return WWBakedKeyboardImage(root,active,NO);}
 @interface MirrorPluginSurface:NSView
 @property(nonatomic,strong) NSDictionary *payload;
 @property(nonatomic,strong) NSMutableArray<MirrorFrostedGlass*> *glass;
@@ -125,7 +126,25 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){
  NSColor *selected=[front blendedColorWithFraction:.45 ofColor:[NSColor colorWithSRGBRed:.18 green:.52 blue:.95 alpha:1.]];
  if(!gem){[side setFill];NSRectFill(NSOffsetRect(r,-8*c,-8*c));[([g[@"selected"] boolValue]?selected:front) setFill];NSRectFill(r);}
  if(!gem){[[NSColor colorWithSRGBRed:(207./255.)*.72 green:(198./255.)*.72 blue:(183./255.)*.72 alpha:1.]setFill];NSRectFill(NSInsetRect(plot,-6*c,-6*c));}
- if([g[@"sidechain"]boolValue]){
+ if([g[@"vu_meter"]boolValue]){
+  // Persistent offline Real Summer artwork. Needle/readout are unlit UI only;
+  // never recapture illumination or perform optics for a meter update.
+  if(!self.previewImages){self.previewImages=[NSCache new];self.previewImages.totalCostLimit=32*1024*1024;}
+  NSString *key=@"stock-real-summer-vu";
+  NSImage *image=[self.previewImages objectForKey:key];
+  if(!image){image=[[NSImage alloc]initWithContentsOfFile:[self.assetRoot stringByAppendingPathComponent:@"Art/AudioWorkstation/VuMeter/real-summer.png"]];if(image)[self.previewImages setObject:image forKey:key];}
+  const double scale=MIN(plot.size.width/274.,plot.size.height/138.);
+  NSRect dial=NSMakeRect(NSMidX(plot)-137.*scale,NSMidY(plot)-69.*scale,274.*scale,138.*scale);
+  if(image){[NSGraphicsContext saveGraphicsState];NSRectClip(dial);
+   [image drawInRect:NSMakeRect(dial.origin.x-107.*scale,dial.origin.y-364.*scale,1200.*scale,900.*scale) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1. respectFlipped:YES hints:nil];
+   [NSGraphicsContext restoreGraphicsState];}
+  const double angle=(140.-100.*[g[@"position"]doubleValue])*M_PI/180.;
+  NSPoint pivot=NSMakePoint(dial.origin.x+(244.4-107.)*scale,dial.origin.y+(468.9-364.)*scale);
+  NSPoint tip=NSMakePoint(pivot.x+.94*76.*cos(angle)*scale,pivot.y-.94*69.55*sin(angle)*scale);
+  [self lineFrom:pivot to:tip width:1.5*scale color:[NSColor colorWithSRGBRed:156./255. green:22./255. blue:18./255. alpha:1.]];
+  [[NSColor darkGrayColor]setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pivot.x-2.6*scale,pivot.y-2.6*scale,5.2*scale,5.2*scale)]fill];
+  [self label:g[@"reading"] rect:NSMakeRect(r.origin.x,NSMaxY(r)-23*c,r.size.width,20*c) size:11*c centered:YES color:glyph];
+ }else if([g[@"sidechain"]boolValue]){
   for(NSDictionary *control in g[@"controls"]){
    NSRect box=WWPluginRect(control[@"rect"]);
    [self label:control[@"label"] rect:box size:9*c centered:YES color:glyph];
@@ -164,7 +183,7 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){
  BOOL phase=[g[@"phase"] isKindOfClass:NSArray.class];
  if(phase){NSRect button=WWPluginRect(g[@"phase"]);[self label:g[@"phase_label"] rect:button size:9*c centered:YES color:glyph];}
  [self label:g[@"title"] rect:NSMakeRect(r.origin.x,r.origin.y,r.size.width-(phase?68*c:0),22*c) size:11*c centered:YES color:glyph];
- [self label:([g[@"tuner"]boolValue]||[g[@"balance_pan"]boolValue]||[g[@"sidechain"]boolValue])?g[@"hint"]:@"Drag edges / middle; click slopes (dB/oct)" rect:NSMakeRect(r.origin.x,NSMaxY(r),r.size.width,24*c) size:9*c centered:YES color:glyph];
+ [self label:([g[@"vu_meter"]boolValue]||[g[@"tuner"]boolValue]||[g[@"balance_pan"]boolValue]||[g[@"sidechain"]boolValue])?g[@"hint"]:@"Drag edges / middle; click slopes (dB/oct)" rect:NSMakeRect(r.origin.x,NSMaxY(r),r.size.width,24*c) size:9*c centered:YES color:glyph];
 }
 // Cache unlit theme paint using the same anchors, warp and smoothstep as
 // CardinalTheme.wgsl. No lighting or scene capture is performed here.
@@ -198,6 +217,10 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){
 // replacing its row outline with a different native control shape.
 -(void)browserFace:(NSDictionary*)face{
  NSRect r=WWPluginRect(face[@"rect"]);if(r.size.width<=0||r.size.height<=0)return;
+ if([face[@"baked_panel"]boolValue]){
+  NSImage *image=WWBakedKeyboardImage(self.assetRoot,NO,YES);
+  if(image){[image drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1. respectFlipped:YES hints:nil];return;}
+ }
  if([face[@"gem"]boolValue]){
   NSImage *image=WWPageGemImage(self.assetRoot,[face[@"active"]boolValue]);
   if(image)[image drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1. respectFlipped:YES hints:nil];
@@ -211,7 +234,7 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){
   marker.lineWidth=2.;[[NSColor colorWithSRGBRed:.5+.5*[rgb[0]doubleValue]/255. green:.5+.5*[rgb[1]doubleValue]/255. blue:.5+.5*[rgb[2]doubleValue]/255. alpha:.88]setStroke];[marker stroke];return;
  }
  if([face[@"polygon"] count]==4){
-  NSArray *rgb=face[@"color"];[[NSColor colorWithSRGBRed:[rgb[0]doubleValue]/255. green:[rgb[1]doubleValue]/255. blue:[rgb[2]doubleValue]/255. alpha:1.]setFill];
+  NSArray *rgb=face[@"color"];[[NSColor colorWithSRGBRed:[rgb[0]doubleValue]/255. green:[rgb[1]doubleValue]/255. blue:[rgb[2]doubleValue]/255. alpha:[face[@"alpha"]doubleValue]]setFill];
   NSBezierPath *path=[NSBezierPath bezierPath];BOOL first=YES;
   for(NSArray *p in face[@"polygon"]){NSPoint v=NSMakePoint([p[0]doubleValue],[p[1]doubleValue]);if(first){[path moveToPoint:v];first=NO;}else [path lineToPoint:v];}
   [path closePath];[path fill];return;

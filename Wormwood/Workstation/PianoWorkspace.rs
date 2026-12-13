@@ -8,7 +8,9 @@ use super::{
 use serde_json::{Value, json};
 #[derive(Default)]
 pub(crate) struct Workspace {
+    ink_pointer:Option<[f64;2]>,ink_fade:f64,
     pub active: bool,
+    pub rhythm_request:bool,
     pub track: Option<String>,
     snapshot: Value,
     previous: Input,
@@ -46,12 +48,14 @@ pub(crate) fn field(rect: Rect) -> Rect {
 fn keyboard_width(rect: Rect) -> f64 {
     (rect.width * 0.14).clamp(88., 156.)
 }
+// The experimental performance game remains implemented but has no menu entry.
 pub(crate) const CONTROL_COUNT: usize = 18;
-fn columns(rect: Rect)->usize { ((rect.width / 106.).floor() as usize).clamp(4,9) }
-pub(crate) fn toolbar_height(rect:Rect)->f64 { (CONTROL_COUNT.div_ceil(columns(rect)) as f64)*90.+8. }
+pub(crate) fn control_cell_width(rect:Rect)->f64 { (rect.width/CONTROL_COUNT as f64).min(80.) }
+pub(crate) fn toolbar_height(_rect:Rect)->f64 { 98. }
 pub(crate) fn control_rect(rect:Rect,i:usize)->Rect {
-    let cols=columns(rect);let cell=rect.width/cols as f64;
-    Rect{left:rect.left+(i%cols)as f64*cell+(cell-44.)*0.5,top:rect.top+(i/cols)as f64*90.+38.,width:44.,height:44.}
+    let cell=control_cell_width(rect);let side=44f64.min((cell-6.).max(1.));
+    let start=rect.left+(rect.width-cell*CONTROL_COUNT as f64)*0.5;
+    Rect{left:start+i as f64*cell+(cell-side)*0.5,top:rect.top+38.,width:side,height:side}
 }
 fn bar_canvas(rect:Rect)->Rect {let top=rect.top+toolbar_height(rect);Rect{top,height:(rect.height-(top-rect.top)).max(0.),..rect}}
 impl Workspace {
@@ -115,7 +119,14 @@ impl Workspace {
         let old = std::mem::replace(&mut self.previous, input.clone());
         self.preview = None;
         self.pointer_consumed=false;
-        let mut changed = false;
+        let body=field(rect);let pointer=input.pointer.filter(|p|piano_roll_scene::contains(body,*p));
+        let moving=pointer.zip(self.ink_pointer).is_some_and(|(a,b)|(a[0]-b[0]).hypot(a[1]-b[1])>0.5);
+        let previous_fade=self.ink_fade;self.ink_fade=if moving{1.}else{self.ink_fade*(-dt.max(0.)*5.).exp()};self.ink_pointer=pointer;
+        let ink_button=ink_button(rect);
+        if input.left&&!old.left&&input.pointer.is_some_and(|p|piano_roll_scene::contains(ink_button,p)){
+            if let Err(e)=super::localization::set_ink_grid(!super::localization::config().ink_grid){self.notice=Some(e);}self.pointer_consumed=true;*input=Input::default();return Ok(true);
+        }
+        let mut changed = (previous_fade>0.005||moving)&&super::localization::config().ink_grid;
         if !editor.is_open() {
             if let Some(id) = self
                 .clips()
@@ -185,7 +196,7 @@ impl Workspace {
                 && p[1] < rect.top + toolbar_height(rect)
                 && editor.status()["gesture_active"] != true
             {
-                let button = (0..CONTROL_COUNT).find(|&i|piano_roll_scene::contains(control_rect(rect,i),p));
+                let button = (0..if editor.is_cc(){5}else{CONTROL_COUNT}).find(|&i|piano_roll_scene::contains(control_rect(rect,i),p)).map(|i|if editor.is_cc()&&i==4{17}else{i});
                 let pressed = input.left && !old.left;
                 let wheel = input.wheel[1];
                 if let Some(button)=button.filter(|_|pressed || wheel != 0.) {
@@ -196,6 +207,7 @@ impl Workspace {
                         editor.arp_control(button-9, direction);
                     } else if button>=14 {
                         match button {
+                            18=>self.rhythm_request=true,
                             14=>{let tracks:Vec<_>=std::iter::once(None).chain(self.snapshot["tracks"].as_array().into_iter().flatten().filter(|t|t["kind"]!="cc" && t["kind"]!="cc3d").filter_map(|t|t["id"].as_str().map(|id|Some(id.to_owned())))).collect();let i=tracks.iter().position(|t|*t==self.spectrum_track).unwrap_or(0);self.spectrum_track=tracks[(i as i32+direction).rem_euclid(tracks.len()as i32)as usize].clone();},
                             15=>self.spectrum_kind=(self.spectrum_kind as i32+direction).rem_euclid(3)as u8,
                             16=>{if let Some(id)=&self.track{let muted=self.snapshot["tracks"].as_array().into_iter().flatten().find(|t|t["id"]==*id).is_some_and(|t|t["default_sound_muted"]==true);self.sound_request=Some(json!({"id":id,"default_sound_muted":!muted}));}},
@@ -319,6 +331,19 @@ impl Workspace {
         }
         Ok(changed)
     }
+    pub fn ink_surface(&self,editor:&Editor,rect:Rect,view:Viewport)->Value{
+        if !self.active{return Value::Null;}let enabled=super::localization::config().ink_grid;let b=ink_button(rect);let body=field(rect);let mut faces=Vec::new();
+        if enabled&&body.width>1.&&body.height>1.&&self.ink_fade>0.005{if let Some(mouse)=self.ink_pointer{
+            let clock=editor.viewport();let snap=editor.status()["snap_quarters"].as_f64().unwrap_or(0.25);let step=snap*(6./(body.width*snap/clock.quarters_per_width)).ceil().max(1.);
+            let lo=clock.first_quarter+((mouse[0]-135.-body.left)/body.width)*clock.quarters_per_width;
+            let hi=clock.first_quarter+((mouse[0]+135.-body.left)/body.width)*clock.quarters_per_width;
+            for n in ((lo/step).floor()as i64)..=((hi/step).ceil()as i64){let x=body.left+(n as f64*step-clock.first_quarter)/clock.quarters_per_width*body.width;
+                for j in -14..14{let y=mouse[1]+j as f64*10.;ink_face(&mut faces,body,mouse,[x,y,0.8,10.],self.ink_fade);}}
+            for pitch in 0..=127{let y=clock.project(clock.first_quarter,pitch as f64,body)[1];if (y-mouse[1]).abs()>135.{continue;}for j in -14..14{let x=mouse[0]+j as f64*10.;ink_face(&mut faces,body,mouse,[x,y,10.,0.8],self.ink_fade);}}
+        }}
+        faces.push(json!({"rect":[b.left,b.top,b.width,b.height],"color":[35,62,75],"alpha":0.65,"radius":5.}));let label=if enabled{"Ink grid: On"}else{"Ink grid: Off"};
+        json!({"clip":[0.,0.,view.width,view.height],"faces":faces,"labels":[{"rect":[b.left,b.top,b.width,b.height],"text":label,"size":12.,"color":[235,248,255],"center":true}],"accessibility":[super::localization::button("piano-ink-grid",label,[b.left,b.top,b.width,b.height])]})
+    }
     pub fn presentation(&self, editor: &Editor, rect: Rect, view: Viewport) -> Value {
         if !self.active {
             return Value::Null;
@@ -353,7 +378,7 @@ impl Workspace {
         let mut bars=self.bars.clone();let extent=c.map(|c|super::clip_overview::extent(std::slice::from_ref(c),false)).unwrap_or([origin,origin+span]);
         bars.set_overview_range(extent[0],extent[1]);
         let g=bars.geometry(bar_canvas(rect),body,start,span,self.playhead);let arr=|r:Rect|[r.left,r.top,r.width,r.height];
-        json!({"canvas":{"left":rect.left,"top":rect.top,"width":rect.width,"height":rect.height},"bar_body":arr(body),"tracks":[],"clips":[],"scroll_tracks":0,"start_seconds":start,"seconds_per_width":span,"timeline_bars":{"zoom":arr(g.zoom),"overview":arr(g.zoom),"overview_window":arr(g.overview_window),"overview_start_seconds":g.overview_start,"overview_end_seconds":g.overview_end,"loop":arr(g.loop_face),"playhead_handle":g.playhead.map(arr),"loop_start_seconds":self.bars.range.start,"loop_end_seconds":self.bars.range.end,"loop_enabled":self.bars.range.enabled}})
+        json!({"canvas":{"left":rect.left,"top":rect.top,"width":rect.width,"height":rect.height},"bar_body":arr(body),"tracks":[],"clips":[],"scroll_tracks":0,"start_seconds":start,"seconds_per_width":span,"timeline_bars":{"zoom":arr(g.zoom),"overview":arr(g.overview),"overview_window":arr(g.overview_window),"view_start_seconds":start,"view_span_seconds":span,"overview_start_seconds":g.overview_start,"overview_end_seconds":g.overview_end,"loop":arr(g.loop_face),"playhead_handle":g.playhead.map(arr),"loop_start_seconds":self.bars.range.start,"loop_end_seconds":self.bars.range.end,"loop_enabled":self.bars.range.enabled}})
     }
     pub(crate) fn overview_surface(&self,editor:&Editor,rect:Rect)->Value {
         let t=self.timeline(editor,rect);
@@ -422,11 +447,16 @@ impl Workspace {
             .and_then(|c| c["id"].as_str())
             .unwrap_or("Select a MIDI clip");
         let title = if editor.is_cc() { format!("CC VALUES - {title}") } else { title.to_owned() };
-        json!({"cc_editor":editor.is_cc(),"spectral_grid":if editor.is_cc(){Value::Null}else{self.spectral(c,clock)},"active":true,"canvas":[rect.left,rect.top,rect.width,rect.height],"field":[body.left,body.top,body.width,body.height],"keyboard_width":keyboard_width(rect),"lowest_pitch":clock.lowest_pitch,"pitches_per_height":clock.pitches_per_height,"first_quarter":clock.first_quarter,"quarters_per_width":clock.quarters_per_width,"edo":edo,"scale":scale,"root":root,"preview_key":self.preview.as_ref().map(|p|p.1),"arp_labels":["ARP", ((["UP","DOWN","UP DOWN"][status["arp_direction"].as_u64().unwrap_or(0) as usize])), &format!("NOTES {}",status["arp_count"]), ((["TRIAD","MAJ7","DOM7","MIN7","9TH","11TH","13TH"][status["arp_extension"].as_u64().unwrap_or(0) as usize])), if status["arp_chord"]==true {"CHORD"} else {"ARPEGGIO"}],"labels":labels,"control_rects":(0..CONTROL_COUNT).map(|i|{let r=control_rect(rect,i);[r.left,r.top,r.width,r.height]}).collect::<Vec<_>>(),"control_headings":["VIEW","TOOL","TOOL","GRID","TEMPO","METER","TUNING","SCALE","KEY","ARP","DIRECTION","COUNT","HARMONY","PLAY","SPECTRUM SOURCE","SPECTRUM TYPE","DEFAULT SOUND","LOOP"],"title":title,"notice":self.notice.as_deref().map(str::to_owned).or_else(||match self.mix_preview["phase"].as_str(){Some("rendering"|"preparing")=>Some("Updating mix spectrum…".into()),Some("failed")=>Some(format!("Mix preview: {}",self.mix_preview["error"].as_str().unwrap_or("render unavailable"))),_=>None}),"mode":status["mode"],"bpm":bpm,"meter":[n,d]})
+        labels.push("PLAY".into());
+        let headings=if editor.is_cc(){["VIEW","POINT","POINT","GRID","TIME","","VALUE","RANGE","PITCH","","","","","","","","","LOOP",""]}else{["VIEW","TOOL","TOOL","GRID","TEMPO","METER","TUNING","SCALE","KEY","ARP","DIRECTION","COUNT","HARMONY","PLAY","SPECTRUM SOURCE","SPECTRUM TYPE","DEFAULT SOUND","LOOP","PERFORM"]};
+        let (labels,headings)=if editor.is_cc(){(vec!["< TIMELINE".to_owned(),"POINT".into(),"DRAW CURVE".into(),labels[3].clone(),labels[17].clone()],vec!["AUTOMATION","EDIT","EDIT","SNAP","LOOP"])}else{(labels,headings.to_vec())};
+        let mut packet=json!({"cc_editor":editor.is_cc(),"spectral_grid":if editor.is_cc(){Value::Null}else{self.spectral(c,clock)},"active":true,"canvas":[rect.left,rect.top,rect.width,rect.height],"field":[body.left,body.top,body.width,body.height],"keyboard_width":keyboard_width(rect),"lowest_pitch":clock.lowest_pitch,"pitches_per_height":clock.pitches_per_height,"first_quarter":clock.first_quarter,"quarters_per_width":clock.quarters_per_width,"edo":edo,"scale":scale,"root":root,"preview_key":self.preview.as_ref().map(|p|p.1),"arp_labels":["ARP", ((["UP","DOWN","UP DOWN"][status["arp_direction"].as_u64().unwrap_or(0) as usize])), &format!("NOTES {}",status["arp_count"]), ((["TRIAD","MAJ7","DOM7","MIN7","9TH","11TH","13TH"][status["arp_extension"].as_u64().unwrap_or(0) as usize])), if status["arp_chord"]==true {"CHORD"} else {"ARPEGGIO"}],"labels":labels,"control_rects":(0..if editor.is_cc(){5}else{CONTROL_COUNT}).map(|i|{let r=control_rect(rect,i);[r.left,r.top,r.width,r.height]}).collect::<Vec<_>>(),"control_headings":headings,"title":title,"notice":self.notice.as_deref().map(str::to_owned).or_else(||match self.mix_preview["phase"].as_str(){Some("rendering"|"preparing")=>Some("Updating mix spectrum…".into()),Some("failed")=>Some(format!("Mix preview: {}",self.mix_preview["error"].as_str().unwrap_or("render unavailable"))),_=>None}),"mode":status["mode"],"bpm":bpm,"meter":[n,d]});
+        if editor.is_cc(){packet["automation_curve"]=super::automation_workspace::curve(editor,body);}
+        packet
     }
     pub fn caption(&self) -> String {
         if self.clips().any(|c|c["cc_editor"]==true) {
-            "Mirror — CC piano roll | Pitch 0 = 0%, pitch 127 = 100% | Escape / Tab: timeline".into()
+            "Mirror — Automation | Pitch reference keyboard | Escape / Tab: timeline".into()
         } else { "Mirror — Piano roll | Each clip has its own clock | Escape / Tab: timeline".into() }
     }
     pub fn status(&self) -> Value {
@@ -547,3 +577,8 @@ mod tests {
   assert_eq!(w.spectrum_request(),json!({"track":"a","kind":"midi"}));assert_eq!(w.sound_request.unwrap(),json!({"id":"m","default_sound_muted":true}));
  }
 }
+
+fn ink_button(rect:Rect)->Rect{let body=field(rect);Rect{left:(body.left+body.width-146.).max(body.left),top:body.top+5.,width:140_f64.min(body.width),height:24.}}
+fn ink_face(faces:&mut Vec<Value>,body:Rect,mouse:[f64;2],mut r:[f64;4],fade:f64){let d=(r[0]-mouse[0]).hypot(r[1]-mouse[1]);let alpha=fade*(1.-d/135.).max(0.).powi(2)*0.45;if alpha<0.005{return;}let right=(r[0]+r[2]).min(body.left+body.width);let bottom=(r[1]+r[3]).min(body.top+body.height);r[0]=r[0].max(body.left);r[1]=r[1].max(body.top);r[2]=right-r[0];r[3]=bottom-r[1];if r[2]>0.&&r[3]>0.{faces.push(json!({"rect":r,"color":[190,235,248],"alpha":alpha,"radius":0.}));}}
+
+#[cfg(test)]mod invisible_ink_tests{use super::*;#[test]fn reveal_is_local_fades_and_clips_without_changing_the_grid_clock(){let body=Rect{left:0.,top:0.,width:100.,height:100.};let mut faces=Vec::new();ink_face(&mut faces,body,[50.,50.],[50.,50.,1.,10.],1.);assert_eq!(faces.len(),1);let full=faces[0]["alpha"].as_f64().unwrap();faces.clear();ink_face(&mut faces,body,[50.,50.],[50.,50.,1.,10.],0.1);assert!(faces[0]["alpha"].as_f64().unwrap()<full);faces.clear();ink_face(&mut faces,body,[50.,50.],[500.,500.,1.,10.],1.);assert!(faces.is_empty());ink_face(&mut faces,body,[99.,50.],[99.,50.,10.,1.],1.);assert_eq!(faces[0]["rect"][2],1.);}}

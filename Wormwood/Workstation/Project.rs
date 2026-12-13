@@ -24,6 +24,8 @@ struct Project {
     clip_order: Vec<String>,
     sources: BTreeMap<String, Source>,
     buses: super::buses::Buses,
+    #[serde(default,skip_serializing_if="Value::is_null")]
+    summer: Value,
     playlists: super::audio_playlists::State,
     timing: super::musical_time::Timing,
     zero: f64,
@@ -79,6 +81,7 @@ fn capture(s: &State) -> Result<Project, String> {
         clip_order: s.clip_order.clone(),
         sources: s.sources.clone(),
         buses: s.buses.clone(),
+        summer:s.timeline_summer.borrow().snapshot(),
         playlists: s.audio_playlists.clone(),
         timing: s.musical_time.clone(),
         zero: s.timeline_zero_seconds,
@@ -135,9 +138,7 @@ fn atomic_write(path: &Path, p: &Project) -> Result<(), String> {
             .and_then(|_| f.sync_all())
             .map_err(|e| e.to_string())?;
         std::fs::rename(&temp, path).map_err(|e| e.to_string())?;
-        std::fs::File::open(parent)
-            .and_then(|f| f.sync_all())
-            .map_err(|e| e.to_string())
+        crate::platform_runtime::sync_parent_directory(parent).map_err(|e| e.to_string())
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(temp);
@@ -279,8 +280,13 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
         || p.drum_instances.values().any(|i| *i >= p.drums.len())
         || p.drum_instance_pages.iter().any(|(id,page)|*page>=4 || !p.drum_instances.contains_key(id))
         || p.drums.iter().any(|c|c.color>=8 || !c.volume.is_finite() || !(0. ..=1.).contains(&c.volume)
-            || !p.tracks.get(&c.track).is_some_and(|t|t.kind=="midi" || p.frozen.contains_key(&c.track))
-            || c.source.as_ref().is_some_and(|id|!p.sources.contains_key(id)))
+            || p.tracks.get(&c.track).is_some_and(|t|t.kind!="midi" && !p.frozen.contains_key(&c.track))
+            || !c.sample_start.is_finite() || c.sample_start<0.
+            || c.sample_end.is_some_and(|end|!end.is_finite()||end<=c.sample_start)
+            || c.source.as_ref().is_some_and(|id|p.sources.get(id).is_none_or(|source|{
+                let duration=source.samples.len()as f64/source.channels as f64/source.sample_rate as f64;
+                c.sample_start>=duration || c.sample_end.is_some_and(|end|end>duration)
+            })))
         || p.drums.iter().map(|c|&c.track).collect::<std::collections::BTreeSet<_>>().len()!=p.drums.len()
         || p.drum_instances.iter().any(|(id,index)|{
             let track=&p.drums[*index].track;
@@ -305,6 +311,7 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
     s.clip_order = p.clip_order;
     s.sources = p.sources;
     s.buses = p.buses;
+    s.timeline_summer=crate::timeline_summer::Summer::from_state(p.summer).into();
     s.audio_playlists = p.playlists;
     s.musical_time = p.timing;
     s.timeline_zero_seconds = p.zero;
@@ -350,6 +357,14 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
         }
     }
     for clip in s.clips.values_mut() {
+        if let Some(w)=&clip.window{if !w.offset.is_finite()||!w.duration.is_finite()||w.offset<0.||w.duration<=0.||w.duration>86400.{return Err("Invalid project clip window".into())}}
+        if let Some([a,b])=clip.loop_range{if !a.is_finite()||!b.is_finite()||a<0.||b<=a{return Err("Invalid project clip loop".into())}}
+
+        if let super::document::Content::Meter{frames,rate,numerator,denominator}=&clip.content {
+            if *frames==0 || !(8000..=192000).contains(rate) || !(1..=32).contains(numerator) || ![1,2,4,8,16,32].contains(denominator)
+                || !s.tracks.get(&clip.track).is_some_and(|t|t.kind=="meter"){return Err("Invalid project meter ruler".into());}
+        }
+
         if let super::document::Content::Cc3d {duration,generator}=&mut clip.content {
             *generator=super::automation_3d::parse(&generator.snapshot(),*duration)?;
             if !s.tracks.get(&clip.track).is_some_and(|track|track.kind=="cc3d"){return Err("3D CC clip requires a 3D CC track".into());}
@@ -584,6 +599,8 @@ impl Runtime {
     // Parse and instantiate the entire incoming project before changing either
     // the world manifest or the live audio document. Lock a sidecar because a
     // successful save atomically replaces the project inode itself.
+    pub(crate) fn detach_unsaved(&mut self){self.session_lock=None;self.session_path=None;}
+    pub(crate) fn selected_path(&self)->Option<&Path>{self.session_path.as_deref()}
     pub(crate) fn open_world_session(&mut self, host: &crate::host::Host, world: &crate::worlds::WorldLaunch, path: &Path) -> Result<(), String> {
         let path = path.canonicalize().map_err(|e| format!("Open {}: {e}", path.display()))?;
         if self.session_path.as_deref() == Some(&path) { return Ok(()); }
@@ -672,7 +689,15 @@ impl Runtime {
     pub(crate) fn action(&mut self,host:&mut crate::host::Host,save:bool)->Result<(),String> {
         #[cfg(target_os = "macos")]
         if host.world.is_some() {
-            if save { return self.flush(host); }
+            if save {
+                let path=match self.session_path.clone(){Some(path)=>path,None=>match choose(true)?{Some(path)=>path,None=>return Ok(())}};
+                let lease=if self.session_lock.is_none(){let mut name=std::ffi::OsString::from(".");name.push(path.file_name().ok_or("Invalid session path")?);name.push(".mirror.lock");Some(lock_file(&path.with_file_name(name),"Session")?)}else{None};
+                let revision=host.workstation.with(|s|{idle(s)?;atomic_write(&path,&capture(s)?)?;Ok(s.revision)})?;
+                host.world.as_ref().unwrap().remember_project(&path)?;
+                if let Some(lease)=lease{self.session_lock=Some(lease);}
+                self.session_path=Some(path);self.saved_revision=Some(revision);return Ok(());
+            }
+            if !self.confirm_quit(host)?{return Ok(());}
             let Some(path) = choose(false)? else { return Ok(()); };
             if host.system_enabled("EnvironmentAudioSystem") {
                 host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"stop"}))?;
@@ -848,6 +873,10 @@ pub(crate) fn apply_browser_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn fresh_session_is_detached_from_temporary_world_storage(){
+        let mut runtime=Runtime::default();runtime.checked=true;runtime.session_path=Some(std::env::temp_dir().join("scratch-session.wormwood"));runtime.saved_revision=Some(8);
+        runtime.detach_unsaved();assert!(runtime.selected_path().is_none());assert!(runtime.session_lock.is_none());assert_eq!(runtime.saved_revision,Some(8));assert!(runtime.checked);
+    }
     fn edit(s: &mut State, h: &str, mut v: Value) {
         v["document_revision"] = json!(s.revision);
         super::super::document::dispatch(s, h, &v).unwrap();
@@ -897,8 +926,10 @@ mod tests {
         edit(&mut s,"DrumRack",json!({"action":"steps","channel":0,"steps":128}));
         edit(&mut s,"DrumRack",json!({"action":"color","channel":0,"color":7}));
         edit(&mut s,"DrumRack",json!({"action":"place","channel":0,"id":"d","start_seconds":4.}));
+        edit(&mut s,"DrumRack",json!({"action":"sample_range","channel":0,"start_seconds":0.,"end_seconds":0.000125}));
         let saved=serde_json::to_value(capture(&s).unwrap()).unwrap();
         let t=restore(serde_json::from_value(saved.clone()).unwrap(),".").unwrap();
+        assert_eq!(t.drum_rack.channels[0].sample_end,Some(0.000125));
         assert_eq!(t.drum_rack.page,3);
         assert_eq!(t.drum_rack.channels[0].patterns,[5,0,0,128]);
         assert_eq!(t.drum_rack.channels[0].steps,128);
@@ -911,7 +942,11 @@ mod tests {
         legacy.as_object_mut().unwrap().remove("drum_instance_pages");
         legacy["drums"][0].as_object_mut().unwrap().remove("patterns");
         legacy["drums"][0].as_object_mut().unwrap().remove("color");
+        legacy["drums"][0].as_object_mut().unwrap().remove("sample_start");
+        legacy["drums"][0].as_object_mut().unwrap().remove("sample_end");
         let old=restore(serde_json::from_value(legacy).unwrap(),".").unwrap();
+        assert_eq!(old.drum_rack.channels[0].sample_start,0.);
+        assert_eq!(old.drum_rack.channels[0].sample_end,None);
         assert_eq!(old.drum_rack.page,0);
         assert_eq!(old.drum_rack.channels[0].patterns,[128,0,0,0]);
         let mut invalid=saved;invalid["drum_instance_pages"]["d"]=json!(4);
@@ -1310,4 +1345,18 @@ mod remote_native_fixture_tests {
   let mut broken:Value=serde_json::from_slice(&saved).unwrap();broken["clips"]["spiral"]["content"]["Cc3d"]["generator"]["speed_turns_per_second"]=json!(100000.);
   assert!(restore_mode(serde_json::from_value(broken).unwrap(),"",Some(PreservedPluginMode::OfflineDesktop)).is_err());
  }
+}
+
+#[cfg(test)]mod meter_track_project_tests{
+    use super::*;
+    #[test]fn meter_track_project_roundtrip_keeps_sample_span_and_signature(){
+        let mut s=State::default();
+        let mut edit=|hook,v:Value|{let mut v=v;v["document_revision"]=json!(s.revision);super::super::document::dispatch(&mut s,hook,&v).unwrap();};
+        edit("PutTrack",json!({"id":"m","kind":"meter","name":"Tempo ruler"}));
+        edit("PutClip",json!({"id":"r","track":"m","kind":"meter","start_seconds":0.25,"duration_seconds":381237./48000.,"meter":{"numerator":7,"denominator":8}}));
+        let before=s.clips["r"].snapshot();let captured=capture(&s).unwrap();
+        let restored=restore(serde_json::from_slice(&serde_json::to_vec(&captured).unwrap()).unwrap(),".").unwrap();
+        assert_eq!(restored.tracks["m"].kind,"meter");assert_eq!(restored.clips["r"].snapshot(),before);
+        assert!(restored.plugins.status()["inserts"].as_array().unwrap().is_empty());
+    }
 }

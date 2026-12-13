@@ -89,13 +89,14 @@ fn scalar(value: &Value) -> Result<f32, String> {
 struct Inputs {
     physical: Vec<Vec<f32>>,
     virtual_mic: Option<Vec<f32>>,
+    desktop: Option<Vec<Vec<f32>>>,
 }
 impl Inputs {
     fn parse(v: &Value, frames: usize) -> Result<Self, String> {
         if frames == 0 && v.is_null() {
             return Ok(Self {
                 physical: vec![],
-                virtual_mic: None,
+                virtual_mic: None,desktop:None,
             });
         }
         let channel = |v: &Value| {
@@ -118,12 +119,14 @@ impl Inputs {
             .filter(|v| !v.is_null())
             .map(channel)
             .transpose()?;
+        let desktop=v.get("desktop_audio").filter(|v|!v.is_null()).map(|v|{let a=v.as_array().filter(|a|a.len()==2).ok_or("desktop audio requires stereo")?;a.iter().map(channel).collect::<Result<Vec<_>,String>>()}).transpose()?;
         Ok(Self {
-            physical,
+            desktop,physical,
             virtual_mic,
         })
     }
     fn select(&self, io: TrackIo, frames: usize) -> Option<(usize, Arc<[f32]>)> {
+        if io.desktop_audio {return self.desktop.as_ref().map(|d|(2,(0..frames).flat_map(|i|[d[0][i],d[1][i]]).collect::<Vec<_>>().into()));}
         if io.use_virtual_input {
             return self
                 .virtual_mic
@@ -419,7 +422,7 @@ fn insert(
             } else {
                 old.id.clone()
             };
-            let right = Clip { mida_source:None, loop_range:None, output:String::new(),lane:0., gain:old.gain, fade_in:0., fade_out:0.,
+            let right = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0., gain:old.gain, fade_in:0., fade_out:0.,
                 id: id.clone(),
                 track: old.track,
                 start: b,
@@ -481,7 +484,7 @@ fn commit(document: &mut Document, next: &mut State) -> Result<Vec<String>, Stri
             };
             let id=loop{let id=format!("record-clip-{next_clip_id}");next_clip_id+=1;if !used_clip_ids.contains(&id){break id;}};
             used_clip_ids.insert(id.clone());
-            let clip = Clip { mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
+            let clip = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
                 id: id.clone(),
                 track: take.track.clone(),
                 start: at as f64 / next.rate as f64,
@@ -674,6 +677,16 @@ mod tests {
         );
     }
     #[test]
+    fn desktop_audio_records_stereo_without_substituting_physical_input() {
+        let mut d=doc();d.tracks.get_mut("a").unwrap().io.desktop_audio=true;
+        let r=capture(&mut d,&block(0,0,&[9.,9.])).unwrap();
+        assert_eq!(r["unavailable_inputs"],json!(["a"]));stop(&mut d,2);assert!(d.clips.is_empty());
+        let mut b=block(2,2,&[9.,9.]);b["live_inputs"]["desktop_audio"]=json!([[0.2,0.3],[-0.4,-0.5]]);
+        capture(&mut d,&b).unwrap();stop(&mut d,4);
+        assert_eq!(rendered_source(&d,d.clips.values().next().unwrap()),[0.2,-0.4,0.3,-0.5]);
+        b["live_inputs"]["desktop_audio"]=json!([[1.],[2.]]);assert!(capture(&mut d,&b).is_err());
+    }
+    #[test]
     fn recording_replaces_overlap_and_preserves_right_source_offset() {
         let mut d = doc();
         d.sources.insert(
@@ -684,7 +697,7 @@ mod tests {
                 samples: vec![9.; 8].into(),
             },
         );
-        let old = Clip { mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
+        let old = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
             id: "old".into(),
             track: "a".into(),
             start: 0.,

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build independent Mirror stock DSP modules, or stage their linked mobile manifests."""
+from contextlib import contextmanager
 import argparse
 from pathlib import Path
 import json
@@ -12,7 +13,59 @@ SOURCE = ROOT / "Modding/StockEffects"
 PACKAGES = ["RealTape", "Starried", "Hyacinth", "ColorDistortion", "VinylSim"]
 
 
+@contextmanager
+def processor_sources():
+    # Published Mirror checkouts can build their bundled stock snapshots.
+    # In the authoring workspace, always compile the DSP from In the Box.
+    canonical = ROOT.parent / "InTheBox/modules"
+    if not canonical.is_dir():
+        yield SOURCE
+        return
+    paths = {"starried-dsp": "starried-dsp", "realtape-dsp": "realtape-dsp",
+             "vinyl-dsp": "vinyl-dsp", "ifs-dsp": "ultra/ifs-dsp",
+             "hyacinth-dsp": "hyacinth/crates/hyacinth-dsp"}
+    with tempfile.TemporaryDirectory(prefix="mirror-stock-build-") as temp:
+        folder = Path(temp) / "StockEffects"
+        (folder / "cores").mkdir(parents=True)
+        (folder.parent / "API").symlink_to(ROOT / "Modding/API")
+        for name in ["Cargo.toml", "Cargo.lock"]:
+            shutil.copy2(SOURCE / name, folder / name)
+        for name in ["src", "api"]:
+            (folder / name).symlink_to(SOURCE / name)
+        for core in (SOURCE / "cores").iterdir():
+            dest = folder / "cores" / core.name
+            dest.mkdir()
+            source = canonical / paths[core.name] if core.name in paths else core
+            manifest = (source / "Cargo.toml").read_text()
+            if core.name == "ifs-dsp":
+                manifest = manifest.replace('name = "ultra-ifs-dsp"', 'name = "ifs-dsp"')
+            (dest / "Cargo.toml").write_text(manifest)
+            for item in source.iterdir():
+                if item.name not in ("Cargo.toml", "Cargo.lock", "target", ".git"):
+                    (dest / item.name).symlink_to(item)
+        subprocess.run(["cargo", "metadata", "--offline", "--format-version", "1"], cwd=folder, stdout=subprocess.DEVNULL, check=True)
+        yield folder
+
+
 def stage(destination, mobile=False):
+    if mobile:
+        return stage_packages(destination, True, SOURCE)
+    with processor_sources() as sources:
+        stage_packages(destination, False, sources)
+    distribution = ROOT.parent / "InTheBox/dist/Mirror Mod Packages"
+    for package_id in ("in-the-box", "real-summer"):
+        source = distribution / package_id
+        if source.is_dir():
+            manifest = json.loads((source / "mod.json").read_text())
+            if manifest["id"] != package_id or manifest["kind"] != "mirror-stock":
+                raise ValueError(f"Invalid stock package {source}")
+            subprocess.run(["codesign", "--verify", source / "lib/stock.dylib"], check=True)
+            target = destination / package_id
+            target.mkdir(exist_ok=True, parents=True)
+            subprocess.run(["cp", "-cR", str(source) + "/.", target], check=True)
+
+
+def stage_packages(destination, mobile, sources):
     for folder in PACKAGES:
         source = ROOT / "Mods" / folder
         manifest = json.loads((source / "mod.json").read_text())
@@ -21,7 +74,7 @@ def stage(destination, mobile=False):
         package.mkdir(parents=True, exist_ok=True)
         if not mobile:
             build = ROOT / "target/stock-effects"
-            subprocess.run(["cargo", "build", "--manifest-path", str(SOURCE / "Cargo.toml"),
+            subprocess.run(["cargo", "build", "--manifest-path", str(sources / "Cargo.toml"),
                             "--offline", "--locked", "--release", "--target-dir", str(build),
                             "--no-default-features","--features", package_id], check=True)
             lib = package / "lib"

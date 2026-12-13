@@ -248,11 +248,12 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         if custom && (style_path.is_some()||crate::workstation::user_style::selected()?.is_some()){return Err("select either a custom theme or a custom model style".into());}
         if (custom||theme.needs_2d()) && std::env::var("WORMWOOD_WORKSTATION_REFERENCE_OPTICS").as_deref()==Ok("1"){return Err("the selected theme requires the production WebGPU compositor, including its classic track handles".into());}
     }
-    if let [flag,backend]=args && flag=="--title" {
+    if let [flag,backend]=args && matches!(flag.as_str(),"--title"|"--new-session") {
         if !matches!(backend.as_str(),"WebGPU"|"OpenGL"|"Vulkan"){return Err("Unknown graphics API".into());}
         let output=std::env::var_os("WORMWOOD_OUTPUT_ROOT").map(std::path::PathBuf::from).unwrap_or_else(||root.join("output"));
         let mut host=Host::load_paths(&root,&output)?;host.startup()?;
-        let Some(world)=host.choose_title_world(backend)? else{return Ok(());};
+        let scratch=if flag=="--new-session"{Some(crate::worlds::TemporaryWorld::new()?)}else{None};
+        let world=if let Some(scratch)=&scratch {scratch.launch()}else{let Some(world)=host.choose_title_world(backend)? else{return Ok(());};world};
         let _lease=if world.daw_only{None}else{Some(crate::workstation::project::lock_file(&world.world_dir.join(".world.lock"),"World")?)};
         let daw_only=world.daw_only;
         crate::base_system::layer_five::audio_workstation_system::enter_world(&mut host,world)?;

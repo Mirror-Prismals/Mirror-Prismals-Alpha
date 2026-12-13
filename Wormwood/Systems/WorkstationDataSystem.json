@@ -223,6 +223,9 @@
     },
     "ProjectOpen": {
       "calls": []
+    },
+    "EditClip": {
+      "calls": []
     }
   },
   "init_steps": [],
@@ -299,7 +302,8 @@
     "RemoveTrack",
     "MixPreview",
     "ProjectSave",
-    "ProjectOpen"
+    "ProjectOpen",
+    "EditClip"
   ],
   "intent": {
     "schema_version": 1,
@@ -627,7 +631,7 @@
       },
       {
         "id": "source_bound_spectral_repair",
-        "description": "Apply ordered source-frame spectral attenuation masks nondestructively on the control thread. Playback, frozen export and spectral preview use the same derived PCM. Undo removes the last mask and Clear restores original source PCM. Original waveform remains visible on the waveform page. ClipEditorPreview accepts an optional normalized wave_view interval and 1..2048 columns; it returns exact visible-source mono and signed stereo min/max ranges plus the interval. Full-clip requests retain their default scope. Waveform analysis runs only on the serialized control side and does not mutate document revision. Author revision November 13, 2026: ClipEditorPreview can additionally return fft_waveform (up to 512 signed stereo min/max plus RGB/frequency columns) over its requested source interval. Color uses a source-aligned 256-frame FFT and the default Cardinal logarithmic 20–1200 Hz palette. Overview columns choose their strongest block rather than inventing or averaging hues. PCM-to-RGB preview is a separate display experiment: quantize normalized signed source samples to signed 24-bit PCM, then expose their raw two-complement bits. Independent stereo channels retain their own strongest signed sample per visible column; single-sample columns use the exact sample. No FFT or weighting controls these colors. Latest author refinement: preserve literal close-up colors and progressively average the RGB bytes per column as zoom decreases, with decoded-color interpolation in the wide-view shader. Cache immutable source summaries across views instead of rescanning full audio. Author-approved November 13 visual trial: default Cardinal uses a 1024-frame Hann-windowed interpolated peak, centered on each 256-frame summary block, with a continuous 40–16000 Hz warm-to-green palette. WORMWOOD_WAVEFORM_LEGACY_COLOR=1 retains the original estimator/palette. Playback-stutter correction: timeline requests set defer_analysis:true; cold immutable-source FFT and amplitude summaries are computed by one utility-priority worker with one queued job. Requests return waveform_pending:true until ready, without waiting on full-source analysis or changing document state. Ready previews preserve the detailed trial colors and signed extrema. Existing synchronous preview calls remain explicit alternatives.",
+        "description": "Apply ordered source-frame spectral attenuation masks nondestructively on the control thread. Playback, frozen export and spectral preview use the same derived PCM. Undo removes the last mask and Clear restores original source PCM. Original waveform remains visible on the waveform page. ClipEditorPreview also accepts an explicit pad_track target for read-only full-source waveform analysis without a timeline clip; pad targets reject warp/spectral editing. ClipEditorPreview accepts an optional normalized wave_view interval and 1..2048 columns; it returns exact visible-source mono and signed stereo min/max ranges plus the interval. Full-clip requests retain their default scope. Waveform analysis runs only on the serialized control side and does not mutate document revision. Author revision November 13, 2026: ClipEditorPreview can additionally return fft_waveform (up to 512 signed stereo min/max plus RGB/frequency columns) over its requested source interval. Color uses a source-aligned 256-frame FFT and the default Cardinal logarithmic 20–1200 Hz palette. Overview columns choose their strongest block rather than inventing or averaging hues. PCM-to-RGB preview is a separate display experiment: quantize normalized signed source samples to signed 24-bit PCM, then expose their raw two-complement bits. Independent stereo channels retain their own strongest signed sample per visible column; single-sample columns use the exact sample. No FFT or weighting controls these colors. Latest author refinement: preserve literal close-up colors and progressively average the RGB bytes per column as zoom decreases, with decoded-color interpolation in the wide-view shader. Cache immutable source summaries across views instead of rescanning full audio. Author-approved November 13 visual trial: default Cardinal uses a 1024-frame Hann-windowed interpolated peak, centered on each 256-frame summary block, with a continuous 40–16000 Hz warm-to-green palette. WORMWOOD_WAVEFORM_LEGACY_COLOR=1 retains the original estimator/palette. Playback-stutter correction: timeline requests set defer_analysis:true; cold immutable-source FFT and amplitude summaries are computed by one utility-priority worker with one queued job. Requests return waveform_pending:true until ready, without waiting on full-source analysis or changing document state. Ready previews preserve the detailed trial colors and signed extrema. Existing synchronous preview calls remain explicit alternatives.",
         "retention": "experimental",
         "selection": "Explicit WorkstationDataSystem clip editor operations. No callback FFT or file writes.",
         "implements": [
@@ -836,7 +840,7 @@
         "id": "atomic_retrospective_insert",
         "description": "Stage bounded audio chunks without exposing partial sources, then atomically insert captured audio with original overlap trimming or timestamped MIDI. A revision-guarded retrospective undo/redo journal restores content snapshots.",
         "retention": "experimental",
-        "selection": "Explicit recall or loopback copy from original bottom controls; recording blocks recall.",
+        "selection": "Capture-history range/all recall stages mono PCM at the playhead with preserve_existing enabled, rejecting overlap rather than punching clips. Legacy explicit calls retain overlap-trimming semantics. Recording blocks recall. Upload duration supports up to twenty minutes, bounded by two GiB of decoded recall values.",
         "implements": [
           "BeginRetrospectiveAudio",
           "AppendRetrospectiveAudio",
@@ -849,7 +853,9 @@
         "sources": [
           "Workstation/RetrospectiveInsert.rs",
           "Workstation/RetrospectiveBuffer.rs",
-          "Workstation/RetrospectiveRuntime.rs"
+          "Workstation/RetrospectiveRuntime.rs",
+          "Workstation/CaptureListeners.rs",
+          "Workstation/CaptureHistoryIntegrationTests.rs"
         ],
         "checks": [
           {
@@ -862,7 +868,7 @@
       },
       {
         "id": "cardinal_drum_rack",
-        "description": "Own up to sixteen sample-backed MIDI pads, each with four saved sixteen-sixteenth-step patterns at MIDI 48 and half-step gates. The current pattern page supplies preview and new placed clips; existing linked clips retain their originating page and only that page's edits update them. Manual edits to a placed pattern detach its rack link so later pattern changes cannot overwrite those edits; Undo restores the association. Preserve elapsed placement, per-pad color, volume/mute and normal track gain, solo and LSFFR routes. Direct pad triggers retrigger a bounded one-shot voice per channel on the producer, do not edit the project or Undo history, and may sound while stopped or playing. Preserve stereo and resample on the producer. Freeze samples and exclude live triggers and rack preview from export. Migrate old single-pattern racks into page A. Reject stale or invalid edits atomically. WAV loading and all preparation remain outside real-time callbacks.",
+        "description": "Own up to sixteen sample-backed MIDI pads, each with four saved sixteen-sixteenth-step patterns at MIDI 48 and half-step gates. The current pattern page supplies preview and new placed clips; existing linked clips retain their originating page and only that page's edits update them. Manual edits to a placed pattern detach its rack link so later pattern changes cannot overwrite those edits; Undo restores the association. Preserve elapsed placement, per-pad color, volume/mute and normal track gain, solo and LSFFR routes. Launcher and sequence hits share one audible monophonic sample voice per channel: a click cuts the prior tail, the next sequence onset cuts the click, and simultaneous events never sum. Launcher clicks use the same unit velocity as programmed steps. Each pad persists sample_start seconds and optional sample_end seconds; sample_range validates a nonempty frame range against its source, and all preview/live/timeline/export rendering applies the same nondestructive region. Legacy pads default to the entire source. Direct pad triggers retrigger a bounded one-shot voice per channel on the producer, do not edit the project or Undo history, and may sound while stopped or playing. Preserve stereo and resample on the producer. Freeze samples and exclude live triggers and rack preview from export. Migrate old single-pattern racks into page A. Reject stale or invalid edits atomically. Pad WAV imports use the full-song loader and shared 67,108,864-value (256 MiB decoded) document budget, without the old 8 MiB file or 16,777,216-value sampler-only ceilings. WAV loading and all preparation remain outside real-time callbacks.",
         "retention": "experimental",
         "selection": "The shared rack is controlled through the docked Pads/Steps page and revision-checked DrumRack commands. No channels or playback are created automatically. Pages, colors and pattern-to-clip associations persist with the project; trigger requests and voice tails are transient.",
         "implements": [
@@ -883,7 +889,7 @@
             "id": "port_behavior",
             "kind": "behavior",
             "expectation": "Sixteen pads reflow without changing identities; sampler hits remain transient; four pages, per-pad settings and linked clips survive Undo and project round trips. Baked pad images and hit rectangles agree; layout reflow or lost focus cannot continue an old paint gesture.",
-            "procedure": "Run the focused drum_rack, drum_pad and drum_pages_round_trip tests, the no-live-optics shader check, platform parity check and canonical Build.command. Inspect intent. Separately verify native pad appearance, loaded-sample listening, rapid pad triggering, resize interaction and linked-pattern dragging in Mirror; code and compilation do not establish those physical results."
+            "procedure": "Run the focused drum_rack (including the three-minute stereo song import, tail playback and atomic shared-budget rejection), drum_pad and drum_pages_round_trip tests, the no-live-optics shader check, platform parity check and canonical Build.command. Inspect intent. Separately verify native pad appearance, loaded-sample listening, rapid pad triggering, resize interaction and linked-pattern dragging in Mirror; code and compilation do not establish those physical results."
           }
         ]
       },
@@ -915,7 +921,7 @@
         "id": "audio_clip_gain_split_trim",
         "retention": "experimental",
         "description": "Audio clips retain independent linear gain, shared source PCM and revision-checked split/trim edits. Gain is applied with fades before track effects and routing in playback and frozen export.",
-        "selection": "SetClipGain accepts gain 0..16 (unity default); SplitClip accepts an interior absolute time; TrimAudioClip accepts a nonempty normalized source selection. Main clip splits retain spectral treatments, reject enabled warp and splits inside fade ramps. Trimming rejects enabled warp. TrimClip applies a normalized range to audio, MIDI or CC from either timeline edge with content Undo. MIDI notes retain absolute timing within the retained range; CC boundaries retain evaluated values. Author revision November 14: SetClipLoop persists an optional source-relative loop range. TrimClip may extend the right edge beyond one source span when looping is enabled; playback repeats that range in track and trackless routing. Loop edits are undoable. Source-loop and warp modes are mutually exclusive. Source start trims and splits require disabling loop mode. ReverseAudioClip reverses complete interleaved frames within the clip source span (the loop region for looped clips), preserves timing/gain/fades and other clips, bakes existing spectral masks into a private immutable source, and supports content Undo and project persistence. Enabled warp must be disabled first. Repeating Reverse reverses the current region again.",
+        "selection": "SetClipGain accepts gain 0..16 (unity default); SplitClip accepts an interior absolute time; TrimAudioClip accepts a nonempty normalized source selection. Main clip splits retain spectral treatments, reject enabled warp and splits inside fade ramps. Trimming rejects enabled warp. TrimClip applies a normalized range to audio, MIDI or CC from either timeline edge with content Undo. MIDI notes retain absolute timing within the retained range; CC boundaries retain evaluated values. Author revision November 14: SetClipLoop persists an optional source-relative loop range. TrimClip may extend the right edge beyond one source span when looping is enabled; playback repeats that range in track and trackless routing. Loop edits are undoable. Source-loop and warp modes are mutually exclusive. Source start trims and splits require disabling loop mode. ReverseAudioClip reverses complete interleaved frames within the clip source span (the loop region for looped clips), preserves timing/gain/fades and other clips, bakes existing spectral masks into a private immutable source, and supports content Undo and project persistence. Enabled warp must be disabled first. Repeating Reverse reverses the current region again. Author revision December 8, 2026: clip_content_windows supersedes destructive MIDI trimming, MIDI extension blocking, warp/loop mutual exclusion, and the former warp-resize prohibition. Stored source content and source loop are distinct from visible duration.",
         "implements": [
           "SetClipGain",
           "ReverseAudioClip",
@@ -1274,6 +1280,67 @@
             "procedure": "Build the canonical app, then manually create a Mida track and exercise source edits, playback, undo and project reopen. Behavioral review remains pending."
           }
         ]
+      },
+      {
+        "id": "meter_track_wall_clock_rulers",
+        "description": "Meter tracks describe local musical ruler intervals on the pre-varispeed seconds timeline without becoming a global transport clock.",
+        "retention": "experimental",
+        "selection": "Author requested resizable BPM/time-signature ruler clips derived from consistent pre-varispeed playback duration. Author revision December 8, 2026: clip_content_windows supersedes destructive MIDI trimming, MIDI extension blocking, warp/loop mutual exclusion, and the former warp-resize prohibition. Stored source content and source loop are distinct from visible duration.",
+        "implements": [
+          "PutTrack",
+          "PutClip",
+          "TrimClip",
+          "MoveClip",
+          "Snapshot"
+        ],
+        "sources": [
+          "Workstation/MeterTrack.rs",
+          "Workstation/Document.rs",
+          "Workstation/Arrangement.rs",
+          "Workstation/Project.rs",
+          "Workstation/Browser.rs",
+          "Render/WorkstationControls.m",
+          "Workstation/PluginBrowser.rs"
+        ],
+        "checks": [
+          {
+            "id": "sample_span_ruler",
+            "kind": "behavior",
+            "expectation": "A ruler stores a sample span, computes full-precision BPM with powers-of-two pulse normalization for long intervals, draws independently rounded beat positions, and preserves time signature and edits across session save/restore and undo. Varispeed does not change the ruler. It creates no audio or export stem.",
+            "procedure": "Run meter_track tests covering the active left browser Core/All/search rows and click route, sample rounding, octave normalization, resize/undo, varispeed independence, project roundtrip and actual arrangement gestures. Run parity checks and normal Build.command. Native visual interaction remains a separate author check."
+          }
+        ]
+      },
+      {
+        "id": "clip_content_windows",
+        "description": "Stored MIDI/audio content, visible duration and repetition are independent. Retire destructive MIDI edge trimming and the requirement to enable loop merely to extend MIDI or reveal more recorded audio.",
+        "selection": "Normal timeline edges resize without changing speed. Option/Alt-drag the right edge explicitly stretches audio through the existing pitch-preserving warp DSP, or changes MIDI timing. Command/Control+Option/Alt-drag adjusts source start inside fixed boundaries. Option/Alt-right-click a clip offers editor, loop toggle, duplicate, source start and half/double stretch. Source-start menu increments are 1 ms, 10 ms, 100 ms or one second. MIDI loops and warped audio loops repeat within the visible span; content outside a MIDI window remains available. Main-timeline duplication preserves source sharing, MIDI metadata, spectral treatment and warp. CC/meter resizing retains its existing semantics. Splitting enabled loops retains its existing explicit restriction.",
+        "implements": [
+          "EditClip",
+          "TrimClip",
+          "SetClipLoop"
+        ],
+        "sources": [
+          "Workstation/ClipEditing.rs",
+          "Workstation/Document.rs",
+          "Workstation/Playback.rs",
+          "Workstation/PluginRender.rs",
+          "Workstation/DrumRack.rs",
+          "Workstation/PianoRoll.rs",
+          "Workstation/WarpTreatment.rs",
+          "Workstation/Project.rs",
+          "Workstation/Arrangement.rs",
+          "BaseSystem/LayerFive/AudioWorkstationSystem.rs"
+        ],
+        "checks": [
+          {
+            "id": "clip_windows_playback_and_persistence",
+            "kind": "behavior",
+            "expectation": "Window edits preserve PCM and hidden MIDI, repeat source events consistently for builtin/hosted instruments and sampler pads, keep explicit stretching separate from revealing source, reject out-of-range edits without mutation, preserve project metadata and support one content undo per edit. Clip artwork and optical caches remain unchanged.",
+            "procedure": "Run clip_editing tests, timeline clip gesture tests, source-loop playback tests, project/piano-roll preservation tests, intent inspection, platform parity and Build.command. Native drag feel and listening remain separate."
+          }
+        ],
+        "retention": "supported"
       }
     ]
   }

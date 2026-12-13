@@ -309,6 +309,10 @@
         "Title": {
           "input": "Unit",
           "output": "GeometryData"
+        },
+        "SaveWorld": {
+          "input": "Unit",
+          "output": "GeometryData"
         }
       }
     },
@@ -1482,6 +1486,10 @@
         "SetClipRouting": {
           "input": "WorkstationData",
           "output": "WorkstationData"
+        },
+        "EditClip": {
+          "input": "WorkstationData",
+          "output": "WorkstationData"
         }
       }
     },
@@ -1576,6 +1584,10 @@
         "SleepHost": {
           "input": "Unit",
           "output": "WorkstationData"
+        },
+        "ConfirmQuit": {
+          "input": "Unit",
+          "output": "GeometryData"
         }
       }
     },

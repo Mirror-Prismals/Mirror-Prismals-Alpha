@@ -191,6 +191,13 @@ fn classification(value: &Value, name: &str, duration: f32) -> (usize, f32) {
     (best, (0.52 + (scores[best] - second) * 0.09).clamp(0.52, 0.96))
 }
 
+impl Frame {
+    pub(crate) fn revealed_rect(&self)->[f32;4] {
+        let [x,y,w,h]=self.clip;
+        let [dx,dy]=self.offset;
+        [x+dx.max(0.),y+dy.max(0.),(w-dx.abs()).max(0.),(h-dy.abs()).max(0.)]
+    }
+}
 impl State {
     pub(crate) fn open(&mut self, direction: u8) { self.target = true; self.direction = direction.min(3); }
     pub(crate) fn close(&mut self) { self.target = false; self.dragging = false; self.menu = None; self.audition_path = None; }
@@ -198,6 +205,10 @@ impl State {
     pub(crate) fn active(&self) -> bool { self.target || self.progress > 0.001 }
     pub(crate) fn target_active(&self) -> bool { self.target }
     pub(crate) fn reset_camera(&mut self) { self.yaw = -0.15; self.pitch = 0.68; self.zoom = 11.5; }
+    pub(crate) fn section_layout(&mut self, [width,height]:[f64;2]) {
+        let sidebar=(width*0.23).min(320.);
+        self.set_layout([0.,0.,width,height],Some([0.,0.,sidebar,height]));
+    }
     pub(crate) fn set_layout(&mut self, canvas: [f64; 4], sidebar: Option<[f64; 4]>) {
         self.canvas = valid_rect(canvas);
         self.sidebar = sidebar.and_then(valid_rect);

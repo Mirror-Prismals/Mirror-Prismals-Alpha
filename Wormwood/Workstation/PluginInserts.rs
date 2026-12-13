@@ -135,13 +135,13 @@ impl Layout {
     pub(crate) fn chain_slot(&self, inserts: &[Value], index: usize, scroll: f64) -> Slot {
         if self.vertical{
             let mut y=self.top+scroll;
-            for p in inserts.iter().take(index){y+=if p["stock"]==true||super::color_distortion::is_inline(p){132.*self.scale+20.}else{self.size+24.};}
-            let wide=inserts.get(index).is_some_and(|p|p["stock"]==true||super::color_distortion::is_inline(p));
+            for p in inserts.iter().take(index){y+=if inline_stock(p)||super::color_distortion::is_inline(p){132.*self.scale+20.}else{self.size+24.};}
+            let wide=inserts.get(index).is_some_and(|p|inline_stock(p)||super::color_distortion::is_inline(p));
             return Slot{rect:[self.viewport[0],y,if wide{self.viewport[2]}else{self.size},if wide{132.*self.scale}else{self.size}],index};
         }
         let mut x = self.viewport[0] - self.footprint[0] * self.size + scroll;
         for p in inserts.iter().take(index) {
-            x += if p["stock"] == true {
+            x += if inline_stock(p) {
                 230. * self.scale + 20. * self.scale
             } else if super::color_distortion::is_inline(p) {
                 360. * self.scale + 20. * self.scale
@@ -149,7 +149,7 @@ impl Layout {
                 self.stride
             };
         }
-        let stock = inserts.get(index).is_some_and(|p| p["stock"] == true);
+        let stock = inserts.get(index).is_some_and(|p| inline_stock(p));
         let inline=inserts.get(index).is_some_and(super::color_distortion::is_inline);
         let width = if stock { 230. * self.scale } else if inline {360.*self.scale} else { self.size };
         let height = if stock { 132. * self.scale } else if inline {132.*self.scale} else { self.size };
@@ -164,7 +164,7 @@ impl Layout {
         };
         let r = self.chain_slot(inserts, last, 0.).rect;
         if self.vertical{return (self.viewport[1]+self.viewport[3]-r[1]-r[3]-12.).min(0.);}
-        let overhang = if inserts[last]["stock"] == true || super::color_distortion::is_inline(&inserts[last]) {
+        let overhang = if inline_stock(&inserts[last]) || super::color_distortion::is_inline(&inserts[last]) {
             0.
         } else {
             self.size * (self.footprint[2] - 1.)
@@ -179,7 +179,7 @@ impl Layout {
         (0..inserts.len())
             .map(|i| self.chain_slot(inserts, i, scroll))
             .filter(|s| {
-                let stock = inserts[s.index]["stock"] == true || super::color_distortion::is_inline(&inserts[s.index]);
+                let stock = inline_stock(&inserts[s.index]) || super::color_distortion::is_inline(&inserts[s.index]);
                 if self.vertical{return s.rect[1]+s.rect[3]>self.viewport[1]&&s.rect[1]<self.viewport[1]+self.viewport[3];}
                 s.rect[0]
                     + if stock {
@@ -640,13 +640,13 @@ impl Ui {
         }
         if motion.fullscreen[1] >= 0.5 && moving.is_none() {
             let chosen=self.selected_insert.and_then(|id|inserts.iter().find(|p|p["id"].as_u64()==Some(id)))
-                .filter(|p|p["stock"]==true||super::color_distortion::is_inline(p))
-                .or_else(||inserts.iter().find(|p|p["stock"]==true||super::color_distortion::is_inline(p)));
+                .filter(|p|inline_stock(p)||super::color_distortion::is_inline(p))
+                .or_else(||inserts.iter().find(|p|inline_stock(p)||super::color_distortion::is_inline(p)));
             if let Some(insert)=chosen {
                 let pad=12.*view.ui_scale();
                 let mut r=[main.viewport[0]+pad,main.panel[1]+48.*view.ui_scale(),
                     (main.viewport[2]-2.*pad).max(1.),(main.panel[3]-76.*view.ui_scale()).max(1.)];
-                if insert["stock"]==true && !super::color_distortion::is_inline(insert) {
+                if inline_stock(insert) && !super::color_distortion::is_inline(insert) {
                     // Reserve the authored EQ buttons above and hint below.
                     let scale=(r[2]/230.).min(r[3]/192.);let width=230.*scale;let height=132.*scale;
                     r=[r[0]+(r[2]-width)*0.5,r[1]+(r[3]-192.*scale)*0.5+36.*scale,width,height];
@@ -721,7 +721,7 @@ impl Ui {
                     }
                 }
             }
-            if let Some(insert) = inserts.iter().find(|p| p["id"] == id && p["stock"] == true && !super::color_distortion::is_inline(p) && p["available"]!=false) {
+            if let Some(insert) = inserts.iter().find(|p| p["id"] == id && inline_stock(p) && !super::color_distortion::is_inline(p) && p["available"]!=false) {
                 let r: [f64; 4] = serde_json::from_value(
                     self.rendered.iter().find(|s| s["id"] == id).unwrap()["rect"].clone(),
                 )
@@ -754,6 +754,9 @@ impl Ui {
                             self.balance_pan_drag=Some(id);target=None;
                         }
                     }
+                } else if insert["plugin_id"]=="VuMeter" {
+                    // Read-only meter; only the shared bypass/remove controls act.
+                    target=None;
                 } else if insert["plugin_id"]=="Tuner" {
                     if (left&&!self.previous_left)||(right&&!self.previous_right) {
                         let backwards=right;
@@ -852,7 +855,7 @@ impl Ui {
                     match press.target {
                         Target::Insert(id) => {
                             if press.was_selected
-                                && inserts.iter().any(|p| p["id"] == id && p["stock"] != true && !super::color_distortion::is_inline(p))
+                                && inserts.iter().any(|p| p["id"] == id && !inline_stock(p) && !super::color_distortion::is_inline(p))
                             {
                                 action = Some(json!({"op":"toggle_editor","id":id}));
                             }
@@ -996,9 +999,9 @@ impl Ui {
                     if groups[index][key].is_null(){groups[index][key]=json!([]);}
                     groups[index][key].as_array_mut().unwrap().extend(surface[key].as_array().unwrap().iter().cloned());
                 }
-            } else if insert["stock"] == true {
+            } else if inline_stock(insert) {
                 let scale=if slot["full"]==true{r[2]/230.}else{view.ui_scale()};
-                let mut graph = if insert["plugin_id"]=="Sidechain"{super::stock_sidechain::presentation(insert,r,scale,&self.sidechain_names)}else if insert["plugin_id"]=="BalancePan"{super::stock_balance_pan::presentation(insert,r,scale)}else if insert["plugin_id"]=="Tuner"{super::stock_tuner::presentation(insert,r,scale)}else{super::stock_eq::presentation(insert,r,scale)};
+                let mut graph = if insert["plugin_id"]=="VuMeter"{super::stock_vu_meter::presentation(insert,r,scale)}else if insert["plugin_id"]=="Sidechain"{super::stock_sidechain::presentation(insert,r,scale,&self.sidechain_names)}else if insert["plugin_id"]=="BalancePan"{super::stock_balance_pan::presentation(insert,r,scale)}else if insert["plugin_id"]=="Tuner"{super::stock_tuner::presentation(insert,r,scale)}else{super::stock_eq::presentation(insert,r,scale)};
                 graph["selected"] = json!(insert["id"].as_u64() == self.selected_insert);
                 groups[index]["graphs"].as_array_mut().unwrap().push(graph);
             } else {
@@ -1342,4 +1345,8 @@ mod inline_full_view_tests {
    assert_ne!(ui.rendered[0]["full"],true);assert!((ui.rendered[0]["rect"][2].as_f64().unwrap()-compact).abs()<0.1);
   }
  }
+}
+
+pub(super) fn inline_stock(insert: &serde_json::Value) -> bool {
+    insert["stock"] == true && insert["native_editor"] != true
 }

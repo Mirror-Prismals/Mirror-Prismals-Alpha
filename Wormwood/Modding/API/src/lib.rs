@@ -33,6 +33,7 @@ pub struct Api {
 unsafe impl Sync for Api {}
 pub type Entry=unsafe extern "C" fn()->*const Api;
 
+#[cfg(feature="projection")]
 pub mod projection;
 
 /// Current scalar world-query contracts. All arrays contain four doubles.

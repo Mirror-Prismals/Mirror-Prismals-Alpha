@@ -62,7 +62,7 @@ fn cached(source:&Source)->Arc<Pyramid>{
 pub(super) fn analyze(source:&Source,first:usize,last:usize,columns:usize)->Value {analyze_preview(source,first,last,columns).0}
 pub(super) fn analyze_preview(source:&Source,first:usize,last:usize,columns:usize)->(Value,Vec<[f32;2]>) {
  let frames=source.samples.len()/source.channels;let first=first.min(frames);let last=last.min(frames).max(first);
- let count=last-first;let columns=columns.clamp(1,512);let mut rows=Vec::with_capacity(columns);let mut mono=Vec::with_capacity(columns);let pyramid=cached(source);
+ let count=last-first;let columns=columns.clamp(1,2048);let mut rows=Vec::with_capacity(columns);let mut mono=Vec::with_capacity(columns);let pyramid=cached(source);
  for x in 0..columns{
   let begin=first+x*count/columns;let end=(first+(x+1)*count/columns).max(begin+1).min(last);let s=pyramid.range(source,begin,end);
   let mut code=[0f32;2];let blend=((s.count.max(1)as f64).log2()-3.).clamp(0.,3.)/3.;
@@ -71,7 +71,7 @@ pub(super) fn analyze_preview(source:&Source,first:usize,last:usize,columns:usiz
   let limits=if s.count==0{[0.;4]}else{s.limits};rows.push([limits[0],limits[1],limits[2],limits[3],code[0],code[1],s.peak[0],s.peak[1]]);
  }(json!(rows),mono)
 }
-pub(super) fn smooth(first:usize,last:usize,columns:usize)->bool{last.saturating_sub(first)>columns.clamp(1,512)*8}
+pub(super) fn smooth(first:usize,last:usize,columns:usize)->bool{last.saturating_sub(first)>columns.clamp(1,2048)*8}
 #[cfg(test)] mod tests{
  use super::*;
  #[test] fn pcm24_rgb_byte_mapping_is_literal(){

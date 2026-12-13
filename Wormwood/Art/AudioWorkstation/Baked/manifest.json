@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "policy": "Immutable offline lighting; no runtime optical recapture. See AGENTS.md.",
-  "source_sha256": "fe80d9cfd52f3163cefc77f50f0a8d8ca5e5f01e7632bd2e6281a041f7dce7ac",
+  "source_sha256": "aa55e4d41b4ca39a4f37a3d6b2c94c9cc0f94e36ce745e7b00b4621598a5ae14",
   "entries": [
     {
       "name": "Panel0",
@@ -1015,6 +1015,30 @@
       "authoring_metres_per_unit": 0.004,
       "offset": 7782400,
       "bytes": 1179648
+    },
+    {
+      "name": "TimelineZoomIvory",
+      "root": -1,
+      "end": 0,
+      "min": [
+        -0.6045010173693299,
+        0.34945088624954224,
+        -0.22425100207328796
+      ],
+      "max": [
+        0.6240010177716613,
+        0.7394528985023499,
+        9.98377799987793e-07
+      ],
+      "material": 12992,
+      "kind": 0,
+      "panel": 0,
+      "edge": 512,
+      "source_geometry": "Panel0",
+      "source_material": "Panel0 dielectric with ivory gem pigment",
+      "ivory_srgb": "E6E0D4",
+      "offset": 7856128,
+      "bytes": 8388608
     }
   ]
 }

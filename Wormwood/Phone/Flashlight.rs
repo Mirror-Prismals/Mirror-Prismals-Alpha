@@ -128,21 +128,26 @@ impl Shadows {
         }
         Self { grid }
     }
-    fn blocked(&self, lamp: &Lamp, point: V) -> bool {
+    fn occlusion(&self, lamp: &Lamp, point: V) -> f64 {
         let relative = sub(point, lamp.local);
         let distance = length(relative);
-        if distance < 1e-8 || distance >= RANGE { return false; }
+        if distance < 1e-8 || distance >= RANGE { return 0.; }
         let depth = dot(relative, lamp.forward);
-        if depth <= 0. || depth/distance < lamp.outer_cos { return false; }
+        if depth <= 0. || depth/distance < lamp.outer_cos { return 0.; }
         let coordinate = |axis: V| ((dot(relative, axis)/depth/lamp.extent+1.)*0.5*(GRID-1) as f64).clamp(0., (GRID-1) as f64);
-        let x = (coordinate(lamp.right).floor() as usize).min(GRID-2);
-        let y = (coordinate(lamp.up).floor() as usize).min(GRID-2);
+        let gx=coordinate(lamp.right);let gy=coordinate(lamp.up);
+        let x=(gx.floor() as usize).min(GRID-2);let y=(gy.floor() as usize).min(GRID-2);
+        let fx=(gx-x as f64).clamp(0.,1.);let fy=(gy-y as f64).clamp(0.,1.);
         let ray = mul(relative, 1./distance);
-        // The nearest of four neighboring blockers is conservative at edges.
-        // Intersect each sampled surface plane with the receiver ray: simply
-        // averaging radial distances would leak through walls and shadow the
-        // illuminated face itself when it is slanted relative to the lamp.
-        for index in [y*GRID+x, y*GRID+x+1, (y+1)*GRID+x, (y+1)*GRID+x+1] {
+        // Bilinear visibility removes the hard 17x17 shadow-cell boundaries
+        // that looked like a gobo on nearby walls. Each blocker still uses its
+        // own surface plane, so the filter does not blend slanted walls into a
+        // false radial-depth shadow.
+        let samples=[(y*GRID+x,(1.-fx)*(1.-fy)),(y*GRID+x+1,fx*(1.-fy)),
+            ((y+1)*GRID+x,(1.-fx)*fy),((y+1)*GRID+x+1,fx*fy)];
+        let mut occlusion=0.;
+        for (index,weight) in samples {
+            if weight<=0.{continue;}
             let Some(hit) = self.grid[index] else { continue; };
             let denominator = dot(ray, hit.normal);
             let blocker_distance = if length(hit.normal) > 0.5 && denominator.abs() > 1e-8 {
@@ -151,9 +156,9 @@ impl Shadows {
                 t
             } else { hit.forward_depth/(depth/distance) };
             let bias = 0.002+blocker_distance.max(0.)*0.0005;
-            if distance > blocker_distance+bias { return true; }
+            if distance > blocker_distance+bias { occlusion+=weight; }
         }
-        false
+        occlusion.clamp(0.,1.)
     }
 }
 
@@ -233,9 +238,10 @@ fn shade(t: &mut [f32;24], points: &[V;3], lamp: &Lamp, shadows: &Shadows) {
     if length(normal) < 1e-10 { return; }
     let normal = unit(normal);
     for vertex in 0..3 {
-        let amount = lamp.contribution(points[vertex],normal);
+        let amount = lamp.contribution(points[vertex],normal)
+            *(1.-shadows.occlusion(lamp,points[vertex]));
         // Occlusion belongs to this sample, not every corner of the parent face.
-        if amount <= 0. || shadows.blocked(lamp,points[vertex]) { continue; }
+        if amount <= 0. { continue; }
         let start = 12+vertex*4;
         let rgb: [f64;3] = std::array::from_fn(|i| f64::from(t[start+i]).max(0.));
         let largest = rgb.iter().copied().fold(0f64,f64::max);
@@ -322,6 +328,23 @@ mod tests {
         v["phone"]["flashlight_on"] = json!(false);
         illuminate(&mut rows, &v, Some(&geometry)).unwrap();
         assert_eq!(geometry.0.get(), GRID*GRID);
+    }
+    #[test]
+    fn shadow_grid_edges_blend_instead_of_stamping_visible_cells(){
+        let lamp=Lamp::from_view(&view()).unwrap();
+        let blocker=Blocker{point:mul(lamp.forward,2.),normal:mul(lamp.forward,-1.),forward_depth:2.};
+        let mut grid=[None;GRID*GRID];
+        for y in 0..GRID{for x in 0..8{grid[y*GRID+x]=Some(blocker);}}
+        let shadows=Shadows{grid};
+        let receiver=|gx:f64|{
+            let angular=2.*gx/(GRID-1)as f64-1.;
+            add(add(lamp.local,mul(lamp.forward,5.)),mul(lamp.right,angular*lamp.extent*5.))
+        };
+        let left=shadows.occlusion(&lamp,receiver(7.25));
+        let right=shadows.occlusion(&lamp,receiver(7.75));
+        assert!((0. ..=1.).contains(&left)&& (0. ..=1.).contains(&right));
+        assert!(left>right,"shadow visibility should interpolate across adjacent cells: {left} -> {right}");
+        assert!((left-0.75).abs()<1e-6&&(right-0.25).abs()<1e-6);
     }
     #[test]
     fn reconstruction_preserves_rotated_camera_axes_and_rejects_invalid_view() {

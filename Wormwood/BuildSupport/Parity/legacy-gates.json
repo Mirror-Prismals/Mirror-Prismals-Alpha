@@ -1625,8 +1625,8 @@
       "path": "Platform/NativeServices.rs",
       "kind": "attribute",
       "expression": "target_os=\"macos\"",
-      "count": 1,
-      "review": "2026-11-30: native title audio device service. macOS AVAudioEngine/Opus boundary only; other adapters return explicit unavailable."
+      "count": 2,
+      "review": "2026-11-30: native title audio device service. macOS AVAudioEngine/Opus boundary only; other adapters return explicit unavailable. 2026-12-05 boundary review: the added gate wraps only the Cocoa restart-flag cancellation FFI. Shared quit/save decisions remain in layer five on all platforms; other adapters do not set this native restart flag. No application workflow is excluded by this gate."
     },
     {
       "path": "Platform/NativeServices.rs",

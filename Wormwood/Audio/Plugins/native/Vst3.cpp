@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <set>
 namespace Vst3SystemLogic {
 namespace {
 using PluginDescriptor = std::pair<VST3::Hosting::Module::Ptr,VST3::Hosting::ClassInfo>;
@@ -319,12 +320,13 @@ void Parameter(Vst3Plugin& p,uint32_t id,double value) {
     if(p.controller)p.controller->setParamNormalized(id,value);
     if(p.handler)p.handler->performEdit(id,value);
 }
-void Discover(Vst3Context& ctx,const std::string& root) {
+void Discover(Vst3Context& ctx,const std::string& root,bool systemFolders) {
     if(!ctx.hostApp) {
         ctx.hostApp=Steinberg::owned(new Steinberg::Vst::HostApplication());
         Steinberg::Vst::PluginContextFactory::instance().setPluginContext(ctx.hostApp);
     }
     const std::vector<std::filesystem::path> paths={std::filesystem::path(root)/"USER_VST3",std::filesystem::path(root)/"USER_PLUGINS"};
+    std::vector<std::string> candidates;
     for(const auto& dir:paths) {
         std::error_code ec;
         for(std::filesystem::recursive_directory_iterator it(dir,std::filesystem::directory_options::skip_permission_denied,ec),end;!ec&&it!=end;it.increment(ec)) {
@@ -335,18 +337,26 @@ void Discover(Vst3Context& ctx,const std::string& root) {
             if((extension==".vst3"||extension==".vst"||extension==".clap"||extension==".component")&&it->is_directory(ec))it.disable_recursion_pending();
             if(extension!=".vst3")continue;
             if(it->is_directory(ec))it.disable_recursion_pending();
+            candidates.push_back(it->path().string());
+        }
+    }
+    if(systemFolders){const auto installed=VST3::Hosting::Module::getModulePaths();candidates.insert(candidates.end(),installed.begin(),installed.end());}
+    const auto firstCandidate=ctx.availablePlugins.size();
+    std::set<std::string> visited;
+    for(const auto& candidate:candidates){
+            if(!visited.insert(candidate).second)continue;
             std::string error;VST3::Hosting::Module::Ptr module;
-            for (const auto& loaded : ctx.modules) if (loaded && loaded->getPath()==it->path().string()) { module=loaded; break; }
-            if(!module) { module=VST3::Hosting::Module::create(it->path().string(),error); if(module)ctx.modules.push_back(module); }
+            for (const auto& loaded : ctx.modules) if (loaded && loaded->getPath()==candidate) { module=loaded; break; }
+            if(!module) { module=VST3::Hosting::Module::create(candidate,error); if(module)ctx.modules.push_back(module); }
             if(!module)continue;
             for(const auto& info:module->getFactory().classInfos()) {
                 if(info.category()!=kVstAudioEffectClass)continue;
                 Vst3AvailablePlugin p;p.name=info.name();p.vendor=info.vendor();p.uniqueId=info.ID().toString();
-                p.modulePath=it->path().string();p.module=module;p.classInfo=info;
+                p.modulePath=candidate;p.module=module;p.classInfo=info;
                 for(const auto& sub:info.subCategories())if(sub=="Instrument")p.isInstrument=true;
-                ctx.availablePlugins.push_back(p);
+                if(std::none_of(ctx.availablePlugins.begin()+firstCandidate,ctx.availablePlugins.end(),[&](const auto& old){return old.format==HostedPluginFormat::Vst3&&old.uniqueId==p.uniqueId;}))ctx.availablePlugins.push_back(p);
             }
-        }
+
     }
 }
 Vst3Plugin* Create(Vst3Context& ctx,const Vst3AvailablePlugin& a) {

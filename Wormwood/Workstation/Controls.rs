@@ -67,7 +67,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     },
     Command {
         id: "loop_range_pressed",
-        label: "Loop selection",
+        label: "Toggle looping",
         key: 76,
         mods: CMD,
         event: true,
@@ -135,7 +135,15 @@ pub(crate) const COMMANDS: &[Command] = &[
         mods: 0,
         event: false,
     },
+    Command { id:"game_move_forward", label:"Game: Move forward", key:87, mods:0, event:false },
+    Command { id:"game_move_backward", label:"Game: Move backward", key:83, mods:0, event:false },
+    Command { id:"game_move_left", label:"Game: Move left", key:65, mods:0, event:false },
+    Command { id:"game_move_right", label:"Game: Move right", key:68, mods:0, event:false },
+    Command { id:"game_jump", label:"Game: Jump / fly up", key:32, mods:0, event:false },
+    Command { id:"game_descend_sprint", label:"Game: Sprint / fly down", key:340, mods:0, event:false },
+    Command { id:"game_fly_boost", label:"Game: Fast flight", key:341, mods:0, event:false },
 ];
+pub(crate) const GAME_CONTROLS_START:usize=17;
 #[derive(Default)]
 struct State {
     loaded: bool,
@@ -148,7 +156,7 @@ fn path() -> Result<std::path::PathBuf, String> {
         .ok_or("Settings folder unavailable".into())
 }
 fn valid(b: Binding) -> bool {
-    matches!(b.key,32|39|44..=57|59|61|65..=93|96|161|162|256..=269|280..=284|290..=314|320..=336)
+    matches!(b.key,32|39|44..=57|59|61|65..=93|96|161|162|256..=269|280..=284|290..=314|320..=336|340..=348)
         && b.mods >= 0
         && b.mods <= 15
 }
@@ -223,6 +231,14 @@ pub(crate) fn label(b: Option<Binding>) -> String {
         269 => "End".into(),
         266 => "Page Up".into(),
         267 => "Page Down".into(),
+        340 => "Left Shift".into(),
+        344 => "Right Shift".into(),
+        341 => "Left Ctrl".into(),
+        345 => "Right Ctrl".into(),
+        342 => "Left Alt".into(),
+        346 => "Right Alt".into(),
+        343 => "Left Super".into(),
+        347 => "Right Super".into(),
         290..=314 => format!("F{}", b.key - 289),
         32..=126 => (b.key as u8 as char).to_string(),
         _ => format!("Key {}", b.key),
@@ -249,8 +265,9 @@ fn change(edit: Option<(usize, Option<Binding>)>) -> Result<(), String> {
         let mut s = state.borrow_mut();
         load(&mut s);
         if let Some((i, Some(b))) = edit {
+            let is_game=COMMANDS[i].id.starts_with("game_");
             if !valid(b)
-                || matches!(b.key,256..=258|44|262..=265)
+                || matches!(b.key,256..=258|44) || (!is_game&&matches!(b.key,262..=265))
                 || b == (Binding { key: 81, mods: CMD })
             {
                 return Err(
@@ -286,6 +303,16 @@ fn change(edit: Option<(usize, Option<Binding>)>) -> Result<(), String> {
         Ok(())
     })
 }
+/// Shared desktop game controls use the same persisted bindings as the DAW.
+/// Touch controls remain a separate mobile input scheme.
+pub(crate) fn game_movement(held:impl Fn(i32)->bool)->([bool;6],bool){
+    let mut movement=[false;6];
+    for (offset,value) in movement.iter_mut().enumerate(){
+        *value=binding(GAME_CONTROLS_START+offset).is_some_and(|b|held(b.key));
+    }
+    let boost=binding(GAME_CONTROLS_START+6).is_some_and(|b|held(b.key));
+    (movement,boost)
+}
 /// Only customized commands replace the legacy path, preserving existing defaults.
 pub(crate) fn apply(
     editor: &mut Value,
@@ -297,13 +324,14 @@ pub(crate) fn apply(
         let mut s = state.borrow_mut();
         load(&mut s);
         let custom_active = COMMANDS.iter().enumerate().any(|(i, c)| {
-            s.overrides.contains_key(c.id)
+            !c.id.starts_with("game_") && s.overrides.contains_key(c.id)
                 && effective(&s, i).is_some_and(|b| {
                     held(b.key) && mods == b.mods
                         || presses.iter().any(|e| e[0] == b.key && e[1] & 15 == b.mods)
                 })
         });
         for (i, c) in COMMANDS.iter().enumerate() {
+            if c.id.starts_with("game_") {continue;}
             if !s.overrides.contains_key(c.id) {
                 if custom_active {
                     editor[c.id] = false.into();

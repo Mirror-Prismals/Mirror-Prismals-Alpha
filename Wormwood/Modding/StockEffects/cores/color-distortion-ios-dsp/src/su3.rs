@@ -375,6 +375,7 @@ impl Processor {
         let mut amplitudes = [0.0; 8];
         amplitudes[..6].copy_from_slice(&self.engine.q);
         Snapshot {
+            palette21: false,
             colors: self.firmware.colors(
                 self.dyn_output
                     .colors(self.encoding.output_colors(self.engine.colors, self.subhex)),

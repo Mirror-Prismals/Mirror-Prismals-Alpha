@@ -81,7 +81,7 @@ fn names(input: &Value) -> Result<[String; 4], String> {
     Ok(result)
 }
 fn preflight(snapshot: &Document, rate: u32, start: u64, end: u64) -> Result<(), String> {
-    let solo = snapshot.tracks.values().any(|t| !matches!(t.kind.as_str(),"cc"|"cc3d") && t.solo);
+    let solo = snapshot.tracks.values().any(|t| !matches!(t.kind.as_str(),"cc"|"cc3d"|"meter") && t.solo);
     for clip in snapshot.audio_playlists.playback_clips(snapshot) {
         // Trackless clips also feed channel buses and may reach a stock EQ.
         // Their audibility is independent of track mute/solo, as in playback.
@@ -129,7 +129,7 @@ pub(super) fn prepare_snapshot(source: &Document, input: &Value) -> Result<Box<D
     let mut tracks = source
         .tracks
         .values()
-        .filter(|t| !matches!(t.kind.as_str(),"cc"|"cc3d") && !source.freeze.frozen(&t.id))
+        .filter(|t| !matches!(t.kind.as_str(),"cc"|"cc3d"|"meter") && !source.freeze.frozen(&t.id))
         .map(|t| (t.id.as_str(), t.kind.as_str()))
         .collect::<Vec<_>>();
     // Mix/master inserts are downstream of this export's existing stem tap.

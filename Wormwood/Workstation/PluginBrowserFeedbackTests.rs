@@ -310,7 +310,12 @@ fn imported_folder_headers_keep_nested_audio_and_plugins_together() {
     ];
     let audio=layout_filtered(view,&motion.snapshot(),Options::default(),&entries,3,0.,"").unwrap();
     let titles:Vec<_>=audio.rows.iter().map(|r|r.text.as_str()).collect();
-    assert_eq!(titles,vec!["USER_SAMPLES","loose.wav","Drums","a.wav","z.wav","Pads/nested","pad.wav"]);
+    assert_eq!(titles,vec!["v USER_SAMPLES","loose.wav","Drums","a.wav","z.wav","Pads/nested","pad.wav"]);
+    let collapsed=["USER_SAMPLES".to_owned()].into_iter().collect();
+    let folded=super::layout_sections(view,&motion.snapshot(),Options::default(),&entries,3,0.,"",None,&collapsed).unwrap();
+    assert_eq!(folded.rows.len(),1);assert_eq!(folded.rows[0].text,"> USER_SAMPLES");
+    let found=super::layout_sections(view,&motion.snapshot(),Options::default(),&entries,3,0.,"pad",None,&collapsed).unwrap();
+    assert_eq!(found.rows[0].text,"pad.wav");
     let plugins=layout_filtered(view,&motion.snapshot(),Options::default(),&entries,2,0.,"").unwrap();
     assert!(plugins.rows.iter().any(|r|r.header&&r.text=="Effects"));
     let search=layout_filtered(view,&motion.snapshot(),Options::default(),&entries,3,0.,"pad").unwrap();

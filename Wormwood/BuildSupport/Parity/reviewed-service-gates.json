@@ -1,0 +1,26 @@
+{
+  "meaning": "Reviewed native service boundaries; no application or presentation exclusions. See Platform/PARITY.md Desktop audio capture.",
+  "gates": [
+    {
+      "path": "Audio/DesktopAudio.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 3,
+      "justification": "Only native capture FFI and teardown; shared input selection, persistence, recording and unavailable-state UI run everywhere. Other adapters explicitly report unavailable."
+    },
+    {
+      "path": "Audio/DesktopAudio.rs",
+      "kind": "attribute",
+      "expression": "not(target_os=\"macos\")",
+      "count": 1,
+      "justification": "Only native capture FFI and teardown; shared input selection, persistence, recording and unavailable-state UI run everywhere. Other adapters explicitly report unavailable."
+    },
+    {
+      "path": "Platform/Summer.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 7,
+      "justification": "Optional native stock library and AppKit editor ABI on macOS. Other targets retain project settings and continue through the existing monitor when the package runtime is unavailable. Track routing and project serialization are shared."
+    }
+  ]
+}

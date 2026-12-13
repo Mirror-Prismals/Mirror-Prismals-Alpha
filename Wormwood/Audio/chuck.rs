@@ -19,6 +19,8 @@ struct MicrophoneRoutes { routes:[Route;17], available:bool }
 const CAP: usize = 2048;
 const WET_CAP: usize = 8;
 const BLOCK: usize = 128;
+#[path="FeedbackSampler.rs"]
+mod feedback_sampler;
 // Single producer VM worker and single serialized callback consumer. The indices
 // publish ownership of initialized slots; neither side can access the other's slot.
 struct Queue<T: Copy + Send, const N: usize = CAP> {
@@ -33,7 +35,7 @@ mod input_capture_tests {
     #[test]
     fn callback_captures_physical_vm_and_player_audio_independently_while_stopped() {
         let shared=Arc::new(Shared {
-            queue:Queue::new([0.;18]),routes:Queue::new([Route::default();17]),
+            feedback:feedback_sampler::Shared::new(),queue:Queue::new([0.;18]),routes:Queue::new([Route::default();17]),
             microphone_routes:Queue::new(MicrophoneRoutes::default()),
             reflections:Queue::new(Default::default()),mic_reflections:Queue::new(Default::default()),stop:AtomicBool::new(false),
             worker_qos:AtomicI32::new(super::super::worker_scheduling::NOT_REQUESTED),
@@ -42,7 +44,7 @@ mod input_capture_tests {
         });
         let (_,workstation)=super::super::transport::prepare(48000).unwrap();
         let (writer,mut reader)=super::super::input_capture::prepare(48000).unwrap();
-        let mut output=Output {shared:shared.clone(),mixer:Mixer::new(48000).unwrap(),
+        let mut output=Output {feedback:Default::default(),shared:shared.clone(),mixer:Mixer::new(48000).unwrap(),
             routes:[Route::default();17],workstation,input_capture:writer,
             microphone_mixer:Mixer::new(48000).unwrap(),microphone_routes:[Route::default();17],microphone_available:false,
             wet_mixer:super::super::reflection_dsp::Mixer::new(48000,17).unwrap(),
@@ -114,6 +116,7 @@ impl<T: Copy + Send, const N: usize> Queue<T, N> {
     }
 }
 struct Shared {
+    feedback:feedback_sampler::Shared,
     queue: Queue<[f32; 18]>,
     routes: Queue<[Route; 17]>,
     microphone_routes: Queue<MicrophoneRoutes>,
@@ -198,6 +201,7 @@ impl Drop for Vm {
 }
 /// Move this into the native callback's pinned state. Do not destroy it in callback.
 pub(crate) struct Output {
+    feedback:feedback_sampler::Voices,
     shared: Arc<Shared>,
     mixer: Mixer,
     routes: [Route; 17],
@@ -247,6 +251,7 @@ impl Output {
         let mut starved = false;
         let mut meter = MeterBlock::default();
         let mut source_peaks=[0f32;17];
+        self.feedback.begin_block(&self.shared.feedback);
         for (index, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let frame = if let Some(frame) = self.shared.queue.pop() {
                 self.shared.consumed.fetch_add(1, Ordering::Relaxed);
@@ -270,15 +275,16 @@ impl Output {
             let (playback_position,playing)=self.workstation.capture_position();
             let playback_sequence=self.workstation.capture_sequence();
             let workstation = self.workstation.frame();
-            *l += out[0] + workstation[0] + frame[17];
-            *r += out[1] + workstation[1] + frame[17];
+            let feedback=self.feedback.frame(&self.shared.feedback);
+            *l += out[0] + workstation[0] + frame[17]+feedback[0];
+            *r += out[1] + workstation[1] + frame[17]+feedback[1];
             if self.wet_level > 0. { *l += wet[0]*self.wet_level; *r += wet[1]*self.wet_level; }
             let mut captured=super::input_capture::Frame {
                 playback_position,playback_sequence,playing,recording:self.workstation.capture_recording(),generation:self.workstation.capture_generation(),
                 physical_count:inputs.len().min(super::input_capture::MAX_INPUTS) as u8,
                 virtual_mic:microphone[0]+microphone[1]+self.workstation.microphone_sample()
                     + if self.wet_level>0. {(mic_wet[0]+mic_wet[1])*self.wet_level}else{0.},virtual_mic_available:mic_available,
-                player_audio:[*l,*r],..super::input_capture::Frame::default()
+                player_audio:[*l,*r],matrix:self.workstation.capture_matrix(),..super::input_capture::Frame::default()
             };
             for (channel,input) in inputs.iter().take(super::input_capture::MAX_INPUTS).enumerate(){captured.physical[channel]=input.get(index).copied().unwrap_or(0.);}
             self.input_capture.push(captured);
@@ -306,6 +312,8 @@ pub(crate) struct Session {
     next: u64,
     workstation: Option<super::transport::Producer>,
     input_capture: Option<super::input_capture::Reader>,
+    feedback_cache:feedback_sampler::Cache,
+    live_feedback:std::collections::BTreeSet<String>,
 }
 #[cfg(target_arch="wasm32")]
 struct BrowserVm {vm:Vm,commands:Receiver<Command>,events:SyncSender<Event>,pending:Vec<(u64,u64,u64,bool)>,generated:u64}
@@ -350,6 +358,7 @@ impl Session {
         let (workstation_producer, workstation_output) = super::transport::prepare(rate)?;
         let root = root.mirror_canonicalize().map_err(|e| e.to_string())?;
         let shared = Arc::new(Shared {
+            feedback:feedback_sampler::Shared::new(),
             queue: Queue::new([0.; 18]),
             routes: Queue::new([Route::default(); 17]),
             microphone_routes: Queue::new(MicrophoneRoutes::default()),
@@ -364,6 +373,8 @@ impl Session {
             listener_peak: AtomicU32::new(0f32.to_bits()),
             source_peaks:std::array::from_fn(|_|AtomicU32::new(0)),
         });
+        let mut feedback_cache=feedback_sampler::Cache::new(rate);
+        for cue in ["button_hover","button_click"]{let path=format!("Procedures/chuck/daw/{cue}.ck");feedback_cache.prepare(&shared.feedback,&root,&path)?;}
         let copy = shared.clone();
         let (tx, rx) = mpsc::sync_channel::<Command>(32);
         let (etx, erx) = mpsc::sync_channel(64);
@@ -531,6 +542,7 @@ impl Session {
         #[cfg(target_arch="wasm32")]
         let browser=BrowserVm::new(rate,rx,etx)?;
         let output = Output {
+            feedback:Default::default(),
             shared: shared.clone(),
             mixer,
             routes: [Route::default(); 17],
@@ -556,6 +568,7 @@ impl Session {
                 next: 0,
                 workstation: Some(workstation_producer),
                 input_capture: Some(input_reader),
+                feedback_cache,live_feedback:Default::default(),
             },
             output,
         ))
@@ -567,7 +580,13 @@ impl Session {
         self.queue_script(relative, channel.to_string(), false)
     }
     pub fn compile_feedback(&mut self, relative: &str, gain: f64) -> Result<u64, String> {
-        self.queue_script(relative, gain.to_string(), true)
+        if self.live_feedback.contains(relative){return self.queue_script(relative,gain.to_string(),true);}
+        let slot=match self.feedback_cache.prepare(&self.shared.feedback,&self.root,relative){
+            Ok(slot)=>slot,Err(error) if error=="UI cue requires live playback"=>{self.live_feedback.insert(relative.into());return self.queue_script(relative,gain.to_string(),true);},Err(error)=>return Err(error),
+        };
+        self.shared.feedback.trigger(slot,gain as f32)?;
+        self.next=self.next.checked_add(1).ok_or("ChucK request counter exhausted")?;
+        Ok(self.next)
     }
     fn queue_script(&mut self, relative: &str, argument: String, feedback: bool) -> Result<u64, String> {
         let path = self
@@ -652,7 +671,7 @@ mod tests {
     fn workstation_cues_reach_stereo_output_with_transport_stopped() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         for cue in ["cursor_click", "keyswitch", "panel_motion", "button_click",
-                    "daw_open", "daw_close", "daw_startup", "workspace_swoosh"] {
+                    "daw_open", "daw_close", "daw_startup", "workspace_swoosh", "button_hover"] {
             let (mut session, mut output) = Session::prepare(root, 48000).unwrap();
             session.compile_feedback(&format!("Procedures/chuck/daw/{cue}.ck"), 1.).unwrap();
             let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -713,4 +732,21 @@ mod tests {
             assert_eq!(q.pop(), None);
         }
     }
+}
+
+pub(crate) fn render_ui_feedback(path:&Path,rate:u32)->Result<Vec<[f32;2]>,String>{feedback_sampler::render(path,rate)}
+
+#[cfg(test)]mod feedback_callback_tests{
+ use super::*;
+ #[test]fn feedback_callback_retriggers_before_previous_voice_finishes_and_drains_without_a_burst(){
+  let root=Path::new(env!("CARGO_MANIFEST_DIR"));let path=std::env::temp_dir().join(format!("mirror-feedback-polyphony-{}.ck",std::process::id()));
+  std::fs::write(&path,"Step cue => dac.chan(17); 0.125 => cue.next; 10::ms => now;").unwrap();
+  let (mut session,mut output)=Session::prepare(root,48000).unwrap();
+  let script=path.to_str().unwrap();session.compile_feedback(script,1.).unwrap();
+  let (mut left,mut right)=([0.;64],[0.;64]);output.render(&mut left,&mut right);assert!(left.iter().all(|s|(*s-0.125).abs()<1e-6));
+  session.compile_feedback(script,1.).unwrap();left.fill(0.);right.fill(0.);output.render(&mut left,&mut right);assert!(left.iter().all(|s|(*s-0.25).abs()<1e-6));assert_eq!(left,right);
+  for _ in 0..12{left.fill(0.);right.fill(0.);output.render(&mut left,&mut right);}
+  assert_eq!(left,[0.;64]);assert_eq!(right,left);assert_eq!(session.telemetry()["render_errors"],0);
+  session.close().unwrap();std::fs::remove_file(path).unwrap();
+ }
 }

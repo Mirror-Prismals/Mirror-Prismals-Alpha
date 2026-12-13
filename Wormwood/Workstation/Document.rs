@@ -18,6 +18,7 @@ pub(super) struct Note {
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) enum Content {
+    Meter { frames:u64, rate:u32, numerator:u64, denominator:u64 },
     Audio {
         source: String,
         offset: f64,
@@ -43,6 +44,8 @@ pub(super) enum Content {
 pub(super) struct Clip {
     #[serde(default, skip_serializing_if="Option::is_none")]
     pub mida_source: Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub window:Option<super::clip_editing::Window>,
     pub loop_range:Option<[f64;2]>,
     pub output: String,
     pub lane: f64,
@@ -56,7 +59,9 @@ pub(super) struct Clip {
 }
 impl Clip {
     pub(super) fn duration(&self) -> f64 {
+        if let Some(w)=&self.window{return w.duration;}
         match &self.content {
+            Content::Meter {frames,rate,..} => *frames as f64 / f64::from(*rate),
             Content::Audio { duration, .. } => *duration,
             Content::Midi { bpm, quarters, .. } => quarters * 60. / bpm,
             Content::Cc { duration, .. } | Content::Cc3d { duration, .. } => *duration,
@@ -78,8 +83,14 @@ impl Clip {
     pub(super) fn snapshot(&self) -> Value {
         let mut value = json!({"id":self.id,"track":self.track,"start_seconds":self.start,
             "duration_seconds":self.duration(),"gain":self.gain,"output":self.output,"lane":if self.lane.fract()==0.{json!(self.lane as u64)}else{json!(self.lane)},"trackless":self.track.is_empty()});
+        value["clip_window"]=json!(self.window);value["loop_range"]=json!(self.loop_range);
         if let Some(source)=&self.mida_source {value["mida_source"]=json!(source);}
         match &self.content {
+            Content::Meter{frames,rate,numerator,denominator}=>{
+                value["kind"]=json!("meter");value["sample_rate"]=json!(rate);value["span_frames"]=json!(frames);
+                value["meter"]=json!({"numerator":numerator,"denominator":denominator});
+                let (bpm,pulses)=super::meter_track::tempo(*frames,*rate);value["bpm"]=json!(bpm);value["pulses"]=json!(pulses);
+            },
             Content::Cc3d {generator,..}=>{value["kind"]=json!("cc3d");value["generator"]=generator.snapshot();},
             Content::Cc {
                 duration: _,
@@ -101,7 +112,7 @@ impl Clip {
                 value["fade_in_seconds"]=json!(self.fade_in);
                 value["fade_out_seconds"]=json!(self.fade_out);
                 value["source"] = json!(source);
-                value["source_offset_seconds"] = json!(offset);
+                value["source_offset_seconds"] = json!(offset);value["content_duration_seconds"]=json!(match &self.content{Content::Audio{duration,..}=>*duration,_=>0.});
             }
             Content::Midi {
                 edo, scale, root,
@@ -195,6 +206,7 @@ impl SharedSnapshot {
 }
 #[derive(Default)]
 pub(crate) struct State {
+    pub(crate) timeline_summer:std::cell::RefCell<crate::timeline_summer::Summer>,
     pub(super) delay_compensation: std::cell::RefCell<super::delay_compensation::DelayBank>,
     pub(super) delay_signature: std::cell::RefCell<String>,
     pub(crate) plugins: crate::base_system::layer_one::plugin_connection_system::Connection,
@@ -274,8 +286,17 @@ fn parse_clip(input: &Value) -> Result<Clip, String> {
     }else{input};
     let id = name(input, "id")?;
     let track = if input["track"].is_null() || input["track"]=="" {String::new()} else {name(input,"track")?};
-    let start = number(input, "start_seconds", 0., MAX_SECONDS)?;
+    let mut start = number(input, "start_seconds", 0., MAX_SECONDS)?;
     let content = match input["kind"].as_str() {
+        Some("meter") => {
+            let rate=input["sample_rate"].as_u64().filter(|v|(8000..=192000).contains(v)).unwrap_or(48000) as u32;
+            let duration=number(input,"duration_seconds",1./f64::from(rate),MAX_SECONDS)?;
+            let first=(start*f64::from(rate)).round();let last=((start+duration)*f64::from(rate)).round();
+            if last<=first{return Err("Meter ruler must span at least one sample".into());}
+            let frames=(last-first) as u64;start=first/f64::from(rate);
+            let (numerator,denominator)=super::meter_track::signature(input.get("meter"))?;
+            Content::Meter{frames,rate,numerator,denominator}
+        },
         Some("cc3d") => {
             let duration=number(input,"duration_seconds",0.000001,MAX_SECONDS)?;
             Content::Cc3d {duration,generator:super::automation_3d::parse(&input["generator"],duration)?}
@@ -288,7 +309,7 @@ fn parse_clip(input: &Value) -> Result<Clip, String> {
         Some("audio") => {
             let source = name(input, "source")?;
             let offset = number(input, "source_offset_seconds", 0., MAX_SECONDS)?;
-            let duration = number(input, "duration_seconds", 0.000001, MAX_SECONDS)?;
+            let duration = number(input, if input["content_duration_seconds"].is_number(){"content_duration_seconds"}else{"duration_seconds"}, 0.000001, MAX_SECONDS)?;
             if offset + duration > MAX_SECONDS {
                 return Err("audio source range exceeds bound".into());
             }
@@ -364,9 +385,9 @@ fn parse_clip(input: &Value) -> Result<Clip, String> {
     let loop_range = input.get("loop_range").filter(|v|!v.is_null()).map(|v|->Result<[f64;2],String>{
         let a=v[0].as_f64().filter(|v|v.is_finite()&&*v>=0.).ok_or("invalid loop start")?;
         let b=v[1].as_f64().filter(|v|v.is_finite()&&*v>a&&*v<=MAX_SECONDS).ok_or("invalid loop end")?;
-        if !matches!(content,Content::Audio{..}) {return Err("loop range requires audio".into());} Ok([a,b])
+        if !matches!(content,Content::Audio{..}|Content::Midi{..}) {return Err("loop range requires audio or MIDI".into());} Ok([a,b])
     }).transpose()?;
-    let clip = Clip { mida_source:input["mida_source"].as_str().map(str::to_owned), loop_range,
+    let clip = Clip { window:input.get("clip_window").filter(|v|!v.is_null()).map(|v|serde_json::from_value(v.clone()).map_err(|_|"invalid clip window")).transpose()?, mida_source:input["mida_source"].as_str().map(str::to_owned), loop_range,
         output: input["output"].as_str().unwrap_or("OFF").into(),
         lane: input.get("lane").map(|_|number(input,"lane",0.,511.)).transpose()?.unwrap_or(0.),
         gain: input.get("gain").map(|_|number(input,"gain",0.,16.)).transpose()?.unwrap_or(1.),
@@ -377,6 +398,8 @@ fn parse_clip(input: &Value) -> Result<Clip, String> {
         start,
         content,
     };
+    if let Some(w)=&clip.window{if !w.offset.is_finite()||!w.duration.is_finite()||w.offset<0.||w.duration<0.000001||w.duration>MAX_SECONDS||!matches!(clip.content,Content::Audio{..}|Content::Midi{..}){return Err("invalid clip window".into())}}
+    if let (Some([_,b]),Content::Midi{bpm,quarters,..})=(clip.loop_range,&clip.content){if b>*quarters*60./bpm+1e-9{return Err("MIDI loop exceeds content".into())}}
     super::clip_fades::validate(&clip)?;
     fits(&clip)?;
     Ok(clip)
@@ -389,6 +412,7 @@ impl State {
     fn clip_snapshot(&self,id:&str)->Value{let mut v=self.clips[id].snapshot();if let Some(e)=self.warp.entries.get(id){v["warp_enabled"]=json!(e.map.enabled);}
         if let Content::Audio { source, offset, duration } = &self.clips[id].content {
             if let Some(audio) = self.sources.get(source) {
+                v["source_duration_seconds"]=json!(audio.samples.len()as f64/audio.channels as f64/audio.sample_rate as f64);
                 v["rainbow_waveform"] = super::rainbow_waveform::analyze(audio, *offset, *duration);
                 v["pcm_rgb_waveform"] = super::amplitude_rgb::analyze(audio,(*offset*audio.sample_rate as f64).round()as usize,((*offset+*duration)*audio.sample_rate as f64).round()as usize,128);v["pcm_rgb_smooth"]=json!(super::amplitude_rgb::smooth((*offset*audio.sample_rate as f64).round()as usize,((*offset+*duration)*audio.sample_rate as f64).round()as usize,128));
                 v["fft_waveform"] = super::fft_waveform::analyze(audio,(*offset*audio.sample_rate as f64).round()as usize,((*offset+*duration)*audio.sample_rate as f64).round()as usize,128);
@@ -396,6 +420,18 @@ impl State {
         }
         v}
 
+    pub(crate) fn summer_editor(&mut self, toggle: bool) -> Result<bool, String> {
+        let mut summer = self.timeline_summer.borrow_mut();
+        let visible = summer.editor(toggle, self.revision, || {
+            self.track_order.iter().filter_map(|id| self.tracks.get(id))
+                .filter(|track| matches!(track.kind.as_str(), "audio" | "midi"))
+                .map(|track| (track.id.clone(), track.name.clone())).collect()
+        })?;
+        let changed = summer.take_editor_change(visible);
+        drop(summer);
+        if changed { self.changed(); }
+        Ok(visible)
+    }
     pub(crate) fn plugin_changed(&mut self) { self.changed(); }
     pub(super) fn recording_changed(&mut self) {self.changed();}
     pub(crate) fn export_active(&self) -> bool {
@@ -411,6 +447,7 @@ impl State {
             drum_rack:self.drum_rack.frozen(),
             tracks: self.tracks.clone(),
             track_order: self.track_order.clone(),
+            timeline_summer:crate::timeline_summer::Summer::from_state(self.timeline_summer.borrow().snapshot()).into(),
             buses:self.buses.clone(),
             clips: self.clips.clone(),
             clip_order: self.clip_order.clone(),
@@ -440,7 +477,7 @@ impl State {
     // Public JSON Snapshot stays owned. The typed adapter can share its immutable
     // equivalent while checking fields that legitimately change without revision.
     fn snapshot_metadata(&self)->Value {json!({"revision":self.revision,
-        "drum_rack":self.drum_rack.snapshot(),"plugins":self.plugins.status(),"rhythm_regions":self.master_regions,
+        "drum_rack":self.drum_rack.snapshot(&self.sources),"plugins":self.plugins.status(),"rhythm_regions":self.master_regions,
         "capture_epoch":self.capture_epoch,"analysis_generation":self.analysis_generation,
         "undo":self.undo.status(),"visualization":self.visualization,"recording":self.recording.status(),"warp":super::warp_treatment::snapshot(self)})}
     pub(crate) fn shared_snapshot(&mut self)->SharedSnapshot {
@@ -465,7 +502,7 @@ impl State {
         json!({"schema_version":1,"revision":self.revision,"time_basis":"seconds","timeline_zero_seconds":self.timeline_zero_seconds,"musical_time":self.musical_time.snapshot(),
             "tracks":self.track_order.iter().map(|id|self.track_snapshot(id)).collect::<Vec<_>>(),
             "clips":self.clip_order.iter().map(|id|self.clip_snapshot(id)).collect::<Vec<_>>(),
-            "drum_rack":self.drum_rack.snapshot(),"take_lists":self.audio_playlists.take_lists(),"audio_playlists":self.audio_playlists.snapshot(self),
+            "drum_rack":self.drum_rack.snapshot(&self.sources),"take_lists":self.audio_playlists.take_lists(),"audio_playlists":self.audio_playlists.snapshot(self),
             "sources":self.sources.iter().map(|(id,s)|s.snapshot(id)).collect::<Vec<_>>(),
             "clip_treatments":super::clip_treatment::snapshot(self),
             "buses":self.buses.snapshot(),"physical_outputs":super::buses::physical_outputs(),
@@ -475,7 +512,7 @@ impl State {
         json!({"schema_version":1,"revision":self.revision,"time_basis":"seconds","timeline_zero_seconds":self.timeline_zero_seconds,"musical_time":self.musical_time.snapshot(),
             "plugins":self.plugins.status(),"tracks":self.track_order.iter().map(|id|self.track_snapshot(id)).collect::<Vec<_>>(),
             "clips":self.clip_order.iter().map(|id|self.clip_snapshot(id)).collect::<Vec<_>>(),
-            "drum_rack":self.drum_rack.snapshot(),
+            "drum_rack":self.drum_rack.snapshot(&self.sources),
             "sources":self.sources.iter().map(|(id,s)|s.snapshot(id)).collect::<Vec<_>>(),
             "clip_treatments":super::clip_treatment::snapshot(self),
             "buses":self.buses.snapshot(),"physical_outputs":super::buses::physical_outputs(),
@@ -504,13 +541,13 @@ impl State {
             return Err("range duration must be at least 0.000001 seconds".into());
         }
         let tracks = self.track_order[first_index.min(last_index)..=first_index.max(last_index)].to_vec();
-        if !tracks.iter().any(|id| matches!(self.tracks[id].kind.as_str(), "midi" | "cc" | "cc3d")) {
-            return Err("range contains no MIDI or CC tracks".into());
+        if !tracks.iter().any(|id| matches!(self.tracks[id].kind.as_str(), "midi" | "cc" | "cc3d" | "meter")) {
+            return Err("range contains no MIDI, CC or meter tracks".into());
         }
         let mut created = Vec::<String>::new();
         let mut selected_clip = None::<String>;
         let mut rejected = Vec::<Value>::new();
-        for kind in ["midi", "cc", "cc3d"] {
+        for kind in ["midi", "cc", "cc3d", "meter"] {
             let targets = tracks.iter().filter(|id| self.tracks[*id].kind == kind)
                 .cloned().collect::<Vec<_>>();
             if targets.is_empty() { continue; }
@@ -537,6 +574,7 @@ impl State {
                         .find(|id| !used.contains(id)).unwrap();
                     used.insert(id.clone());
                     let mut request = json!({"id":id,"track":track,"kind":kind,"start_seconds":start});
+                    if kind=="meter"{request["sample_rate"]=json!(self.musical_time.map.sample_rate as u32);}
                     if kind == "midi" {
                         request["bpm"] = json!(120.);
                         request["length_quarters"] = json!(duration * 2.);
@@ -605,7 +643,7 @@ impl State {
             if !self.clips.contains_key(&id) && !self.audio_playlists.contains(&id) && !self.sources.contains_key(&source_id) {break (id,source_id);}
             serial+=1;
         };
-        let clip=Clip { mida_source:None, loop_range:None,output:if track.is_empty(){super::channels::default_output(self)}else{"OFF".into()},lane:input.get("lane").map(|_|number(input,"lane",0.,511.)).transpose()?.unwrap_or(0.),gain:1., fade_in:0.,fade_out:0.,id:id.clone(),track,start,content:Content::Audio{source:source_id.clone(),offset:0.,duration}};
+        let clip=Clip { window:None, mida_source:None, loop_range:None,output:if track.is_empty(){super::channels::default_output(self)}else{"OFF".into()},lane:input.get("lane").map(|_|number(input,"lane",0.,511.)).transpose()?.unwrap_or(0.),gain:1., fade_in:0.,fade_out:0.,id:id.clone(),track,start,content:Content::Audio{source:source_id.clone(),offset:0.,duration}};
         fits(&clip)?;
         if lane>0{self.audio_playlists.append_clip(&clip.track.clone(),lane,clip)?;}else{self.clip_order.push(id.clone());self.clips.insert(id.clone(),clip);}
         if policy!="reject"{self.musical_time.allow_rate_conversion=true;}
@@ -620,9 +658,20 @@ impl State {
     }
 
     fn put_clip(&mut self, input: &Value) -> Result<Value, String> {
-        let clip = parse_clip(input)?;
+        let mut request=input.clone();
+        if input["kind"]=="meter" {
+            let rate=self.musical_time.map.sample_rate;
+            request["sample_rate"]=json!(rate.round() as u32);
+            let start=number(input,"start_seconds",0.,MAX_SECONDS)?;
+            let duration=number(input,"duration_seconds",1./rate,MAX_SECONDS)?;
+            let first=(start*rate).round();let last=((start+duration)*rate).round();
+            if last<=first{return Err("Meter ruler must span at least one sample".into());}
+            request["start_seconds"]=json!(first/rate);request["duration_seconds"]=json!((last-first)/rate);
+        }
+        let clip = parse_clip(&request)?;
         let track = self.tracks.get(&clip.track);
         let kind = match &clip.content {
+            Content::Meter { .. } => "meter",
             Content::Audio { .. } => "audio",
             Content::Midi { .. } => "midi",
             Content::Cc { .. } => "cc",
@@ -634,7 +683,7 @@ impl State {
         super::channels::validate_clip(self,&clip)?;
         if let (Some([a,b]),Content::Audio{source,offset,..})=(clip.loop_range,&clip.content){
             let source=self.sources.get(source).ok_or("decoded source required for loop")?;
-            if b-a<1./source.sample_rate as f64||offset+b>source.samples.len()as f64/source.channels as f64/source.sample_rate as f64+1e-9{return Err("loop exceeds source".into());}
+            if b-a<1./source.sample_rate as f64||(!self.warp.entries.get(&clip.id).is_some_and(|e|e.map.enabled)&&offset+b>source.samples.len()as f64/source.channels as f64/source.sample_rate as f64+1e-9){return Err("loop exceeds source".into());}
             if self.warp.entries.get(&clip.id).is_some_and(|e|e.map.enabled){return Err("Disable warp before looping".into());}
         }
         if self.audio_playlists.contains(&clip.id){return Err("clip ID belongs to a comp lane".into());}
@@ -930,7 +979,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
     if rack_trigger && input["channel"].as_u64().and_then(|index|state.drum_rack.channels.get(index as usize)).is_some_and(|channel|state.freeze.frozen(&channel.track)) {
         return Err("Flatten this frozen pad before playing its source sample".into());
     }
-    let read_only=rack_trigger||matches!(hook,"MixPreview"|"StageLighting"|"Snapshot"|"RenderRange"|"ExportStatus"|"CaptureStatus"|"CaptureInput"|"PianoRoll"|"LocatePanel"|"ProjectPanel"|"PumpWarp");
+    let read_only=rack_trigger||(hook=="DrumRack"&&input["action"]=="stop_sample")||matches!(hook,"MixPreview"|"StageLighting"|"Snapshot"|"RenderRange"|"ExportStatus"|"CaptureStatus"|"CaptureInput"|"PianoRoll"|"LocatePanel"|"ProjectPanel"|"PumpWarp");
     if hook=="CaptureInput" && state.freeze.busy() && input["recording"]==true{return Err("Finish or flatten frozen tracks before recording".into());}
     if hook=="SetTrackMix" && state.freeze.frozen(input["id"].as_str().unwrap_or("")) && ["arm_mode","input_monitor_mode","clear_midi_contents"].iter().any(|key|input.get(key).is_some()){return Err("Frozen tracks cannot record or monitor input".into());}
     if state.freeze.busy() && !read_only{return Err("Finish or cancel track freeze first".into());}
@@ -948,7 +997,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
             | "PutClip"
             | "CreateRangeClips"
             | "RemoveClip"
-            | "TrimAudioClip" | "TrimClip"
+            | "EditClip" | "TrimAudioClip" | "TrimClip"
             | "SetClipLoop"
             | "ReverseAudioClip"
             | "SetClipGain"
@@ -969,11 +1018,14 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
     }
     match hook {
         "MixPreview" => super::mix_preview::step(state,input),
+        "EditClip"=>super::clip_editing::edit(state,input),
         "TrimClip"=>{
+            if input["id"].as_str().and_then(|id|state.clips.get(id).or_else(||state.audio_playlists.clip(id))).is_some_and(|c|matches!(c.content,Content::Audio{..}|Content::Midi{..})){return super::clip_editing::resize(state,input);}
             let id=input["id"].as_str().ok_or("clip id required")?;
             let a=number(input,"start_fraction",0.,1.)?;let b=number(input,"end_fraction",0.,MAX_SECONDS)?;
             let looping=state.clips.get(id).or_else(||state.audio_playlists.clip(id)).is_some_and(|c|c.loop_range.is_some());
-            if b>1.&&!looping{return Err("Enable clip loop before extending".into());}
+            let meter=state.clips.get(id).is_some_and(|c|matches!(c.content,Content::Meter{..}));
+            if b>1.&&!looping&&!meter{return Err("Enable clip loop before extending".into());}
             if a>=b{return Err("Select a nonempty clip range".into());}
             if state.warp.entries.get(id).is_some_and(|e|e.map.enabled){return Err("Disable warp before trimming".into());}
             let c=state.clips.get_mut(id).or_else(||state.audio_playlists.clip_mut(id)).ok_or("unknown clip")?;
@@ -981,12 +1033,12 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
             if c.start+removed+length>MAX_SECONDS{return Err("clip exceeds document bound".into());}
             if length<0.000001{return Err("Clip is too short".into());}
             match &mut c.content {
-                Content::Audio{offset,duration,..}=>{if c.loop_range.is_some()&&removed>0.{return Err("Disable clip loop before moving its start".into());}*offset+=removed;*duration=length;},
-                Content::Midi{quarters,notes,..}=>{
-                    let left=*quarters*a;let right=*quarters*b;
-                    notes.retain_mut(|n|{let end=(n.quarter+n.length).min(right);let start=n.quarter.max(left);n.quarter=start-left;n.length=end-start;n.length>0.});
-                    *quarters=right-left;
+                Content::Meter{frames,rate,..}=>{
+                    let first=((c.start+removed)*f64::from(*rate)).round();let last=((c.start+original*b)*f64::from(*rate)).round();
+                    if last<=first{return Err("Meter ruler must span at least one sample".into());}
+                    *frames=(last-first)as u64;
                 },
+                Content::Audio{..}|Content::Midi{..}=>unreachable!("content windows handle audio and MIDI before legacy CC/meter resize"),
                 Content::Cc3d{duration,generator}=>{let trimmed=generator.trimmed(removed,length);*generator=super::automation_3d::parse(&trimmed.snapshot(),length)?;*duration=length;},
                 Content::Cc{duration,points}=>{
                     let first=automation::evaluate(points,removed);let last=automation::evaluate(points,original*b);
@@ -995,7 +1047,8 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
                     points.push(automation::Point{offset_seconds:length,value:last});*duration=length;
                 },
             }
-            c.start+=removed;c.fade_in=(c.fade_in-removed).max(0.).min(length);c.fade_out=c.fade_out.min(length);
+            c.start+=removed;if let Content::Meter{rate,..}=&c.content{c.start=(c.start*f64::from(*rate)).round()/f64::from(*rate);}
+            c.fade_in=(c.fade_in-removed).max(0.).min(length);c.fade_out=c.fade_out.min(length);
             Ok(state.changed())
         },
         "ReverseAudioClip" => {
@@ -1030,33 +1083,18 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
             Ok(state.changed())
         },
         "TrimAudioClip"=>{
-            let id=input["id"].as_str().ok_or("clip id required")?;
-            let a=number(input,"start_fraction",0.,1.)?;let b=number(input,"end_fraction",0.,1.)?;
-            if a>=b{return Err("Select a nonempty waveform range".into());}
-            if state.warp.entries.get(id).is_some_and(|e|e.map.enabled){return Err("Disable warp before trimming".into());}
-            let c=state.clips.get_mut(id).or_else(||state.audio_playlists.clip_mut(id)).ok_or("unknown clip")?;
-            let Content::Audio{offset,duration,..}=&mut c.content else{return Err("waveform trim requires audio".into())};
-            let removed=*duration*a;let length=*duration*(b-a);
-            if c.loop_range.is_some(){return Err("Disable clip loop before trimming its source".into());}
-            *offset+=removed;c.start+=removed;*duration=length;
-            c.fade_in=(c.fade_in-removed).max(0.).min(length);c.fade_out=c.fade_out.min(length);
-            Ok(state.changed())
+            let id=input["id"].as_str().ok_or("clip id required")?;let c=state.clips.get(id).or_else(||state.audio_playlists.clip(id)).ok_or("unknown clip")?;
+            if !matches!(c.content,Content::Audio{..}){return Err("waveform trim requires audio".into())}if c.loop_range.is_some(){return Err("Disable clip loop before trimming its source".into())}super::clip_editing::resize(state,input)
         },
         "SetClipLoop" => {
-            let id=input["id"].as_str().ok_or("clip id required")?;
-            if state.warp.entries.get(id).is_some_and(|e|e.map.enabled){return Err("Disable warp before changing a source loop".into());}
-            let c=state.clips.get(id).or_else(||state.audio_playlists.clip(id)).ok_or("unknown audio clip")?;
-            let Content::Audio{source,offset,duration}=&c.content else{return Err("clip loop requires audio".into())};
+            let id=input["id"].as_str().ok_or("clip id required")?;let c=state.clips.get(id).or_else(||state.audio_playlists.clip(id)).ok_or("unknown clip")?;
             let enabled=input["enabled"].as_bool().ok_or("enabled boolean required")?;
-            let range=if !enabled {None}else{
-                let a=input["start_seconds"].as_f64().unwrap_or(0.);
-                let b=input["end_seconds"].as_f64().unwrap_or(*duration);
-                let pcm=state.sources.get(source).ok_or("decoded source required")?;
-                if !a.is_finite()||!b.is_finite()||a<0.||b-a<1./pcm.sample_rate as f64||offset+b>pcm.samples.len()as f64/pcm.channels as f64/pcm.sample_rate as f64+1e-9{return Err("loop range exceeds source".into());}
-                Some([a,b])
-            };
-            state.clips.get_mut(id).or_else(||state.audio_playlists.clip_mut(id)).unwrap().loop_range=range;
-            Ok(state.changed())
+            let (offset,limit,tick)=match &c.content{Content::Midi{bpm,quarters,..}=>(c.window.as_ref().map_or(0.,|w|w.offset),quarters*60./bpm,0.000001),Content::Audio{source,offset,duration}=>{let pcm=state.sources.get(source).ok_or("missing source")?;let limit=if state.warp.entries.get(id).is_some_and(|e|e.map.enabled){*duration}else{pcm.samples.len()as f64/pcm.channels as f64/pcm.sample_rate as f64-offset};(0.,limit,1./pcm.sample_rate as f64)},_=>return Err("loop requires MIDI or audio".into())};
+            let a=input["start_seconds"].as_f64().unwrap_or(offset);let b=input["end_seconds"].as_f64().unwrap_or((offset+c.duration()).min(limit));
+            if enabled&&(!a.is_finite()||!b.is_finite()||a<0.||b-a<tick||b>limit+1e-9){return Err("loop range exceeds content".into())}
+            let span=c.duration();let c=state.clips.get_mut(id).or_else(||state.audio_playlists.clip_mut(id)).unwrap();
+            if !enabled&&matches!(c.content,Content::Midi{..}){if let Some([a,_])=c.loop_range{if let Some(w)=&mut c.window{w.offset+=a;}}}
+            c.loop_range=if enabled{Some([a,b])}else{None};if enabled{c.window=Some(super::clip_editing::Window{offset:0.,duration:span});}Ok(state.changed())
         },
         "SetClipGain" => {
             let id=input["id"].as_str().ok_or("clip id required")?;
@@ -1068,7 +1106,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
         "SplitClip" => split_audio_clip(state,input),
         "SetClipFades" => super::clip_fades::edit(state,input),
         "ImportAudio" => state.import_audio(input),
-        "DrumRack" => {state.require_revision(input)?;super::drum_rack::command(state,input)?;if input["action"]=="trigger"{Ok(json!({"revision":state.revision,"drum_rack":state.drum_rack.snapshot()}))}else{Ok(state.changed())}},
+        "DrumRack" => {state.require_revision(input)?;super::drum_rack::command(state,input)?;if matches!(input["action"].as_str(),Some("trigger"|"stop_sample")){Ok(json!({"revision":state.revision,"drum_rack":state.drum_rack.snapshot(&state.sources)}))}else{Ok(state.changed())}},
         "BeginRetrospectiveAudio"|"AppendRetrospectiveAudio"|"CommitRetrospectiveAudio"|"AbortRetrospectiveAudio"|"InsertRetrospectiveMidi"|"UndoRetrospective"|"RedoRetrospective"=>super::retrospective_insert::dispatch(state,hook,input),
         "ExportBegin" => {
             state.require_revision(input)?;
@@ -1159,8 +1197,8 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
             let normalized_kind=if varispeed {json!("cc")}else if input["kind"]=="mida" {json!("midi")}else{input["kind"].clone()};
             let kind = normalized_kind
                 .as_str()
-                .filter(|s| matches!(*s, "audio" | "midi" | "cc" | "cc3d"))
-                .ok_or("track kind must be audio, midi, cc or cc3d")?;
+                .filter(|s| matches!(*s, "audio" | "midi" | "cc" | "cc3d" | "meter"))
+                .ok_or("track kind must be audio, midi, cc, cc3d or meter")?;
             if state.tracks.len() >= 64 && !state.tracks.contains_key(&id) {
                 return Err("track capacity reached".into());
             }
@@ -1379,6 +1417,13 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
             state.clips.insert(id,clip);Ok(state.changed())
         }
         "RemoveClip" => {
+            if let Some(ids)=input["ids"].as_array(){
+                if ids.is_empty()||ids.len()>state.clips.len(){return Err("select existing clips".into());}
+                let ids=ids.iter().map(|v|v.as_str().ok_or("invalid clip id")).collect::<Result<std::collections::BTreeSet<_>,_>>()?;
+                for id in &ids{let c=state.clips.get(*id).ok_or("unknown clip")?;if state.freeze.frozen(&c.track){return Err("Frozen track content is locked until flattening".into());}}
+                for id in &ids{state.clips.remove(*id);state.drum_rack.unlink(id);state.clip_treatments.remove(*id);state.warp.entries.remove(*id);}
+                state.clip_order.retain(|id|!ids.contains(id.as_str()));return Ok(state.changed());
+            }
             let id = name(input, "id")?;
             state.clips.remove(&id).ok_or("unknown clip")?;
             state.drum_rack.unlink(&id);
@@ -1398,6 +1443,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
                 if let Some(output)=input.get("output"){clip.output=output.as_str().ok_or("invalid output")?.into();}
                 super::channels::validate_clip(state,&clip)?;
                 clip.start = number(input, "start_seconds", 0., MAX_SECONDS)?;
+                if let Content::Meter{rate,..}=&clip.content{clip.start=(clip.start*f64::from(*rate)).round()/f64::from(*rate);}
                 if let Some(next)=super::warp_treatment::moved_duration(state,&id,clip.start)? {if let Content::Audio{duration,..}=&mut clip.content{*duration=next;}}
             } else {
                 let new_bpm = number(input, "bpm", 1., 1000.)?;
@@ -1464,6 +1510,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
   assert_eq!(changed,s.snapshot());assert!(!Arc::ptr_eq(&cached,&s.shared_snapshot().document));
   eprintln!("Five 6-second audio snapshots: uncached {:?}, cached {:?}",uncached,warm);
  }
+ #[test] fn marquee_delete_is_atomic_and_one_undo_restores_all(){let mut s=fixture();edit(&mut s,"PutClip",json!({"id":"d","track":"t","kind":"midi","start_seconds":3.,"bpm":120.,"length_quarters":4.,"notes":[]}));let before=s.snapshot();let revision=s.revision;assert!(dispatch(&mut s,"RemoveClip",&json!({"document_revision":revision,"ids":["c","missing"]})).is_err());assert_eq!(s.snapshot(),before);edit(&mut s,"RemoveClip",json!({"ids":["c","d"]}));assert!(s.clips.is_empty());edit(&mut s,"Undo",json!({}));assert_eq!(s.clips.len(),2);assert!(s.clips.contains_key("c")&&s.clips.contains_key("d"));}
  #[test] fn unchanged_document_reuses_the_exact_owned_snapshot_value(){let mut s=fixture();let a=s.shared_snapshot();assert_eq!(a.owned(),s.snapshot());let b=s.shared_snapshot();assert!(Arc::ptr_eq(&a.document,&b.document));}
  #[test] fn edits_publish_a_new_snapshot_without_mutating_existing_readers(){let mut s=fixture();let a=s.shared_snapshot();edit(&mut s,"MoveClip",json!({"id":"c","start_seconds":2.}));let b=s.shared_snapshot();assert!(!Arc::ptr_eq(&a.document,&b.document));assert_eq!(a.document["clips"][0]["start_seconds"],0.);assert_eq!(b.document["clips"][0]["start_seconds"],2.);assert_eq!(b.owned(),s.snapshot());edit(&mut s,"RemoveClip",json!({"id":"c"}));assert_eq!(s.shared_snapshot().owned(),s.snapshot());assert_eq!(b.document["clips"].as_array().unwrap().len(),1);}
  #[test] fn rejected_edits_do_not_replace_valid_cached_data(){let mut s=fixture();let a=s.shared_snapshot();assert!(dispatch(&mut s,"MoveClip",&json!({"document_revision":0,"id":"c","start_seconds":9.})).is_err());assert!(Arc::ptr_eq(&a.document,&s.shared_snapshot().document));}
@@ -1621,7 +1668,7 @@ mod audio_import_tests {
  #[test] fn trim_midi_keeps_absolute_timing_and_undo_restores(){
   let mut s=State::default();call(&mut s,"PutTrack",json!({"id":"t","kind":"midi","name":"T"})).unwrap();
   call(&mut s,"PutClip",json!({"id":"c","track":"t","kind":"midi","start_seconds":2.,"bpm":120.,"length_quarters":8.,"notes":[{"id":"n","quarter":1.,"length_quarters":4.,"pitch":60,"velocity":0.5}]})).unwrap();
-  let before=s.clips["c"].snapshot();call(&mut s,"TrimClip",json!({"id":"c","start_fraction":0.25,"end_fraction":0.75})).unwrap();let c=s.clips["c"].snapshot();assert_eq!(c["start_seconds"],3.);assert_eq!(c["duration_seconds"],2.);assert_eq!(c["notes"][0]["quarter"],0.);assert_eq!(c["notes"][0]["length_quarters"],3.);
+  let before=s.clips["c"].snapshot();call(&mut s,"TrimClip",json!({"id":"c","start_fraction":0.25,"end_fraction":0.75})).unwrap();let c=s.clips["c"].snapshot();assert_eq!(c["start_seconds"],3.);assert_eq!(c["duration_seconds"],2.);assert_eq!(c["notes"][0]["quarter"],1.);assert_eq!(c["notes"][0]["length_quarters"],4.);assert_eq!(c["clip_window"]["offset"],1.);assert_eq!(s.clips["c"].midi_events(0.,10.).unwrap()[0].0,3.);
   call(&mut s,"Undo",json!({})).unwrap();assert_eq!(s.clips["c"].snapshot(),before);
  }
 }

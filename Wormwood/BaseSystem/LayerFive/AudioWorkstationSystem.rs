@@ -9,6 +9,40 @@ use crate::{
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
+// Application world entry owns this reset; DAW/session and theatre re-entry do not.
+pub(super) fn begin_world_onboarding(host:&mut Host){
+ let state=&mut host.audio_workstation;
+ let stop_music=state.onboarding.open;
+ state.settings.set_onboarding_sounds(false);
+ state.onboarding.sounds_cancel_for_world(&mut state.settings);
+ state.onboarding=Default::default();
+ state.tutorial.open=false;
+ if stop_music{state.onboarding.music_request=Some(false);}
+}
+
+fn ensure_drum_pad(host:&mut Host,index:usize)->Result<(),String>{
+ if index>=16{return Err("Drum pad index must be 0..15".into());}
+ loop {let doc=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+ let count=doc["drum_rack"]["channels"].as_array().map_or(0,Vec::len);
+ if count>index{return Ok(());}
+ host.invoke("WorkstationDataSystem.DrumRack",json!({"document_revision":doc["revision"],"action":"add","track":format!("groovebox-pad-{}-{}",doc["revision"],count),"name":format!("Pad {:02}",count+1)}))?;
+ }
+}
+
+// Drum artwork is centered on the physical front facet, before page-tab gutters.
+fn drum_facet(view:Viewport,motion:&crate::workstation::panel_motion::Snapshot,options:Options)
+    ->Result<crate::workstation::piano_roll::Rect,String>{
+    use crate::workstation::{panel_layout,panel_pages};
+    let edge=if panel_pages::enabled(){panel_pages::config().location[5]}else{1};
+    let surface=panel_layout::resolved_surface(view,motion,options,edge)?;
+    let bounds=panel_layout::visual_bounds(view,motion,options)?[edge];
+    let center=bounds.center();let pixels=view.height/1.3;
+    // resolved_surface for the top edge reserves its tabs; the gem itself does not.
+    let size=if edge==0 {panel_layout::panel_shape(view,motion,options,edge)?.safe_rectangle_m}else{surface.size};
+    Ok(crate::workstation::piano_roll::Rect{left:center[0]-size[0]*pixels*0.5,
+        top:center[1]-size[1]*pixels*0.5,width:size[0]*pixels,height:size[1]*pixels})
+}
+
 // The requested overview mode is distinct from its current rendered pose.
 // Use the existing panel slide response so reversing a zoom retains continuity.
 fn advance_canvas_scale(current: f64, target: f64, dt: f64, animate: bool) -> f64 {
@@ -90,6 +124,9 @@ impl StepClock {
 
 #[derive(Default)]
 pub(crate) struct State {
+    summer_shortcut:bool,
+    summer_visible:bool,
+    rhythm:crate::workstation::rhythm_performance::Game,
     galaxy: crate::workstation::sample_galaxy::State,
     galaxy_analysis: crate::workstation::sample_galaxy_analysis::Analysis,
     project:crate::workstation::project::Runtime,
@@ -113,7 +150,11 @@ pub(crate) struct State {
     motion: Motion,
     previous: [bool; 5],
     sfx_pointer_down: bool,
+    sfx_button_down:bool,
+    sfx_hover:Option<String>,
+    sfx_semantic_press:bool,
     sfx_started: bool,
+    onboarding_audio_state:Option<(bool,bool)>,
     sfx_gains: Option<Value>,
     viewport: Option<[f64; 2]>,
     framebuffer: Option<[f64; 2]>,
@@ -137,6 +178,9 @@ pub(crate) struct State {
     arrangement_error: Option<String>,
     piano_workspace:crate::workstation::piano_workspace::Workspace,
     drum_ui:crate::workstation::drum_rack_ui::Ui,
+    drum_sample_picker:crate::workstation::file_picker::Picker,
+    drum_sample_channel:Option<usize>,
+    drum_sample_selection:Option<(Vec<std::path::PathBuf>,bool)>,
     spatial_view: bool,
     view_held: bool,
     playhead_seconds: Option<f64>,
@@ -175,13 +219,14 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(crate) fn saved_session_path(&self)->Option<std::path::PathBuf>{self.project.selected_path().map(std::path::Path::to_owned)}
     pub(crate) fn noise_canceling_active(&self) -> bool {
         self.visual.is_some() && !self.parked && !self.track_io.noise_canceling_off
     }
     fn browser_enabled(&self)->bool { crate::workstation::panel_pages::shown(6) }
     fn browser_groups(&self,view:Viewport,motion:&crate::workstation::panel_motion::Snapshot,options:crate::workstation::panel_layout::Options)->Result<Value,String>{
         let mut catalog=self.plugins.catalog();catalog.extend(self.plugin_browser.library.entries.iter().cloned());catalog.extend(self.arrangement.browser_midi_clips());
-        let groups=crate::workstation::plugin_browser::layout_with_notice(view,motion,options,&catalog,self.plugin_browser.category,self.plugin_browser.scroll,&self.plugin_browser.query,self.plugin_browser.error.as_deref().or(self.audio_import.notice.as_deref()))?.search_focus(self.plugin_browser.search_active).presentation(self.plugin_browser.category,self.plugin_browser.selected());
+        let groups=crate::workstation::plugin_browser::layout_sections(view,motion,options,&catalog,self.plugin_browser.category,self.plugin_browser.scroll,&self.plugin_browser.query,self.plugin_browser.error.as_deref().or(self.audio_import.notice.as_deref()),&self.plugin_browser.collapsed)?.search_focus(self.plugin_browser.search_active).presentation(self.plugin_browser.category,self.plugin_browser.selected());
         self.arrangement.viewports.presentation(view,motion,options,if self.browser_enabled(){groups}else{json!([])})
     }
     #[cfg(test)] pub(crate) fn frozen_observer(&self)->&Value { &self.frozen_view }
@@ -189,7 +234,7 @@ impl State {
     fn desktop_panel_navigation(&mut self, window:&Value, editor_input:&mut Value)->([bool;5],bool) {
         // A loaded clip survives Tab/Escape so its viewport can be restored.
         // Only the visible piano workspace owns the panel navigation keys.
-        let editing=self.piano_workspace.active || self.plugin_browser.search_active || self.galaxy.active()
+        let editing=self.summer_visible || self.summer_shortcut || self.piano_workspace.active || self.plugin_browser.search_active || self.galaxy.active()
             || (editor_input["shift"]==true && editor_input["arrows"][2]==true);
         let pointer=editor_input["pointer"].as_array().and_then(|p|Some([p.first()?.as_f64()?,p.get(1)?.as_f64()?]));
         let bar_shift=self.arrangement.wants_bar_shift(pointer);
@@ -229,7 +274,7 @@ impl State {
                 "loop_control":{"enabled":self.arrangement.loop_enabled(),"pressure":self.loop_control.pressure},"transport_notice":self.transport_notice,
             "audio_startup_error":self.audio_startup_error,
             "frames":self.frames,"piano_roll":self.editor.status(),"piano_workspace":self.piano_workspace.status(),"editor_error":self.editor_error,
-            "spatial_mix":self.spatial_mix.status(),"spatial_error":self.spatial_error,
+            "spatial_mix":{"enabled":false,"status":"disabled"},"spatial_error":self.spatial_error,
             "arrangement":self.arrangement.status(),"arrangement_error":self.arrangement_error,
             "spatial_view":self.spatial_view,"playhead_seconds":self.playhead_seconds,
             "panels":panels});
@@ -268,11 +313,12 @@ impl State {
         let piano_active=preview.is_some()||self.piano_workspace.active;
 
         let rect=if piano_active {crate::workstation::piano_workspace::outer(view)}else{piano_roll_scene::timeline_canvas(view,&motion,options,self.keyboard_controls.timeline_unfitted,true)?};
-        let rack_visible=self.drum_ui.open && !piano_active && motion.panel_visible(Edge::Bottom);
+        let rack_visible=self.drum_ui.open && !piano_active && if crate::workstation::panel_pages::enabled(){crate::workstation::panel_pages::visible(5,&motion)}else{motion.panel_visible(Edge::Bottom)};
         let panel=if crate::workstation::panel_pages::enabled(){crate::workstation::panel_pages::rect(crate::workstation::panel_pages::active_bottom().unwrap_or(2),view,&motion,options)?}else{crate::workstation::panel_layout::visual_bounds(view,&motion,options)?[1]};
         let layout=self.bottom.controls.layout(crate::workstation::bottom_panel::Rect{x:panel.x,y:panel.y,w:panel.width,h:panel.height},&Default::default());
         self.drum_ui.set_reference_height(view.height*view.canvas_scale);
         self.drum_ui.set_panel_bounds(crate::workstation::piano_roll::Rect{left:panel.x,top:panel.y,width:panel.width,height:panel.height});
+        self.drum_ui.center_pads_on(drum_facet(view,&motion,options)?);
         self.drum_ui.place(crate::workstation::piano_roll::Rect{left:layout.content.x,top:layout.content.y,width:layout.content.w,height:layout.content.h});
 
         let bubbles=if rack_visible {self.drum_ui.bubbles(view)}else{piano_workspace.presentation(piano_editor,rect,view)};
@@ -304,11 +350,7 @@ impl State {
                 "timeline":timeline
             });
         request["mixer_panel"]=self.side_mixer.packet.clone();
-        let sidebar=if crate::workstation::panel_pages::visible(6,&motion){
-            let panel=crate::workstation::panel_pages::rect(6,view,&motion,options)?;
-            Some([panel.x,panel.y,panel.width,panel.height])
-        }else{None};
-        self.galaxy.set_layout([rect.left,rect.top,rect.width,rect.height],sidebar);
+        self.galaxy.section_layout(viewport);
         let galaxy=self.galaxy.frame(viewport[0],viewport[1]);
         if galaxy.active {
             request["timeline"]=Value::Null;
@@ -348,9 +390,12 @@ impl State {
         Ok(())
     }
     fn close(&mut self, host: &mut Host, retain: bool) -> Result<(), String> {
+        crate::workstation::background::set_vr_available(false);
+        self.rhythm.close();
         crate::workstation::sample_galaxy::publish(Default::default());
         crate::workstation::localization::clear_input();
         self.audio_import.close();
+        self.drum_sample_picker.close();
         self.rate_import.close();
         self.track_freeze.close(host)?;
         self.drum_ui.cancel(retain);
@@ -372,6 +417,7 @@ impl State {
         if host.system_enabled("EnvironmentAudioSystem") {
             let _=host.invoke("EnvironmentAudioSystem.PreviewAudio",json!({"stop":true}));
         }
+        if crate::workstation::onboarding_audio::native(){crate::workstation::onboarding_audio::presentation(host.root(),false,false);self.onboarding_audio_state=None;}
         self.transport_controls.cancel_pointer();
         self.track_io.cancel();
         self.loop_control.cancel();
@@ -493,9 +539,23 @@ impl State {
                     if hook=="WorkstationDataSystem.PutClip" {self.arrangement.select_clip(&id);}
                 }
             }
-            Action::AudioClipMenu(id)=>{
-                let choice=host.invoke("PluginConnectionSystem.Menu",json!({"items":[{"label":"OPEN AUDIO EDITOR...","value":0}]}))?;
-                if choice["selection"]==0 {self.arrangement.select_clip(&id);self.bottom.controls.open_clip_editor(false);self.bottom_open_requested=true;}
+            Action::MeterClipMenu(id)=>{
+                crate::workstation::meter_track::open_menu(host,&id)?;
+                let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;self.arrangement.sync(&snapshot)?;
+            }
+            Action::ClipMenu(id)=>{
+                let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;let clip=snapshot["clips"].as_array().and_then(|a|a.iter().find(|c|c["id"]==id)).cloned().ok_or("clip disappeared")?;
+                let audio=clip["kind"]=="audio";let musical=clip["kind"]=="midi";let mut items=vec![json!({"label":"DUPLICATE CLIP","value":2})];
+                if audio||musical{items.insert(0,json!({"label":if audio{"OPEN AUDIO EDITOR..."}else{"OPEN PIANO ROLL..."},"value":0}));items.push(json!({"label":if clip["loop_range"].is_array(){"DISABLE CLIP LOOP"}else{"ENABLE CLIP LOOP"},"value":1}));items.push(json!({"label":"SOURCE START... (CMD/CTRL+OPTION-DRAG)","value":3}));items.push(json!({"label":"STRETCH TO HALF LENGTH (OPTION+RIGHT EDGE)","value":4}));items.push(json!({"label":"STRETCH TO DOUBLE LENGTH","value":5}));}
+                let choice=host.invoke("PluginConnectionSystem.Menu",json!({"items":items}))?;
+                let mut edit=None;match choice["selection"].as_u64(){
+                    Some(0)=>{self.arrangement.select_clip(&id);if audio{self.bottom.follow_pad(None,None);self.bottom.controls.open_clip_editor(false);self.bottom_open_requested=true;}else{self.open_roll(host,Some(&id))?;}},
+                    Some(1)=>{edit=Some(("WorkstationDataSystem.SetClipLoop",json!({"id":id,"enabled":!clip["loop_range"].is_array()})));},
+                    Some(2)=>{edit=Some(("WorkstationDataSystem.EditClip",json!({"id":id,"action":"duplicate"})));},
+                    Some(3)=>{let source=if audio{clip["source_offset_seconds"].as_f64().unwrap_or(0.)}else{clip["clip_window"]["offset"].as_f64().unwrap_or(0.)};let steps=[-1.,-0.1,-0.01,-0.001,0.001,0.01,0.1,1.];let mut items=steps.iter().enumerate().map(|(i,d)|json!({"label":format!("SOURCE START {:+.3}s → {:.6}s",d,(source+d).max(0.)),"value":i})).collect::<Vec<_>>();items.push(json!({"label":"SOURCE START 0","value":8}));let step=host.invoke("PluginConnectionSystem.Menu",json!({"items":items}))?;if let Some(i)=step["selection"].as_u64().filter(|i|*i<=8){let seconds=if i==8{0.}else{(source+steps[i as usize]).max(0.)};edit=Some(("WorkstationDataSystem.EditClip",json!({"id":id,"action":"source_start","seconds":seconds})));}},
+                    Some(i @ 4..=5)=>{edit=Some(("WorkstationDataSystem.EditClip",json!({"id":id,"action":"stretch","duration_seconds":clip["duration_seconds"].as_f64().unwrap()*if i==4{0.5}else{2.}})));},_=>{}
+                }
+                if let Some((hook,mut request))=edit{request["document_revision"]=snapshot["revision"].clone();match host.invoke(hook,request){Ok(result)=>{let fresh=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;self.arrangement.sync(&fresh)?;if let Some(id)=result["selected_clip"].as_str(){self.arrangement.select_clip(id);}},Err(e)=>self.arrangement.set_notice(Some(e))}}
             }
             Action::OpenAudioPlaylistMenu(id)=>{
                 self.arrangement.cancel_interaction();
@@ -511,7 +571,7 @@ impl State {
                 self.arrangement.sync(&snapshot)?;
                 result?;
             }
-            Action::OpenWaveform(id)=>{self.arrangement.select_clip(&id);self.bottom.controls.open_clip_editor(false);self.bottom_open_requested=true;}
+            Action::OpenWaveform(id)=>{self.arrangement.select_clip(&id);self.bottom.follow_pad(None,None);self.bottom.controls.open_clip_editor(false);self.bottom_open_requested=true;}
             Action::OpenTrackPlugins(id)=>{
                 self.arrangement.select_track(&id);
                 self.plugins.selected=Some(id);self.plugins.scroll=0.;
@@ -603,6 +663,7 @@ fn unused_id(items:&Value,prefix:&str)->String {
 }
 
 fn feedback(state: &mut State, host: &mut Host, cue: &str) {
+    if state.onboarding.open&&crate::workstation::onboarding_audio::native(){let(script,gain)=state.settings.sound(cue);crate::workstation::onboarding_audio::cue(host.root(),script,gain);return;}
     if host.chuck.prepared_entity().is_none() { return; }
     let gains = state.sfx_gains.get_or_insert_with(|| {
         let path = host.root().join("Procedures/chuck/daw/gains.json");
@@ -617,7 +678,55 @@ fn feedback(state: &mut State, host: &mut Host, cue: &str) {
     if let Err(error) = result { eprintln!("Workstation SFX {cue}: {error}"); }
 }
 
+// Semantic UI feedback is resolved before modal input guards consume clicks.
+fn semantic_button_at(surface:&Value,point:[f64;2])->Option<String>{
+ surface["groups"].as_array().into_iter().flatten().rev()
+ .filter(|g|g["accessibility_hidden"]!=true)
+ .flat_map(|g|g["accessibility"].as_array().into_iter().flatten())
+ .find(|c|c["role"]=="button"&&c["enabled"]!=false&&serde_json::from_value::<[f64;4]>(c["rect"].clone()).is_ok_and(|r|point[0]>=r[0]&&point[1]>=r[1]&&point[0]<r[0]+r[2]&&point[1]<r[1]+r[3]))
+ .and_then(|c|c["id"].as_str().map(str::to_owned))
+}
+fn semantic_feedback(state:&mut State,host:&mut Host,input:&Value){
+ let focused=input["editor"]["focused"]!=false&&input["editor"]["transport_pointer_cancelled"]!=true;
+ let hovered=if focused{serde_json::from_value::<[f64;2]>(input["editor"]["pointer"].clone()).ok().and_then(|p|semantic_button_at(&state.plugin_surface,p))}else{None};
+ if hovered!=state.sfx_hover{if hovered.is_some(){feedback(state,host,"button_hover");}state.sfx_hover=hovered.clone();}
+ state.sfx_semantic_press=false;
+ let mut samples:Vec<_>=input["editor"]["transport_pointer_events"].as_array().into_iter().flatten().filter_map(|e|Some((e["left"].as_bool()?,serde_json::from_value::<[f64;2]>(e["pointer"].clone()).ok()?))).collect();
+ if let Ok(point)=serde_json::from_value::<[f64;2]>(input["editor"]["pointer"].clone()){samples.push((input["editor"]["left"]==true,point));}
+ for (down,point) in samples{if focused&&down&&!state.sfx_button_down{if let Some(id)=semantic_button_at(&state.plugin_surface,point){if !id.starts_with("transport-"){feedback(state,host,"button_click");state.sfx_semantic_press=true;}}}state.sfx_button_down=down;}
+ if !focused{state.sfx_button_down=input["editor"]["left"]==true;}
+}
+
 fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, String> {
+    let was_summer=state.summer_visible;
+    let up=input["editor"]["arrows"][2]==true;
+    let down=input["editor"]["arrows"][3]==true;
+    let navigation=input["editor"]["shift"]==true && (up||down);
+    let edge=navigation && !state.summer_shortcut;
+    state.summer_shortcut=navigation;
+    let can_enter=!state.galaxy.active() && !state.piano_workspace.active && !state.rhythm.active()
+        && !state.settings.open && !state.onboarding.open && !state.plugin_browser.search_active
+        && input["modal_open"]!=true && input["text_input_active"]!=true && !host.workstation_export.blocks_timeline_commands();
+    let toggle=edge && if was_summer { up && !down } else { down && !up && can_enter };
+    if toggle||was_summer{
+        match host.workstation.with(|s|s.summer_editor(toggle)){Ok(open)=>state.summer_visible=open,Err(e)=>{state.summer_visible=false;state.piano_workspace.notice=Some(e);}}
+    }
+    let mut section_input;
+    let input=if was_summer || state.summer_visible || (navigation && !edge && !state.galaxy.active()) {
+        section_input=input.clone();
+        section_input["editor"]=json!({"focused":false,"transport_pointer_cancelled":true});
+        section_input["keys"]=json!([false,false,false,false,false]);
+        &section_input
+    }else{input};
+    // Full-QWERTY performance owns typing; pointer controls and MIDI remain live.
+    let full_guard=if state.midi_sender.capture_typing() && !state.settings.open && !state.onboarding.open
+        && input["text_input_active"]!=true && input["browser_search_active"]!=true
+        && !state.plugin_browser.search_active && input["editor"]["command"]!=true && input["editor"]["alt"]!=true {
+        let mut guarded=input.clone();
+        guarded["editor"]=crate::workstation::midi_keyboard::performance_editor(&input["editor"]);
+        Some(guarded)
+    }else{None};
+    let input=full_guard.as_ref().unwrap_or(input);
     let accessible_input=crate::workstation::localization::input(input);let input=&accessible_input;
     let mut stages=StepClock::new(state.step_timings.is_some());
     if state.visual.is_none() {
@@ -650,6 +759,53 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     {
         return Err("workstation viewport dimensions must be within 1..16384".into());
     }
+    if std::mem::take(&mut state.piano_workspace.rhythm_request){
+        let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+        let id=state.editor.status()["clip_id"].clone();
+        if let Some(clip)=snapshot["clips"].as_array().into_iter().flatten().find(|c|c["id"]==id){
+            if let Err(e)=state.rhythm.open(clip.clone()){state.piano_workspace.notice=Some(e);}
+            else{host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"pause"}))?;}
+        }
+    }
+    let rhythm_was_active=state.rhythm.active();
+    if rhythm_was_active{
+        let commands=state.rhythm.update(&input["editor"],viewport[0],viewport[1]);
+        for command in commands{
+            let Some(session)=state.rhythm.session.as_ref()else{break};
+            let track=session.course.track.clone();
+            match command["action"].as_str(){
+                Some("play")=>{
+                    let audio=host.invoke("EnvironmentAudioSystem.Status",Value::Null)?;
+                    let rate=audio["transport"]["sample_rate"].as_u64().unwrap_or(48000);
+                    let start=session.original["start_seconds"].as_f64().unwrap_or(0.);
+                    host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"play","start_frame":(start*rate as f64).round()as u64}))?;
+                }
+                Some("pause")=>{host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"pause"}))?;}
+                Some("note")=>{
+                    let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+                    let channel=snapshot["drum_rack"]["channels"].as_array().and_then(|c|c.iter().position(|c|c["track"]==track&&c["source"].is_string()));
+                    if let Some(channel)=channel{
+                        host.invoke("WorkstationDataSystem.DrumRack",json!({"document_revision":snapshot["revision"],"action":"trigger","channel":channel,"pitch":command["pitch"],"velocity":command["velocity"]}))?;
+                    }else{host.invoke("EnvironmentAudioSystem.MidiInput",json!({"track":track,"pitch":command["pitch"],"velocity":command["velocity"],"source":"preview"}))?;}
+                }
+                Some("apply"|"close")=>{
+                    let proposal=if command["action"]=="apply"{
+                        let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+                        let original=snapshot["clips"].as_array().into_iter().flatten().find(|c|c["id"]==session.course.clip).ok_or("Performance clip was deleted")?;
+                        Some(session.take.proposal(&session.course,original)?)
+                    }else{None};
+                    for tone in session.course.targets.iter().flat_map(|t|&t.tones){let _=host.invoke("EnvironmentAudioSystem.MidiInput",json!({"track":track,"pitch":tone.pitch,"velocity":0.,"source":"preview"}));}
+                    host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"pause"}))?;
+                    state.rhythm.close();
+                    if let Some(mut proposal)=proposal{state.begin_event(host)?;let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;proposal["document_revision"]=snapshot["revision"].clone();host.invoke("WorkstationDataSystem.PutClip",proposal)?;}
+                }
+                _=>{}
+            }
+        }
+    }
+    let mut guarded=input.clone();
+    if rhythm_was_active{guarded["editor"]=json!({"focused":false,"transport_pointer_cancelled":true});}
+    let input=&guarded;
     state.settings.load();
     let motion_before=state.motion.snapshot();
     state.motion.set_animations_enabled(state.settings.panel_animations());
@@ -663,24 +819,14 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         let (completed,total)=state.galaxy_analysis.progress();
         state.galaxy.set_loading_progress(completed,total);
     }
-    let galaxy_view=Viewport{width:viewport[0],height:viewport[1],canvas_scale:state.canvas_scale};
-    let galaxy_motion=state.motion.snapshot();
-    let galaxy_options=state.origami_control.mode.options(state.swap_sides,state.swap_horizontal);
-    let galaxy_canvas=piano_roll_scene::timeline_canvas(galaxy_view,&galaxy_motion,galaxy_options,state.keyboard_controls.timeline_unfitted,true)?;
-    let galaxy_sidebar=if crate::workstation::panel_pages::visible(6,&galaxy_motion){
-        let p=crate::workstation::panel_pages::rect(6,galaxy_view,&galaxy_motion,galaxy_options)?;Some([p.x,p.y,p.width,p.height])
-    }else{None};
-    let galaxy_bounds=[galaxy_canvas.left,galaxy_canvas.top,galaxy_canvas.width,galaxy_canvas.height];
-    state.galaxy.set_layout(galaxy_bounds,galaxy_sidebar);
-    let inside=|r:[f64;4],p:[f64;2]|p[0]>=r[0]&&p[0]<r[0]+r[2]&&p[1]>=r[1]&&p[1]<r[1]+r[3];
+    state.galaxy.section_layout(viewport);
     let mut galaxy_input=input["editor"].clone();
-    galaxy_input["blocked"]=json!(serde_json::from_value::<[f64;2]>(galaxy_input["pointer"].clone()).ok().is_some_and(|p|!inside(galaxy_bounds,p)&&!galaxy_sidebar.is_some_and(|r|inside(r,p))));
     galaxy_input["up"]=galaxy_input["arrows"][2].clone();
     galaxy_input["down"]=galaxy_input["arrows"][3].clone();
     galaxy_input["space"]=galaxy_input["transport_toggle_pressed"].clone();
     let galaxy_modal=state.settings.open || state.onboarding.open || input["modal_open"]==true;
     if galaxy_modal {galaxy_input=json!({"focused":false});}
-    galaxy_input["navigation_allowed"]=json!(host.backend()=="WebGPU"&&!galaxy_modal&&!state.piano_workspace.active&&!state.plugin_browser.search_active&&!host.workstation_export.blocks_timeline_commands());
+    galaxy_input["navigation_allowed"]=json!(host.backend()=="WebGPU"&&!was_summer&&!state.summer_visible&&!galaxy_modal&&!state.piano_workspace.active&&!state.plugin_browser.search_active&&!host.workstation_export.blocks_timeline_commands());
     let galaxy_action=state.galaxy.update_packet(&galaxy_input,viewport[0],viewport[1],dt);
     if let Some(action)=galaxy_action {
         use crate::workstation::sample_galaxy::Action;
@@ -755,6 +901,9 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         state.onboarding.restore_preferences=false;
     }
     if let Some(p)=piano_roll_scene::input(&input["editor"]).pointer{crate::workstation::background::set_pointer([(p[0]/tutorial_view.width)as f32,(p[1]/tutorial_view.height)as f32]);}
+    state.settings.set_onboarding_sounds(state.onboarding.open);
+    if crate::workstation::onboarding_audio::native(){let audio_state=(state.onboarding.open,state.onboarding.presentation_music());if state.onboarding_audio_state!=Some(audio_state){crate::workstation::onboarding_audio::presentation(host.root(),audio_state.0,audio_state.1);state.onboarding_audio_state=Some(audio_state);}}
+    semantic_feedback(state,host,input);
     let onboarding_guard=if state.computer_screen {None}else{state.onboarding.guard_input(input,tutorial_view,&mut state.settings)};
     if onboarding_guard.is_some(){state.viewport=None;}
     let input=onboarding_guard.as_ref().unwrap_or(input);
@@ -773,7 +922,10 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         picker_editor["pointer"]=picker_editor["quick_search_pointer"].clone();
     }
     let rate_owns=state.rate_import.input(&picker_editor,tutorial_view,host.root());
-    let picker_owns=rate_owns || state.plugins.deck_input(host,&picker_editor,tutorial_view) || state.audio_import.input(&picker_editor,tutorial_view);
+    let drum_sample_owns=state.drum_sample_picker.input(&picker_editor,tutorial_view);
+    if let Some(selection)=state.drum_sample_picker.take_selection(){state.drum_sample_selection=Some(selection);}
+    else if !state.drum_sample_picker.open{state.drum_sample_channel=None;}
+    let picker_owns=rate_owns || drum_sample_owns || state.plugins.deck_input(host,&picker_editor,tutorial_view) || state.audio_import.input(&picker_editor,tutorial_view);
     if picker_owns {state.viewport=None;}
     let picker_guard=if picker_owns {
         let mut guarded=input.clone();guarded["keys"]=json!([false,false,false,false,false]);
@@ -796,7 +948,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         ||host.workstation_export.blocks_timeline_commands()||input["modal_open"]==true||input["loading"]==true||input["text_input_active"]==true)?;
     if quick_query_before!=state.plugin_browser.query {state.viewport=None;}
     let search_before=(state.plugin_browser.query.clone(),state.plugin_browser.search_active);
-    let search_layout=crate::workstation::plugin_browser::layout_with_notice(tutorial_view,&state.motion.snapshot(),state.origami_control.mode.options(state.swap_sides,state.swap_horizontal),&[],state.plugin_browser.category,state.plugin_browser.scroll,&state.plugin_browser.query,state.plugin_browser.error.as_deref().or(state.audio_import.notice.as_deref()))?;
+    let search_layout=crate::workstation::plugin_browser::layout_sections(tutorial_view,&state.motion.snapshot(),state.origami_control.mode.options(state.swap_sides,state.swap_horizontal),&[],state.plugin_browser.category,state.plugin_browser.scroll,&state.plugin_browser.query,state.plugin_browser.error.as_deref().or(state.audio_import.notice.as_deref()),&state.plugin_browser.collapsed)?;
     let browser_disabled=!state.browser_enabled();
     let (audio_error_owns,open_audio)=state.plugin_browser.audio_error_input(&input["editor"],&search_layout,state.settings.open||!state.browser_enabled());
     if open_audio{state.settings.show_audio();state.viewport=None;}
@@ -859,7 +1011,14 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
                 Edge::Bottom if swap_horizontal => Edge::Top,
                 _ => edge,
             };
-            if !overview_requested
+            if input["expand"] == true && overview_requested {
+                // Alt/Option+arrow keeps its resize meaning in overview. The
+                // expanded preference affects the miniature panel geometry;
+                // explicitly reveal it if it was parked at the edge.
+                if motion.toggle_expanded(logical) {
+                    motion.set_overview_hidden(logical,false);
+                }
+            } else if !overview_requested
                 && input["expand"] == true
             {
                 motion.cycle_panel_view(logical);
@@ -906,17 +1065,11 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     let capture = input["capture"] == true;
     let view=Viewport {width:viewport[0],height:viewport[1],canvas_scale};
     // The floating instrument consumes pointer input without blocking its MIDI keys.
-    let popout_options=state.origami_control.mode.options(swap_sides,swap_horizontal);
-    let popout_launcher=if state.track_io.page==1 && motion.snapshot().panel_visible(if crate::workstation::panel_pages::enabled(){Edge::ALL[crate::workstation::panel_pages::config().location[9]]}else{Edge::Right}) && !state.piano_workspace.active {
-        let panel=if crate::workstation::panel_pages::enabled(){crate::workstation::panel_pages::rect(9,view,&motion.snapshot(),popout_options)?}else{crate::workstation::panel_layout::visual_bounds(view,&motion.snapshot(),popout_options)?[3]};
-        let r=crate::workstation::keyboard_toggle::option_rect(panel,crate::workstation::keyboard_toggle::POPOUT_SLOT);
-        (r.y+r.height<=panel.y+panel.height-if panel.width<276. {138.}else{81.6}).then_some(r)
-    }else{None};
     let popout_blocked=state.bottom.controls.consumes_pointer() || state.computer_screen || state.settings.open || state.onboarding.open || state.track_freeze.active()
         || state.arrangement.is_interacting() || state.plugins.consumes_input() || state.browser_selection.owns_pointer()
         || state.plugin_browser.owns_pointer() || state.transport_controls.owns_pointer() || state.track_io.owns_pointer()
         || input["text_input_active"]==true || input["modal_open"]==true;
-    let popout_owns=state.keyboard_popout.update(&input["editor"],view,popout_launcher,&mut state.midi_sender,popout_blocked);
+    let popout_owns=state.keyboard_popout.update(&input["editor"],view,&mut state.midi_sender,popout_blocked);
     state.keyboard_controls.chord_mode=state.midi_sender.chord_mode;
     let popout_guard=if popout_owns {
         let mut guarded=input.clone();
@@ -927,7 +1080,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         Some(guarded)
     }else{None};
     let input=popout_guard.as_ref().unwrap_or(input);
-    let old_options=state.origami_control.mode.options(swap_sides,swap_horizontal);
+
     if let Some(page)=input["right_panel_page"].as_u64().filter(|p|*p<=2){state.track_io.page=(page as usize).min(1);}
     state.settings.routing.sync(&tutorial_document);
     state.settings.theme_supported=state.embedded||host.backend()=="WebGPU";
@@ -940,8 +1093,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     if capturing_shortcut {settings_input.escape=false;}
     let settings_gear_visible=cfg!(any(target_os="macos",target_os="ios")) && !state.computer_screen;
     let settings_open_hit=|pointer:Option<[f64;2]>|pointer.is_some_and(|p|
-        (settings_gear_visible && crate::workstation::settings::Settings::gear_hit(view,p))
-        || (state.track_io.page==1 && crate::workstation::origami_control::hit_for(view,&motion.snapshot(),old_options,p,"SETTINGS")));
+        settings_gear_visible && crate::workstation::settings::Settings::gear_hit(view,p));
     let settings_blocked=state.arrangement.cc3d_editor_open() ||state.arrangement.is_interacting()||state.plugins.consumes_input()
         ||state.browser_selection.owns_pointer()||state.plugin_browser.owns_pointer()||state.keyboard_controls.owns_pointer()
         ||state.track_io.owns_pointer()||state.transport_controls.owns_pointer()||state.loop_control.owns_pointer()
@@ -958,7 +1110,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     modal_owns_input|=state.settings.update(&settings_input,view,settings_open_hit(settings_input.pointer),settings_blocked,settings_focused);
     if let Some((script,gain))=state.settings.sound_preview.take() {
         if gain>0. {
-            let result=if host.chuck.prepared_entity().is_some(){state.begin_event(host).and_then(|()|host.invoke("ChuckConnectionSystem.Compile",json!({"script":script,"feedback_gain":gain})))}else{Err("Audio is not ready. Choose an audio device in Settings.".into())};
+            let result=if state.onboarding.open&&crate::workstation::onboarding_audio::native(){crate::workstation::onboarding_audio::cue(host.root(),script,gain);Ok(Value::Null)}else if host.chuck.prepared_entity().is_some(){state.begin_event(host).and_then(|()|host.invoke("ChuckConnectionSystem.Compile",json!({"script":script,"feedback_gain":gain})))}else{Err("Audio is not ready. Choose an audio device in Settings.".into())};
             if let Err(error)=result {let message=format!("Could not preview sound: {error}");state.onboarding.sound_error(message.clone());state.settings.notice=Some(message);}
         }
     }
@@ -1004,7 +1156,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         let left = input["editor"]["left"] == true;
         let pressed = input["editor"]["transport_pointer_events"].as_array()
             .is_some_and(|events| events.iter().any(|event| event["left"] == true));
-        if pressed || (left && !state.sfx_pointer_down) { feedback(state,host,"cursor_click"); }
+        if !state.sfx_semantic_press && (pressed || (left && !state.sfx_pointer_down)) { feedback(state,host,"cursor_click"); }
         if mobile_changed { feedback(state,host,"workspace_swoosh"); }
         if state.settings.open != settings_was_open {
             feedback(state,host, if state.settings.open { "daw_open" } else { "daw_close" });
@@ -1012,14 +1164,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     }
     state.sfx_pointer_down = input["editor"]["left"] == true;
     let lightbox_changed=lightbox_before!=state.settings.packet() || settings_surface_before!=state.settings.surface(view,None);
-    let settings_hit=state.track_io.page==1 && serde_json::from_value::<[f64;2]>(input["editor"]["pointer"].clone()).ok()
-        .is_some_and(|p|crate::workstation::origami_control::hit(view,&motion.snapshot(),old_options,p));
-    let settings_was_captured=state.origami_control.owns_pointer();
-    let settings_changed=state.origami_control.update(input["editor"]["left"]==true,settings_hit,
-        modal_owns_input||state.piano_workspace.active||state.arrangement.is_interacting()||state.spatial_mix.is_interacting()
-        ||state.keyboard_controls.owns_pointer()||state.track_io.owns_pointer()||state.plugins.owns_pointer()||state.transport_controls.owns_pointer()||state.loop_control.owns_pointer()||state.browser_capture||state.browser_selection.owns_pointer()||state.plugin_browser.owns_pointer()
-        ||input["editor"]["focused"]==false||input["editor"]["transport_pointer_cancelled"]==true);
-    let settings_owns_input=modal_owns_input||settings_was_captured||state.origami_control.owns_pointer();
+    let settings_owns_input=modal_owns_input;
     let options=state.origami_control.mode.options(swap_sides,swap_horizontal);
     let page_hit=if !state.settings.open&&!state.onboarding.open&&!state.piano_workspace.active {
         crate::workstation::panel_pages::input(&input["editor"],view,&motion.snapshot(),options)
@@ -1053,16 +1198,73 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         state.piano_workspace.mix_preview=mix_preview;
     }
     state.arrangement.sync(&rack_snapshot)?;
+    if let Some((paths,folders))=state.drum_sample_selection.take(){
+        let channel=state.drum_sample_channel.take();
+        match (channel,folders,paths.into_iter().next()) {
+            (Some(channel),false,Some(path)) if channel<rack_snapshot["drum_rack"]["channels"].as_array().map_or(0,Vec::len)=>{
+                let path=path.to_string_lossy().into_owned();
+                if path.len()>4096 {state.drum_ui.notice=Some("Sample path exceeds the 4096 byte limit".into());}
+                else {
+                    let source=format!("drum-sample-{}-{}-{channel}",rack_snapshot["revision"],state.frames);
+                    state.begin_event(host)?;
+                    state.drum_ui.notice=host.invoke("WorkstationDataSystem.DrumRack",json!({
+                        "document_revision":rack_snapshot["revision"],"action":"import","channel":channel,
+                        "source":source,"path":path
+                    })).err();
+                    rack_snapshot=host.workstation_snapshot_shared()?.document;
+                    state.drum_ui.sync(&rack_snapshot);state.arrangement.sync(&rack_snapshot)?;
+                    state.drum_ui.select_pad(channel);
+                    if state.drum_ui.notice.is_none(){state.bottom.follow_pad(rack_snapshot["drum_rack"]["channels"][channel]["track"].as_str().map(str::to_owned),state.arrangement.selected_clip().map(str::to_owned));}
+
+                }
+            },
+            _=>state.drum_ui.notice=Some("Choose one WAV sample for the selected pad".into()),
+        }
+        state.viewport=None;
+    }
     let rack_input=piano_roll_scene::input(&input["editor"]);
     let rack_blocked=state.arrangement.cc3d_editor_open() || modal_owns_input||host.workstation_export.blocks_timeline_commands()||state.piano_workspace.active||state.spatial_view
         ||state.arrangement.is_interacting()||state.editor.status()["gesture_active"]==true
         ||state.browser_selection.owns_pointer()||state.plugin_browser.owns_pointer()||state.plugins.owns_pointer()
-        ||input["editor"]["focused"]==false||input["editor"]["transport_pointer_cancelled"]==true||!motion.snapshot().panel_visible(Edge::Bottom);
+        ||input["editor"]["focused"]==false||input["editor"]["transport_pointer_cancelled"]==true||!(if crate::workstation::panel_pages::enabled(){crate::workstation::panel_pages::visible(5,&motion.snapshot())}else{motion.snapshot().panel_visible(Edge::Bottom)});
     state.drum_ui.set_reference_height(view.height*view.canvas_scale);
     state.drum_ui.set_panel_bounds(crate::workstation::piano_roll::Rect{left:rack_panel.x,top:rack_panel.y,width:rack_panel.width,height:rack_panel.height});
+    state.drum_ui.center_pads_on(drum_facet(view,&motion.snapshot(),options)?);
     let rack_before=(state.drum_ui.packet(),state.drum_ui.pads());
     let (rack_owns_input,rack_commands,rack_drop)=state.drum_ui.update_events(&rack_input,rack_canvas,rack_blocked,&input["editor"]["transport_pointer_events"]);
     for mut command in rack_commands {
+        if matches!(command["action"].as_str(),Some("select_sample"|"edit_sample")){
+            let channel=command["channel"].as_u64().unwrap_or(0)as usize;
+            let track=rack_snapshot["drum_rack"]["channels"][channel]["track"].as_str().map(str::to_owned).unwrap_or_else(||format!("empty-pad:{channel}"));
+            {
+                state.bottom.follow_pad(Some(track),state.arrangement.selected_clip().map(str::to_owned));
+                if command["action"]=="edit_sample" && rack_snapshot["drum_rack"]["channels"][channel]["source"].is_string(){
+                    state.bottom.controls.open_clip_editor(false);crate::workstation::panel_pages::activate(3);state.bottom_open_requested=true;
+                }
+            }
+            continue;
+        }
+
+        if command["action"]=="instrument_note"{
+            let channel=command["channel"].as_u64().unwrap_or(0)as usize;
+            if let Some(track)=rack_snapshot["drum_rack"]["channels"][channel]["track"].as_str(){
+                state.drum_ui.notice=host.invoke("EnvironmentAudioSystem.MidiInput",json!({"track":track,"pitch":command["pitch"],"velocity":command["velocity"],"source":"preview"})).err();
+            }
+            continue;
+        }
+        if command["action"]=="choose_sample" {
+            ensure_drum_pad(host,command["channel"].as_u64().unwrap_or(0)as usize)?;
+            state.drum_sample_channel=command["channel"].as_u64().map(|channel|channel as usize);
+            state.drum_sample_selection=None;
+            state.drum_sample_picker.open_wav_sample();
+            state.viewport=None;
+            continue;
+        }
+        if command["action"]=="steps" {
+            let channel=command["channel"].as_u64().unwrap_or(0)as usize;
+            ensure_drum_pad(host,channel)?;
+            rack_snapshot=host.workstation_snapshot_shared()?.document;
+        }
         state.begin_event(host)?;
         command["document_revision"]=rack_snapshot["revision"].clone();
         state.drum_ui.notice=host.invoke("WorkstationDataSystem.DrumRack",command).err();
@@ -1123,16 +1325,18 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     if search_owns {editor_input.wheel=[0.;2];}
     let editor_was_open=state.piano_workspace.active;
     let raw_left=editor_input.left;
+    state.keyboard_controls.window_open=state.keyboard_popout.open;
     let keyboard_controls_before=state.keyboard_controls.presentation(state.midi_sender.enabled());
     let keyboard_was_captured=state.keyboard_controls.owns_pointer();
-    let keyboard_panel=crate::workstation::panel_layout::visual_bounds(view,&motion.snapshot(),options)?[3];
+    let keyboard_panel=crate::workstation::panel_pages::rect(9,view,&motion.snapshot(),options)?;
     let keyboard_blocked=state.arrangement.cc3d_editor_open() || state.piano_workspace.active||settings_owns_input||state.arrangement.is_interacting()||state.spatial_mix.consumes_pointer()
         ||state.editor.status()["gesture_active"]==true||state.plugins.consumes_input()||state.browser_selection.owns_pointer()
         ||state.transport_controls.owns_pointer()||state.track_io.owns_pointer()
         ||input["editor"]["focused"]==false||input["editor"]["transport_pointer_cancelled"]==true;
     state.keyboard_controls.ui_scale=view.ui_scale();
     if state.keyboard_controls.update(&input["editor"],keyboard_panel,&mut state.track_io.page,state.midi_sender.enabled(),keyboard_blocked,dt){
-        state.midi_sender.cycle_mode();
+        state.keyboard_popout.toggle(&mut state.midi_sender);
+        state.keyboard_controls.window_open=state.keyboard_popout.open;
         state.keyboard_controls.chord_mode = state.midi_sender.chord_mode;
         state.midi_sender_error=state.flush_midi(host).err();
     }
@@ -1151,16 +1355,14 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         .find(|press|press[0].as_i64()==Some(258));
     let tab_pressed=queued_tab.is_some() || (editor_input.tab && !state.view_held);
     let tab_alt=queued_tab.map_or(editor_input.alt,|press|press[1].as_i64().unwrap_or(0)&4!=0);
-    if tab_pressed && !timeline_input_blocked && !settings_owns_input && !keyboard_owns_input
+    // Spatial Mix is deliberately dormant. Keep its implementation for later,
+    // but do not let its former shortcut change the active workspace.
+    if tab_pressed && !tab_alt && !timeline_input_blocked && !settings_owns_input && !keyboard_owns_input
         && input["text_input_active"]!=true && input["browser_search_active"]!=true {
         if state.arrangement.cc3d_editor_open() {
             state.arrangement.close_cc3d_editor();
             state.piano_workspace.active=false;
             state.spatial_view=false;
-        } else if tab_alt {
-            state.spatial_view=!state.spatial_view;
-            state.piano_workspace.active=false;
-            state.drum_ui.open=false;
         } else {
             let was_piano=state.piano_workspace.active;
             state.piano_workspace.active=!was_piano;
@@ -1173,7 +1375,8 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     }
     state.view_held=editor_input.tab;
     editor_input.tab=false;
-    if let Some(spatial)=input["spatial_view"].as_bool() {state.spatial_view=spatial;}
+    // External workspace requests cannot reactivate the dormant view either.
+    state.spatial_view=false;
     if previous_view!=state.spatial_view {
         state.arrangement.cancel_interaction();
         state.spatial_mix.close();
@@ -1190,11 +1393,12 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
             let path=host.root().join("Procedures/soundtrack/onboarding/Mornings-chill.wav");
             if let Err(e)=host.invoke("EnvironmentAudioSystem.PreviewAudio",json!({"path":path.to_string_lossy()})){state.settings.audio.error=Some(e);}
         }
-        if let Some(play)=state.onboarding.soundtrack_command(&audio,!state.computer_screen){
+        if let Some(play)=(!crate::workstation::onboarding_audio::native()).then(||state.onboarding.soundtrack_command(&audio,!state.computer_screen)).flatten(){
             let command=if play {json!({"path":host.root().join("Procedures/soundtrack/onboarding/Mornings-chill.wav").to_string_lossy()})}else{json!({"fade_out_seconds":1.5})};
             if let Err(e)=host.invoke("EnvironmentAudioSystem.PreviewAudio",command){if play{state.onboarding.music_error(e);}}
         }
         let transport=&audio["transport"];
+        crate::workstation::theme_studio::activity(transport,rack_snapshot["musical_time"]["bpm"].as_f64().unwrap_or(120.),dt);
         tutorial_transport=transport.clone();
         if transport.is_object() {
             state.arrangement.set_loop_from_transport(transport);
@@ -1278,10 +1482,13 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     state.track_io.matrix_colors=state.settings.matrix_colors();
     state.track_io.set_theatre((state.embedded && host.system_enabled("SecurityCameraSystem") && host.theatre.venue.is_some() && io_audio["transport"].is_object()).then_some(io_audio["transport"]["mode"]=="world" && io_audio["transport"]["speakers_enabled"]==true));
     state.track_io.set_loop_enabled(state.arrangement.loop_enabled());
+    state.track_io.options_scroll=state.keyboard_controls.scroll/view.ui_scale();
+    state.track_io.set_origami_mode(state.origami_control.mode);
     state.track_io.set_panel_animations(state.settings.panel_animations());
     state.track_io.set_audio_rays(state.audio_rays);
     state.track_io.set_headset_view((state.eyewear.as_deref()==Some("vr")).then_some(state.headset_camera));
     state.track_io.set_virtual_mic_available(io_audio["virtual_mic_available"]==true);
+    state.track_io.set_desktop_status(io_audio["desktop_audio_available"]==true,io_audio["desktop_audio_error"].as_str().map(str::to_owned));
     let io_blocked=state.arrangement.cc3d_editor_open() || rack_owns_input || keyboard_owns_input || settings_owns_input||transport_owns_pointer||state.piano_workspace.active||state.browser_capture||state.browser_selection.owns_pointer()||state.plugin_browser.owns_pointer()
         ||state.arrangement.is_interacting()||state.spatial_mix.consumes_pointer()||state.plugins.owns_pointer()||timeline_input_blocked;
     state.track_io.lane_layout=state.arrangement.lane_layout;
@@ -1296,6 +1503,8 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         state.begin_event(host)?;
         state.track_io_error=if let Some(save)=request["project_save"].as_bool(){
             let result=state.project.action(host,save);if result.is_ok()&&!save{state.editor=Default::default();state.arrangement.deselect();state.piano_workspace.active=false;}state.viewport=None;result.err()
+        }else if request["origami_cycle"]==true {
+            state.origami_control.mode=state.origami_control.mode.next();state.origami_control.changed_once=true;state.viewport=None;None
         }else if request["lane_layout_cycle"]==true {
             state.arrangement.cycle_lane_layout();state.track_io.lane_layout=state.arrangement.lane_layout;None
         }else if request["import_audio_files"]==true {
@@ -1388,7 +1597,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     let mut catalog=state.plugins.catalog();
     catalog.extend(state.plugin_browser.library.entries.iter().cloned());
         catalog.extend(state.arrangement.browser_midi_clips());
-    let mut catalog_layout=crate::workstation::plugin_browser::layout_with_notice(view,&motion.snapshot(),options,&catalog,state.plugin_browser.category,state.plugin_browser.scroll,&state.plugin_browser.query,state.plugin_browser.error.as_deref().or(state.audio_import.notice.as_deref()))?;
+    let mut catalog_layout=crate::workstation::plugin_browser::layout_sections(view,&motion.snapshot(),options,&catalog,state.plugin_browser.category,state.plugin_browser.scroll,&state.plugin_browser.query,state.plugin_browser.error.as_deref().or(state.audio_import.notice.as_deref()),&state.plugin_browser.collapsed)?;
     if state.plugin_browser.quick.open {catalog_layout=state.plugin_browser.quick_layout(view,&catalog)?;}
     let mut catalog_input=if quick_owns {piano_roll_scene::input(&quick_editor)}else{raw_editor_input.clone()};
     if quick_owns {catalog_input.wheel=[0.,0.];}
@@ -1414,7 +1623,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         let _=host.invoke("PluginConnectionSystem.Command",json!({"op":"browser_preview_cancel"}));
     }
     let trash_menu_before=state.plugin_browser.trash_surface();
-    let browser_before=(state.plugin_browser.category,state.plugin_browser.scroll);
+    let browser_before=(state.plugin_browser.category,state.plugin_browser.scroll,state.plugin_browser.collapsed.len());
     let catalog_was_captured=state.plugin_browser.owns_pointer();
     let (viewport_owns,viewport_changed)=state.arrangement.viewports.update(&raw_editor_input,view,&motion.snapshot(),options,catalog_was_captured||(browser_disabled&&!crate::workstation::panel_pages::enabled())||browser_blocked || state.piano_workspace.active || input["editor"]["focused"]==false,&io_events)?;
     for mut command in std::mem::take(&mut state.arrangement.viewports.pending_take_commands){
@@ -1453,7 +1662,9 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
                     }
                 }
                 let p=if quick_owns {catalog_drop_input.pointer?}else{point};
+                if !browser.dragging_audio()&&state.drum_ui.sample_pad_at(p).is_some(){return Some(json!({"id":"groovebox","kind":"midi"}));}
                 if browser.dragging_audio() {
+                    if state.drum_ui.sample_pad_at(p).is_some(){return Some(json!({"id":"groovebox","kind":"audio"}));}
                     return arrangement.audio_drop(rect,p).ok().map(|(id,_,_)|json!({"id":id,"kind":"audio"}));
                 }
                 if state.bottom.controls.page==crate::workstation::bottom_panel::Page::Plugins
@@ -1497,6 +1708,15 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         },other=>other
     };
     if let Some(mut command)=state.rate_import.poll().or_else(||plugin_drop.clone()){
+        if command["op"]=="add"&&command["track"]=="groovebox"{
+            if let Some(channel)=drop_position.and_then(|p|state.drum_ui.sample_pad_at(p)){
+                state.begin_event(host)?;ensure_drum_pad(host,channel)?;
+                let doc=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+                host.invoke("WorkstationDataSystem.DrumRack",json!({"document_revision":doc["revision"],"action":"connect","channel":channel}))?;
+                let doc=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+                command["track"]=doc["drum_rack"]["channels"][channel]["track"].clone();command["document_revision"]=doc["revision"].clone();
+            }
+        }
         let audio=host.invoke("EnvironmentAudioSystem.Status",Value::Null)?;
         if let Some(rate)=audio["transport"]["sample_rate"].as_u64().filter(|r|*r>=8000){command["sample_rate"]=json!(rate);}
         if snapshot["musical_time"]["allow_rate_conversion"]==true {
@@ -1504,7 +1724,13 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         }
         let imported=command["op"]=="import_audio";
         let preview=command["op"]=="preview_audio";
-        let result=if preview {host.invoke("EnvironmentAudioSystem.PreviewAudio",command)}else if imported {
+        let pad_target=if imported{drop_position.and_then(|p|state.drum_ui.sample_pad_at(p))}else{None};
+        let result=if let Some(channel)=pad_target {
+            state.begin_event(host)?;ensure_drum_pad(host,channel)?;
+            let doc=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+            host.invoke("WorkstationDataSystem.DrumRack",json!({"document_revision":doc["revision"],"action":"import","channel":channel,
+                "path":command["path"],"source":format!("groovebox-sample-{}-{channel}",doc["revision"])}))
+        }else if preview {host.invoke("EnvironmentAudioSystem.PreviewAudio",command)}else if imported {
             state.begin_event(host)?;
             command["document_revision"]=snapshot["revision"].clone();
             if command["rate_policy"].is_null(){
@@ -1524,6 +1750,8 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         }else{host.invoke("PluginConnectionSystem.Command",command)};
         match result{
             Ok(status)=>{
+                if let Some(channel)=pad_target{let fresh=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;state.drum_ui.sync(&fresh);state.drum_ui.select_pad(channel);state.bottom.follow_pad(fresh["drum_rack"]["channels"][channel]["track"].as_str().map(str::to_owned),state.arrangement.selected_clip().map(str::to_owned));}
+
                 if status["rate_choice_pending"]==true {state.viewport=None;}
                 else if imported {
                     snapshot=std::sync::Arc::new(host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?);
@@ -1572,17 +1800,25 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     if raw_editor_input.left&&raw_editor_input.pointer.is_some_and(|p|p[0]>=rect.left&&p[0]<rect.left+rect.width&&p[1]>=rect.top&&p[1]<rect.top+rect.height)&&!browser_owns_pointer{state.bottom.selected_bus=None;state.side_mixer.selected_bus=None;}
     let (mut bottom_owns_pointer,mut bottom_changed)=state.bottom.update(host,&input["editor"],
         crate::workstation::bottom_panel::Rect{x:bottom_rect.x,y:bottom_rect.y,w:bottom_rect.width,h:bottom_rect.height},
-        bottom_clip.as_deref(),bottom_plugin.as_deref(),dt,bottom_blocked||(crate::workstation::panel_pages::enabled()&&crate::workstation::panel_pages::active_bottom().is_none()),observation,bottom_track.as_deref())?;
+        bottom_clip.as_deref(),bottom_plugin.as_deref(),dt,bottom_blocked||(crate::workstation::panel_pages::enabled()&&crate::workstation::panel_pages::active_bottom().is_none()),observation,bottom_track.as_deref(),state.settings.waveform_palette(),state.settings.liquid_ink_color())?;
 
     if crate::workstation::panel_pages::enabled()&&crate::workstation::panel_pages::shown(1){
         let p=crate::workstation::panel_pages::rect(1,view,&motion.snapshot(),options)?;
         state.side_mixer.controls.external_pages=true;state.side_mixer.controls.horizontal=crate::workstation::panel_pages::config().location[1]>=2;
-        let (owned,changed)=state.side_mixer.update(host,&input["editor"],crate::workstation::bottom_panel::Rect{x:p.x,y:p.y,w:p.width,h:p.height},bottom_clip.as_deref(),bottom_plugin.as_deref(),dt,bottom_blocked||!motion.snapshot().panel_visible(Edge::ALL[crate::workstation::panel_pages::config().location[1]]),observation,bottom_track.as_deref())?;
+        let (owned,changed)=state.side_mixer.update(host,&input["editor"],crate::workstation::bottom_panel::Rect{x:p.x,y:p.y,w:p.width,h:p.height},bottom_clip.as_deref(),bottom_plugin.as_deref(),dt,bottom_blocked||!motion.snapshot().panel_visible(Edge::ALL[crate::workstation::panel_pages::config().location[1]]),observation,bottom_track.as_deref(),state.settings.waveform_palette(),state.settings.liquid_ink_color())?;
         bottom_owns_pointer|=owned;bottom_changed|=changed;
         for a in &state.side_mixer.pending{if let crate::workstation::bottom_panel::Action::SelectTrack(id)=a{state.arrangement.select_track(id);state.plugins.selected=Some(id.clone());}if let crate::workstation::bottom_panel::Action::SelectBus(id)=a{state.bottom.selected_bus=Some(id.clone());state.plugins.selected=Some(id.clone());}}
     }else{if !state.side_mixer.packet.is_null(){bottom_changed=true;}state.side_mixer.packet=Value::Null;}
     if let Some(id)=state.bottom.recalled_clip.take(){let fresh=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;state.arrangement.sync(&fresh)?;state.arrangement.select_clip(&id);}
     for action in &state.bottom.pending {
+        if let crate::workstation::bottom_panel::Action::RackTool(tool)=action {
+            let index=state.bottom.pad_track.as_deref().and_then(|track|snapshot["drum_rack"]["channels"].as_array().and_then(|rows|rows.iter().position(|r|r["track"]==track)).or_else(||track.strip_prefix("empty-pad:")?.parse().ok())).unwrap_or(0);
+            if let Some(mut command)=state.drum_ui.editor_tool(*tool,index){
+                if command["action"]=="choose_sample"{ensure_drum_pad(host,index)?;state.drum_sample_channel=Some(index);state.drum_sample_selection=None;state.drum_sample_picker.open_wav_sample();}
+                else{let fresh=host.workstation_snapshot_shared()?.document;command["document_revision"]=fresh["revision"].clone();state.bottom.notice=host.invoke("WorkstationDataSystem.DrumRack",command).err();}
+            }
+        }
+
         if let crate::workstation::bottom_panel::Action::SelectTrack(id)=action {state.arrangement.select_track(id);state.plugins.selected=Some(id.clone());}
         if let crate::workstation::bottom_panel::Action::SelectBus(id)=action{if snapshot["buses"].as_array().into_iter().flatten().any(|b|b["id"]==*id&&(b["kind"]=="mix"||b["kind"]=="channel")){state.plugins.selected=Some(id.clone());}}
         if let crate::workstation::bottom_panel::Action::CopyLoopback{audio,pointer,snap}=action {
@@ -1793,7 +2029,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     } else if let Some(notice)=arrangement_status["notice"].as_str() {
         format!("Mirror — {notice}")
     } else {
-        "Mirror — Tracks | Double-click MIDI clip: piano roll | Cmd-Shift-M: clip from selection | Tab: piano roll / timeline | Alt-Tab: spatial mix".into()
+        "Mirror — Tracks | Double-click MIDI clip: piano roll | Cmd-Shift-M: clip from selection | Tab: piano roll / timeline".into()
     };
     let caption=if !state.piano_workspace.active && !state.spatial_view && state.arrangement_error.is_none(){
         state.browser_selection.caption().map(|b|format!("{b} | {caption}")).unwrap_or(caption)
@@ -1819,7 +2055,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         let mut catalog=state.plugins.catalog();
         catalog.extend(state.plugin_browser.library.entries.iter().cloned());
         catalog.extend(state.arrangement.browser_midi_clips());
-        let layout=crate::workstation::plugin_browser::layout_with_notice(view,&motion.snapshot(),options,&catalog,state.plugin_browser.category,state.plugin_browser.scroll,&state.plugin_browser.query,state.plugin_browser.error.as_deref().or(state.audio_import.notice.as_deref()))?.search_focus(state.plugin_browser.search_active);
+        let layout=crate::workstation::plugin_browser::layout_sections(view,&motion.snapshot(),options,&catalog,state.plugin_browser.category,state.plugin_browser.scroll,&state.plugin_browser.query,state.plugin_browser.error.as_deref().or(state.audio_import.notice.as_deref()),&state.plugin_browser.collapsed)?.search_focus(state.plugin_browser.search_active);
         let hover=if settings_owns_input||state.piano_workspace.active||state.spatial_view||input["editor"]["focused"]==false{None}else{raw_editor_input.pointer};
         let mut groups=if state.browser_enabled(){layout.presentation_with_hover(state.plugin_browser.category,state.plugin_browser.selected(),hover).as_array().unwrap().clone()}else{Vec::new()};
         if state.browser_enabled() {
@@ -1827,6 +2063,12 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
             if !preview.is_null(){groups.push(preview);}
         }
         if state.browser_enabled()||crate::workstation::panel_pages::enabled(){groups=state.arrangement.viewports.presentation(view,&motion.snapshot(),options,json!(groups))?.as_array().unwrap().clone();}
+        if !state.piano_workspace.active&&!state.settings.open&&!state.spatial_view&&!state.galaxy.active()&&motion.snapshot().timeline_visible(){
+            let exposed=piano_roll_scene::timeline_canvas(view,&motion.snapshot(),options,false,false)?;
+            let glass=crate::workstation::clip_overview::clip_to_opening(state.arrangement.lane_glass_surface(rect),
+                [exposed.left,exposed.top,exposed.width,exposed.height]);
+            if !glass.is_null(){groups.insert(0,glass);}
+        }
         // AUTHOR POLICY: all panel lettering uses the existing embedded etched/
         // laser style, including Browser/Properties. Strip native duplicate text
         // only after the header is added. Keep the shader's authored font and
@@ -1867,11 +2109,12 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
             if crate::workstation::panel_pages::visible(1,&motion.snapshot())&&!state.side_mixer.packet.is_null(){groups.push(crate::workstation::panel_pages::mixer_labels(&state.side_mixer.packet,host.backend()=="WebGPU" && std::env::var("WORMWOOD_WORKSTATION_REFERENCE_OPTICS").as_deref()!=Ok("1")));}
         }
         if state.piano_workspace.active||state.onboarding_stage.piano.is_some() { groups.clear(); }
+        if state.piano_workspace.active&&!state.settings.open{let ink=state.piano_workspace.ink_surface(&state.editor,rect,view);if !ink.is_null(){groups.push(ink);}}
         if !state.computer_screen && !state.settings.open && state.onboarding_stage.piano.is_none() && (state.piano_workspace.active || (!state.spatial_view && motion.snapshot().timeline_visible())) {
             let overview=if state.piano_workspace.active {
                 state.piano_workspace.overview_surface(&state.editor,rect)
             }else{
-                let opening=piano_roll_scene::canvas(view,&motion.snapshot(),options)?;
+                let opening=piano_roll_scene::timeline_canvas(view,&motion.snapshot(),options,false,false)?;
                 crate::workstation::clip_overview::clip_to_opening(state.arrangement.overview_surface(rect),
                     [opening.left,opening.top,opening.width,opening.height])
             };
@@ -1926,6 +2169,10 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
             let instrument=state.keyboard_popout.surface(view,&state.midi_sender);
             if !instrument.is_null(){groups.push(instrument);}
         }
+        if state.drum_sample_picker.open {
+            let sample_surface=state.drum_sample_picker.surface(view);
+            if !sample_surface.is_null(){groups.clear();groups.push(sample_surface);}
+        }
         // Every native overlay shares the same user-selected text scale.
         for group in &mut groups {if let Some(labels)=group["labels"].as_array_mut(){for label in labels {if let Some(size)=label["size"].as_f64(){label["size"]=json!((size*crate::workstation::settings::font_scale()).min(128.));}}}}
         if !state.settings.open&&!state.onboarding.open&&!state.computer_screen {
@@ -1958,8 +2205,17 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         if state.galaxy.active()&&!galaxy_modal{
             groups=state.galaxy.overlay(view.width,view.height)["groups"].as_array().cloned().unwrap_or_default();
         }
+        if state.rhythm.active(){groups=state.rhythm.overlay(view.width,view.height).as_array().cloned().unwrap_or_default();}
+        if std::env::var("WORMWOOD_CAPTURE_LIGHTBOX").as_deref()==Ok("1"){groups=vec![crate::workstation::theme_studio::Editor::lightbox_capture(view)];}
         let mut surface=json!({"groups":groups});crate::workstation::localization::decorate(&mut surface);
         if surface!=state.plugin_surface {
+            if !crate::workstation::plugin_surface::valid(&surface) {
+                for (index, group) in surface["groups"].as_array().into_iter().flatten().enumerate() {
+                    if !crate::workstation::plugin_surface::valid(&json!({"groups":[group]})) {
+                        eprintln!("Invalid workstation surface group {index}: {group}");
+                    }
+                }
+            }
             host.invoke("GraphicsConnectionSystem.PluginSurface",json!({"entity":state.visual.as_ref().unwrap()["entity"],"surface":surface}))?;
             state.plugin_surface=surface;
         }
@@ -1975,7 +2231,10 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         }
         if ghost["preview"]=="tape"{ghost["clip_finish"]=json!(state.settings.clip_finish());ghost["liquid_ink_color"]=json!(state.settings.liquid_ink_color());}
         if !ghost.is_object(){ghost=json!({});}
-        ghost["cursor"]=json!({"active":!state.computer_screen,"request":state.settings.cursor_request,
+        let cursor_role=if state.piano_workspace.active&&!state.settings.open {
+            state.editor.cursor_texture(crate::workstation::piano_workspace::field(crate::workstation::piano_workspace::outer(view)))
+        }else{None};
+        ghost["cursor"]=json!({"active":!state.computer_screen||cursor_role.is_some(),"request":state.settings.cursor_request,"role":cursor_role,
             "root":crate::workstation::cardinal_theme::root(),
             "path":crate::workstation::settings::preferences_path().map(|p|p.with_file_name("cursor-appearance.json"))});
         if ghost!=state.browser_ghost {
@@ -2018,7 +2277,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     let canvas_zoom_animating=canvas_scale!=requested_scale;
     state.style_time += dt;
     let style_due = state.style_animated && state.style_time >= state.style_next_draw;
-    let changed_view = galaxy_was_active != state.galaxy.active() || state.galaxy.active() || trash_menu_before!=state.plugin_browser.trash_surface() || state.rate_import.active() || browser_feedback_before!=(state.audio_import.notice.clone(),state.plugin_browser.error.clone()) || library_before!=state.plugin_browser.library.entries || browser_before!=(state.plugin_browser.category,state.plugin_browser.scroll) || piano_scene_before!=state.piano_workspace.scene(&state.editor,rect) || rack_changed || workspace_before!=state.piano_workspace.status() || mobile_changed || camera_changed || (state.audio_rays && state.camera_view.is_object()) || lightbox_changed || keyboard_controls_changed || bottom_changed || io_changed || loop_before!=state.loop_control.pressure || settings_changed || transport_before!=state.transport_controls.pressure || style_due || plugin_changed || before!=after || previous_view!=state.spatial_view
+    let changed_view = galaxy_was_active != state.galaxy.active() || state.galaxy.active() || trash_menu_before!=state.plugin_browser.trash_surface() || state.rate_import.active() || browser_feedback_before!=(state.audio_import.notice.clone(),state.plugin_browser.error.clone()) || library_before!=state.plugin_browser.library.entries || browser_before!=(state.plugin_browser.category,state.plugin_browser.scroll,state.plugin_browser.collapsed.len()) || piano_scene_before!=state.piano_workspace.scene(&state.editor,rect) || rack_changed || workspace_before!=state.piano_workspace.status() || mobile_changed || camera_changed || (state.audio_rays && state.camera_view.is_object()) || lightbox_changed || keyboard_controls_changed || bottom_changed || io_changed || loop_before!=state.loop_control.pressure || transport_before!=state.transport_controls.pressure || style_due || plugin_changed || before!=after || previous_view!=state.spatial_view
         || arrangement_key.as_ref().map_or_else(
             ||arrangement_before!=state.arrangement.presentation(rect,state.playhead_seconds,Value::Null),
             |key|*key!=state.arrangement.presentation_key(rect,state.playhead_seconds))
@@ -2069,7 +2328,11 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
 // would discard the world GPU resources before immediately recreating them.
 fn update_camera_view(state:&mut State,host:&mut Host,input:&Value,viewport:[f64;2],dt:f64,settings_owns_input:bool,theatre_camera_requested:bool)->Result<(),String>{
     let cycle=input["editor"]["security_camera"]["cycle"]==true || input["editor"]["security_camera"]["cycle_pressed"]==true;
-    if state.eyewear.as_deref()==Some("vr") && cycle && !state.camera_cycle_down && input["editor"]["focused"]!=false && !settings_owns_input && !state.midi_sender.enabled(){state.headset_camera=!state.headset_camera;state.settings.enable_camera_passthrough();}
+    if !crate::workstation::background::vr_active() && state.eyewear.as_deref()==Some("vr") && cycle && !state.camera_cycle_down && input["editor"]["focused"]!=false && !settings_owns_input && !state.midi_sender.enabled(){state.headset_camera=!state.headset_camera;state.settings.enable_camera_passthrough();}
+    if crate::workstation::background::vr_active(){
+        crate::workstation::background::observe_vr(host.environment.view(),&state.frozen_view);
+        state.headset_camera=false;state.camera_view=Value::Null;state.camera_cycle_down=cycle;return Ok(());
+    }
     if state.computer_screen {
         let camera_blocked=state.arrangement.cc3d_editor_open() || settings_owns_input || state.midi_sender.enabled() || input["editor"]["focused"]==false
             || state.arrangement.is_interacting() || state.editor.status()["gesture_active"]==true
@@ -2108,6 +2371,7 @@ fn workstation_access_ready() -> bool {
 }
 
 fn prepare_plugin_catalog(state: &mut State, host: &mut Host) {
+    if crate::workstation::plugin_discovery::take_rescan(){state.plugin_browser.scanned=false;}
     #[cfg(test)] let skip_plugin_scan=host.graphics.test_driver;
     #[cfg(not(test))] let skip_plugin_scan=false;
     if workstation_access_ready() && matches!(crate::platform_profile::CURRENT, crate::platform_profile::Target::MacOS | crate::platform_profile::Target::Windows) && state.browser_enabled() && !state.plugin_browser.scanned && !skip_plugin_scan {
@@ -2116,7 +2380,7 @@ fn prepare_plugin_catalog(state: &mut State, host: &mut Host) {
         if let Err(error)=state.plugin_browser.library.refresh(host.root()){state.plugin_browser.error=Some(error);return;}
         if state.plugin_browser.library.scan_pending(){return;}
         state.plugin_browser.scanned=true;
-        match host.invoke("PluginConnectionSystem.Command",json!({"op":"scan"})) {
+        match host.invoke("PluginConnectionSystem.Command",json!({"op":"scan","refresh":true})) {
             Ok(status)=>state.plugins.refresh(status),
             Err(error)=>state.plugin_browser.error=Some(error),
         }
@@ -2126,6 +2390,7 @@ fn prepare_plugin_catalog(state: &mut State, host: &mut Host) {
 pub(crate) fn enter_world(host: &mut Host, world: crate::worlds::WorldLaunch) -> Result<(), String> {
     let mut project = std::mem::take(&mut host.audio_workstation.project);
     let opened = project.open_world_session(host, &world, &world.project);
+    if opened.is_ok()&&world.ephemeral{project.detach_unsaved();}
     host.audio_workstation.project = project;
     opened.map_err(|e| format!("Could not open {}: {e}", world.name))?;
     host.world = Some(world);
@@ -2133,6 +2398,11 @@ pub(crate) fn enter_world(host: &mut Host, world: crate::worlds::WorldLaunch) ->
 }
 
 pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Value, String> {
+    if hook=="ConfirmQuit"{
+        let mut project=std::mem::take(&mut host.audio_workstation.project);let result=project.confirm_quit(host);host.audio_workstation.project=project;
+        if !matches!(&result,Ok(true)){crate::native_services::cancel_restart();}
+        return result.map(|quit|json!({"quit":quit}));
+    }
     if hook=="PrimeWorld" {
         if !host.audio_workstation.resident {return Ok(Value::Null);}
         let game=json!({"entity":host.graphics.prepared_entity().ok_or("game preload scene missing")?});
@@ -2257,6 +2527,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 state.frozen_view=if state.eyewear.is_some() || state.computer_screen {host.environment.view().clone()}else{Value::Null};
                 // Computer focus freezes the actual observer, independently of furniture.
                 state.settings.ar_backdrop=state.eyewear.as_deref()==Some("ar");
+                crate::workstation::background::set_vr_available(state.eyewear.as_deref()==Some("vr"));
                 if state.computer_screen {state.camera_view=state.frozen_view.clone();state.camera_view["id"]=json!("player");}
                 state.computer_camera=Value::Null;
                 state.headset_camera=false;state.camera_cycle_down=true;
@@ -2453,6 +2724,15 @@ fn browser_gesture_canvas(view: Viewport) -> crate::workstation::piano_roll::Rec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hover_sfx_hits_only_enabled_visible_buttons(){
+        let surface=serde_json::json!({"groups":[{"accessibility":[{"id":"continue","role":"button","enabled":true,"rect":[10,20,100,30]}]},{"accessibility_hidden":true,"accessibility":[{"id":"hidden","role":"button","rect":[10,20,100,30]}]}]});
+        assert_eq!(super::semantic_button_at(&surface,[20.,25.]).as_deref(),Some("continue"));
+        assert_eq!(super::semantic_button_at(&surface,[0.,0.]),None);
+        let mut disabled=surface.clone();disabled["groups"][0]["accessibility"][0]["enabled"]=serde_json::json!(false);
+        assert_eq!(super::semantic_button_at(&disabled,[20.,25.]),None);
+    }
+
     #[test]
     fn browser_drags_survive_panel_refresh_but_cancel_on_resize() {
         use super::*;
@@ -2842,6 +3122,12 @@ fn run_mode(host: &mut Host, input: &Value, embedded: bool) -> Result<Value, Str
         if embedded {unsafe {ww_ios_workstation_focus(true);}}
     }
     let execution = (|| -> Result<&'static str, String> {
+        if std::env::var("WORMWOOD_CAPTURE_LIGHTBOX").as_deref()==Ok("1") && (embedded||limit.is_none()) {return Err("Lightbox capture requires a finite standalone diagnostic".into());}
+        if std::env::var("WORMWOOD_CAPTURE_RHYTHM").as_deref()==Ok("1") {
+            if embedded || limit.is_none() {return Err("Rhythm capture requires a finite standalone diagnostic".into());}
+            let notes:Vec<_>=(0..32).map(|i|json!({"id":format!("capture-{i}"),"quarter":i as f64*0.5,"length_quarters":0.25,"pitch":60+i%7,"velocity":0.8})).collect();
+            host.audio_workstation.rhythm.open(json!({"id":"rhythm-capture","track":"rhythm-capture","kind":"midi","bpm":120.,"start_seconds":0.,"length_quarters":16.,"notes":notes}))?;
+        }
         if std::env::var("WORMWOOD_CHECK_PREAMP").as_deref()==Ok("1") {
             if limit.is_none(){return Err("Preamp diagnostic requires a finite frame limit".into());}
             let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
@@ -3425,13 +3711,14 @@ mark_frame(3);
                 let mut project=std::mem::take(&mut host.audio_workstation.project);
                 let quit=project.confirm_quit(host);
                 host.audio_workstation.project=project;
-                match quit {Ok(true)=>return Ok("window_closed"),Ok(false)=>continue,Err(error)=>{host.audio_workstation.track_io_error=Some(error);continue;}}
+                match quit {Ok(true)=>return Ok("window_closed"),Ok(false)=>{crate::native_services::cancel_restart();continue;},Err(error)=>{crate::native_services::cancel_restart();host.audio_workstation.track_io_error=Some(error);continue;}}
             }
             let menu=&window["flight"]["pause_menu"];
+            if menu["save_world"]==true{if let Err(e)=host.invoke("ApplicationSystem.SaveWorld",Value::Null){host.audio_workstation.track_io_error=Some(e);}}
             use crate::workstation::navigation::{Action as NavigationAction,Input as NavigationInput};
             let navigation_action=navigation.update(NavigationInput {
                 embedded,escape,escape_consumed,pause_open,
-                pause_pressed:window["flight"]["workstation"]["pause_pressed"]==true,
+                pause_pressed:window["flight"]["workstation"]["pause_pressed"]==true && !host.audio_workstation.midi_sender.capture_typing(),
                 resume:menu["resume"]==true,exit_computer:menu["exit_workstation"]==true,
             });
             match navigation_action {
@@ -3439,7 +3726,7 @@ mark_frame(3);
                 NavigationAction::CloseWindow=>{
                     let mut project=std::mem::take(&mut host.audio_workstation.project);
                     let quit=project.confirm_quit(host);host.audio_workstation.project=project;
-                    match quit {Ok(true)=>return Ok("window_closed"),Ok(false)=>continue,Err(error)=>{host.audio_workstation.track_io_error=Some(error);continue;}}
+                    match quit {Ok(true)=>return Ok("window_closed"),Ok(false)=>{crate::native_services::cancel_restart();continue;},Err(error)=>{crate::native_services::cancel_restart();host.audio_workstation.track_io_error=Some(error);continue;}}
                 },
                 _=>{},
             }
@@ -3450,7 +3737,7 @@ mark_frame(3);
                 if menu["quit"]==true {
                     let mut project=std::mem::take(&mut host.audio_workstation.project);
                     let quit=project.confirm_quit(host);host.audio_workstation.project=project;
-                    match quit {Ok(true)=>return Ok("window_closed"),Ok(false)=>continue,Err(error)=>{host.audio_workstation.track_io_error=Some(error);continue;}}
+                    match quit {Ok(true)=>return Ok("window_closed"),Ok(false)=>{crate::native_services::cancel_restart();continue;},Err(error)=>{crate::native_services::cancel_restart();host.audio_workstation.track_io_error=Some(error);continue;}}
                 }
                 #[cfg(target_os="macos")]
                 if menu["host_project"]==true {

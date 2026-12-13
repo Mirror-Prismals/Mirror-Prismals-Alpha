@@ -11,6 +11,7 @@
 #include "InsertAssignment.h"
 #include "StockEq.h"
 #include "StockTuner.h"
+#include "StockVuMeter.h"
 #include "StockBalancePan.h"
 #include "StockSidechain.h"
 #include "AutomationParameters.h"
@@ -51,7 +52,7 @@ struct Insert {
     bool latencyValid=true;
     size_t dryPosition=0;
     std::vector<std::array<float,2>> dryDelay;
-    uint32_t reportedLatency() const { return mirror?ww_stock_latency(mirror->device):stock?(stock->linearPhase.load()?StockEqDsp::LinearPath::latency:0):(tuner||balancePan||sidechain)?0:vst?vst->latencyFrames:clap?clap->latencyFrames:au->latencyFrames; }
+    uint32_t reportedLatency() const { return mirror?ww_stock_latency(mirror->device):stock?(stock->linearPhase.load()?StockEqDsp::LinearPath::latency:0):(vu||tuner||balancePan||sidechain)?0:vst?vst->latencyFrames:clap?clap->latencyFrames:au->latencyFrames; }
     void prepareLatency() {
         const auto next=reportedLatency();
         latencyValid=false;
@@ -62,6 +63,7 @@ struct Insert {
     std::array<float,128> held{};
     std::unique_ptr<LShapingTrackState> stock;
     std::unique_ptr<StockTuner> tuner;
+    std::unique_ptr<StockVuMeter> vu;
     std::unique_ptr<MirrorStock> mirror;
     std::unique_ptr<StockBalancePan> balancePan;
     std::unique_ptr<StockSidechain> sidechain;
@@ -69,8 +71,8 @@ struct Insert {
     StockControls stockControls;
     std::string inlineKind;std::vector<InlineParameter> inlineParameters;
     bool instrument()const{return descriptor.isInstrument;}
-    Vst3UiWindow* window()const{return (mirror||stock||tuner||balancePan||sidechain)?nullptr:vst?vst->uiWindow:clap?clap->uiWindow:au->uiWindow;}
-    std::atomic<bool>& bypass(){return mirror?mirror->bypassed:sidechain?sidechain->bypassed:balancePan?balancePan->bypassed:tuner?tuner->bypassAtomic:stock?stock->bypassed:vst?vst->bypassed:clap?clap->bypassed:au->bypassed;}
+    Vst3UiWindow* window()const{return mirror?mirror->window:(stock||vu||tuner||balancePan||sidechain)?nullptr:vst?vst->uiWindow:clap?clap->uiWindow:au->uiWindow;}
+    std::atomic<bool>& bypass(){return vu?vu->bypassed:mirror?mirror->bypassed:sidechain?sidechain->bypassed:balancePan?balancePan->bypassed:tuner?tuner->bypassAtomic:stock?stock->bypassed:vst?vst->bypassed:clap?clap->bypassed:au->bypassed;}
 };
 struct Host {
     const std::thread::id controlThread=std::this_thread::get_id();
@@ -84,14 +86,14 @@ struct Host {
     bool scanned=false;
     std::map<std::string,std::string> inlineKinds;
     ~Host(){browserPreview.reset();for(auto& p:inserts)destroy(p);ClapSystemLogic::Cleanup(ctx);AudioUnitSystemLogic::CleanupBackend(ctx);}
-    void destroy(Insert& p){if(p.mirror){p.mirror.reset();return;}if(p.sidechain){p.sidechain.reset();return;}if(p.balancePan){p.balancePan.reset();return;}if(p.tuner){p.tuner.reset();return;}if(p.stock){p.stock.reset();return;}if(p.vst)Vst3SystemLogic::Destroy(ctx,p.vst);else if(p.clap)ClapSystemLogic::DestroyPlugin(ctx,p.clap);else AudioUnitSystemLogic::DestroyPlugin(ctx,p.au);}
+    void destroy(Insert& p){if(p.vu){p.vu.reset();return;}if(p.mirror){p.mirror.reset();return;}if(p.sidechain){p.sidechain.reset();return;}if(p.balancePan){p.balancePan.reset();return;}if(p.tuner){p.tuner.reset();return;}if(p.stock){p.stock.reset();return;}if(p.vst)Vst3SystemLogic::Destroy(ctx,p.vst);else if(p.clap)ClapSystemLogic::DestroyPlugin(ctx,p.clap);else AudioUnitSystemLogic::DestroyPlugin(ctx,p.au);}
     Insert& find(uint64_t id){for(auto& p:inserts)if(p.id==id)return p;throw std::runtime_error("Plugin insert no longer exists");}
     static const char* format(HostedPluginFormat f){switch(f){case HostedPluginFormat::Vst3:return "VST3";case HostedPluginFormat::Clap:return "CLAP";case HostedPluginFormat::AudioUnit:return "Audio Unit";case HostedPluginFormat::Vst2:return "VST2";}return "Unknown";}
     Json status(){Json rows=Json::array(),catalog=Json::array();
         for(auto& p:inserts){
             Json row={{"id",p.id},{"track",p.track},{"chain",p.chain},{"name",p.descriptor.name},{"plugin_id",p.descriptor.uniqueId},{"instrument",p.instrument()},
-                {"format",(p.mirror||p.stock||p.tuner||p.balancePan||p.sidechain)?"Stock":format(p.descriptor.format)},{"bypassed",p.bypass().load()},{"latency_frames",p.latencyFrames},
-                {"editor_open",p.window()&&Vst3UI_IsWindowVisible(p.window())},{"stock",bool(p.mirror||p.stock||p.tuner||p.balancePan||p.sidechain)}};
+                {"format",(p.mirror||p.stock||p.vu||p.tuner||p.balancePan||p.sidechain)?"Stock":format(p.descriptor.format)},{"bypassed",p.bypass().load()},{"latency_frames",p.latencyFrames},
+                {"editor_open",p.window()&&Vst3UI_IsWindowVisible(p.window())},{"stock",bool(p.mirror||p.stock||p.vu||p.tuner||p.balancePan||p.sidechain)}};
             if(!p.inlineKind.empty()){
                 row["inline"]=p.inlineKind;row["inline_parameters"]=Json::array();
                 if(p.vst&&p.vst->controller)for(auto& info:p.inlineParameters){
@@ -102,8 +104,10 @@ struct Host {
                     row["inline_parameters"].push_back({{"id",info.id},{"name",info.name},{"value",std::isfinite(value)?value:0.},{"text",CardinalAutomation::title(text,128)},{"steps",info.steps},{"default",info.defaultValue}});
                 }
             }
-            if(p.mirror){row["inline"]="mirror-stock";row["inline_parameters"]=p.mirror->params;}
+            if(p.mirror && p.mirror->hasEditor())row["native_editor"]=true;
+            else if(p.mirror){row["inline"]="mirror-stock";row["inline_parameters"]=p.mirror->params;}
             if(p.sidechain){row["state"]=p.sidechain->state();row["reduction_db"]=p.sidechain->reduction;}
+            if(p.vu){row["state"]=p.vu->state();row["level_dbfs"]=p.vu->dbfs();}
             if(p.balancePan)row["state"]=p.balancePan->state();
             if(p.tuner){row["state"]=p.tuner->state();row["frequency_hz"]=p.tuner->frequency;row["confidence"]=p.tuner->confidence;}
             if(p.stock){
@@ -118,7 +122,7 @@ struct Host {
             }
             // Observe edits made inside a native editor on its control thread.
             // This bounded metadata is never queried by the audio callback.
-            if(!p.stock && !p.tuner && !p.balancePan && !p.sidechain && row["editor_open"].get<bool>()){
+            if(!p.mirror && !p.vu && !p.stock && !p.tuner && !p.balancePan && !p.sidechain && row["editor_open"].get<bool>()){
                 Json values=Json::array();
                 const auto add=[&](uint32_t id,double value){
                     if(values.size()<4096 && std::isfinite(value))values.push_back({id,value});
@@ -137,6 +141,7 @@ struct Host {
         catalog.push_back({{"stock","LShaping"},{"name","U Shaping EQ"},{"format","Stock"},{"instrument",false}});
         catalog.push_back({{"stock","BalancePan"},{"name","Balance / Pan"},{"format","Stock"},{"instrument",false}});
         catalog.push_back({{"stock","Sidechain"},{"name","Sidechain"},{"format","Stock"},{"instrument",false}});
+        catalog.push_back({{"stock","VuMeter"},{"name","VU Meter"},{"format","Stock"},{"instrument",false}});
         catalog.push_back({{"stock","Tuner"},{"name","Tuner"},{"format","Stock"},{"instrument",false}});
         for(size_t i=0;i<ctx.availablePlugins.size();++i){
             auto& p=ctx.availablePlugins[i];
@@ -157,12 +162,12 @@ struct Host {
         }
         return {{"available",true},{"scanned",scanned},{"inserts",rows},{"catalog",catalog},{"sample_rate",ctx.sampleRate}};
     }
-    void open(Insert& p){if(p.mirror||p.stock||p.tuner||p.balancePan||p.sidechain||!p.inlineKind.empty())return;if(p.vst)Vst3SystemLogic::Vst3_OpenPluginUI(*p.vst);else if(p.clap)ClapSystemLogic::OpenPluginUI(*p.clap);else AudioUnitSystemLogic::OpenPluginUI(*p.au);}
+    void open(Insert& p){if(p.mirror){p.mirror->openEditor();return;}if(p.stock||p.vu||p.tuner||p.balancePan||p.sidechain||!p.inlineKind.empty())return;if(p.vst)Vst3SystemLogic::Vst3_OpenPluginUI(*p.vst);else if(p.clap)ClapSystemLogic::OpenPluginUI(*p.clap);else AudioUnitSystemLogic::OpenPluginUI(*p.au);}
     void hide(Insert& p){
         if(!p.window())return;
         if(p.clap&&p.clap->guiCreated&&p.clap->gui)p.clap->gui->hide(p.clap->plugin);
         Vst3UI_HideWindow(p.window());
-        if(p.vst)p.vst->uiVisible=false;else if(p.clap)p.clap->uiVisible=false;else p.au->uiVisible=false;
+        if(p.vst)p.vst->uiVisible=false;else if(p.clap)p.clap->uiVisible=false;else if(p.au)p.au->uiVisible=false;
     }
     void reset(Insert& p){
         std::fill(p.dryDelay.begin(),p.dryDelay.end(),std::array<float,2>{0.f,0.f});p.dryPosition=0;
@@ -172,6 +177,7 @@ struct Host {
         if(p.mirror){if(!ww_stock_reset(p.mirror->device))throw std::runtime_error("Stock effect reset failed");}
         else if(p.sidechain){p.sidechain->reset();}
         else if(p.balancePan){p.balancePan->reset();}
+        else if(p.vu){p.vu->reset();}
         else if(p.tuner){p.tuner->reset();}
         else if(p.stock){LShapingSystemLogic::ResetPath(*p.stock,LShapingSystemLogic::ProcessingPath::Realtime);}
         else if(p.vst){p.vst->processor->setProcessing(false);p.vst->processor->setProcessing(true);p.vst->realtimeResetRequested.store(false);}
@@ -190,8 +196,8 @@ struct Host {
         // Preserve native state and identities while re-activating at the device/export rate.
         ctx.sampleRate=rate;
         for(auto& p:inserts){
-            if(p.mirror){p.mirror->control({{"op","rate"},{"rate",uint32_t(rate)}});p.mirror->refresh();}
-            else if(p.stock||p.tuner||p.balancePan||p.sidechain){}
+            if(p.mirror){bool reopen=p.window()&&Vst3UI_IsWindowVisible(p.window());p.mirror->closeEditor();p.mirror->control({{"op","rate"},{"rate",uint32_t(rate)}});p.mirror->refresh();if(reopen)p.mirror->openEditor();}
+            else if(p.stock||p.vu||p.tuner||p.balancePan||p.sidechain){}
             else if(p.vst){if(!Vst3SystemLogic::Reconfigure(ctx,*p.vst))throw std::runtime_error("VST3 rejected sample rate");}
             else if(p.clap){p.clap->restartRequested.store(true);}
             else AudioUnitSystemLogic::Reconfigure(ctx,*p.au);
@@ -215,7 +221,7 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
         // Pure stock processing tests may own a host on a non-AppKit thread.
         // Native discovery, third-party factories and editor/controller paths
         // require macOS main in addition to the serialized control owner.
-        if(![NSThread isMainThread]&&(op=="scan"||(op=="add"&&q.value("stock","")!="LShaping"&&q.value("stock","")!="Tuner"&&q.value("stock","")!="BalancePan"&&q.value("stock","")!="Sidechain")
+        if(![NSThread isMainThread]&&(op=="scan"||(op=="add"&&q.value("stock","")!="LShaping"&&q.value("stock","")!="Tuner"&&q.value("stock","")!="VuMeter"&&q.value("stock","")!="BalancePan"&&q.value("stock","")!="Sidechain")
             ||op=="editor"||op=="toggle_editor"||op=="browser_preview"||op=="browser_preview_cancel"))throw std::runtime_error("Native plugin discovery and UI require the main thread");
         if(op=="browser_preview_cancel"){
             h.browserPreview.reset();h.reply="{}";return h.reply.c_str();
@@ -260,7 +266,8 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
                     ~ScanTransaction(){if(!committed){host.ctx.availablePlugins=std::move(previous);host.inlineKinds=std::move(inlinePrevious);host.scanned=scanned;}}
                 } transaction(h);
                 h.ctx.availablePlugins.clear();h.inlineKinds.clear();
-                Vst3SystemLogic::Discover(h.ctx,userRoot);ClapSystemLogic::Initialize(h.ctx,root,userRoot);AudioUnitSystemLogic::InitializeBackend(h.ctx,userRoot);
+                h.ctx.scanSystemVst=q.value("scan_system_vst",false);
+                Vst3SystemLogic::Discover(h.ctx,userRoot,h.ctx.scanSystemVst);ClapSystemLogic::Initialize(h.ctx,root,userRoot);AudioUnitSystemLogic::InitializeBackend(h.ctx,userRoot);
                 // These historical binaries share names with Mirror's five stock
                 // packages. Imported copies must not make a disabled mod appear.
                 static const std::array<const char*,6> legacyStockClasses={
@@ -297,12 +304,14 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
             Vst3AvailablePlugin descriptor;
             const bool mirror=q.contains("mirror_device");
             const bool stock=q.value("stock","")=="LShaping";
+            const bool vu=q.value("stock","")=="VuMeter";
             const bool tuner=q.value("stock","")=="Tuner";
             const bool balancePan=q.value("stock","")=="BalancePan";
             const bool sidechain=q.value("stock","")=="Sidechain";
             if(mirror){const auto& entry=q.at("mirror_device");descriptor.uniqueId=entry.at("stock");descriptor.name=entry.at("name");descriptor.isInstrument=entry.at("instrument");}
             else if(sidechain){if(chain!="playback"||kind=="mix")throw std::runtime_error("Sidechain requires a track or channel playback chain");descriptor.name="Sidechain";descriptor.uniqueId="Sidechain";}
             else if(balancePan){descriptor.name="Balance / Pan";descriptor.uniqueId="BalancePan";}
+            else if(vu){descriptor.name="VU Meter";descriptor.uniqueId="VuMeter";}
             else if(tuner){descriptor.name="Tuner";descriptor.uniqueId="Tuner";}
             else if(stock){descriptor.name="U Shaping EQ";descriptor.uniqueId="LShaping";}
             else{auto index=q.at("index").get<size_t>();if(index>=h.ctx.availablePlugins.size())throw std::runtime_error("Invalid catalog selection");descriptor=h.ctx.availablePlugins[index];}
@@ -315,9 +324,10 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
                     throw std::runtime_error("Invalid or duplicate project insert identity");
                 h.next=std::max(h.next,id+1);
                 Insert p;p.id=id;p.track=track;p.chain=chain;p.descriptor=descriptor;
-                if(mirror){p.mirror=std::make_unique<MirrorStock>(descriptor.uniqueId,uint32_t(h.ctx.sampleRate));return p;}
+                if(mirror){p.mirror=std::make_unique<MirrorStock>(descriptor.uniqueId,uint32_t(h.ctx.sampleRate),descriptor.name);return p;}
                 if(sidechain){p.sidechain=std::make_unique<StockSidechain>();return p;}
                 if(balancePan){p.balancePan=std::make_unique<StockBalancePan>();return p;}
+                if(vu){p.vu=std::make_unique<StockVuMeter>();return p;}
                 if(tuner){p.tuner=std::make_unique<StockTuner>();return p;}
                 if(stock){p.stock=std::make_unique<LShapingTrackState>();return p;}
                 switch(p.descriptor.format){
@@ -437,7 +447,7 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
             for(auto row:status.at("inserts")){
                 if(row.value("chain",std::string("playback"))!="playback")continue;
                 auto& p=h.find(row.at("id"));
-                row["parameters"]=p.mirror?p.mirror->params:CardinalAutomation::parameters(p);
+                row["parameters"]=p.mirror?p.mirror->control({{"op","parameters"}}):CardinalAutomation::parameters(p);
                 row["label"]=(p.instrument()?"I:":"")+CardinalAutomation::compact(p.descriptor.name,p.instrument()?8:10);
                 row["chain"]="playback";devices.push_back(std::move(row));
             }
@@ -456,6 +466,7 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
                 if(p.mirror){data=p.mirror->control({{"op","save"}}).get<std::vector<uint8_t>>();ok=true;}
                 else if(p.sidechain){auto state=p.sidechain->state().dump();data.assign(state.begin(),state.end());ok=true;}
                 else if(p.balancePan){auto state=p.balancePan->state().dump();data.assign(state.begin(),state.end());ok=true;}
+                else if(p.vu){auto state=p.vu->state().dump();data.assign(state.begin(),state.end());ok=true;}
                 else if(p.tuner){auto state=p.tuner->state().dump();data.assign(state.begin(),state.end());ok=true;}
                 else if(p.stock){auto state=p.stockControls.serialize().dump();data.assign(state.begin(),state.end());ok=true;}
                 else ok=p.vst?Vst3SystemLogic::SaveState(*p.vst,data):p.clap?ClapSystemLogic::SaveState(*p.clap,data):AudioUnitSystemLogic::SaveState(*p.au,data);
@@ -475,7 +486,7 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
                     if(envelope.size()>16*1024*1024)throw std::runtime_error("Inline plugin state exceeds 16 MiB");
                     data.assign(envelope.begin(),envelope.end());
                 }
-                h.reply=Json({{"state",data},{"format",(p.mirror||p.stock||p.tuner||p.balancePan||p.sidechain)?"Stock":Host::format(p.descriptor.format)},{"plugin_id",p.descriptor.uniqueId}}).dump();return h.reply.c_str();
+                h.reply=Json({{"state",data},{"format",(p.mirror||p.stock||p.vu||p.tuner||p.balancePan||p.sidechain)?"Stock":Host::format(p.descriptor.format)},{"plugin_id",p.descriptor.uniqueId}}).dump();return h.reply.c_str();
             }
             data=q.at("state").get<std::vector<uint8_t>>();if(data.size()>16*1024*1024)throw std::runtime_error("Plugin state exceeds 16 MiB");
             Json inlineValues=Json::array();
@@ -502,6 +513,7 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
             if(p.mirror){p.mirror->bypassed.store(p.mirror->control({{"op","restore"},{"state",data}}).get<bool>());p.mirror->refresh();ok=true;}
             else if(p.sidechain){p.sidechain->restore(Json::parse(data));ok=true;}
             else if(p.balancePan){p.balancePan->restore(Json::parse(data));ok=true;}
+            else if(p.vu){p.vu->restore(Json::parse(data));ok=true;}
             else if(p.tuner){p.tuner->restore(Json::parse(data));ok=true;}
             else if(p.stock){LShapingSystemLogic::Deserialize(*p.stock,Json::parse(data));p.stockControls.capture(*p.stock);ok=true;}
             else ok=p.vst?Vst3SystemLogic::LoadState(*p.vst,data.data(),data.size()):p.clap?ClapSystemLogic::LoadState(*p.clap,data.data(),data.size()):AudioUnitSystemLogic::LoadState(*p.au,data.data(),data.size());
@@ -629,6 +641,9 @@ static bool processChain(void* opaque,const char* track,float* left,float* right
             if(p.mirror){if(p.instrument()&&p.bypass().load()){ok=true;}else if(!p.mirror->process(il,ir,ol,or_,frames,held.data()))return false;else ok=true;}
             else if(p.sidechain){p.sidechain->process(il,ir,ol,or_,frames,rate);ok=true;}
             else if(p.balancePan){p.balancePan->process(il,ir,ol,or_,frames,rate);ok=true;}
+            else if(p.vu){
+                p.vu->process(il,ir,ol,or_,frames,rate);ok=true;
+            }
             else if(p.tuner){
                 p.tuner->process(il,ir,frames,rate);
                 std::copy_n(il,frames,ol);std::copy_n(ir,frames,or_);ok=true;

@@ -117,7 +117,7 @@ fn frequency(source:&Source,block:usize)->f32 {
 /// column keeps the strongest source block's color. A ninth value carries
 /// the overlapping-window frequency used for smoothly tracked rainbow hue.
 pub(super) fn analyze(source:&Source,first:usize,last:usize,columns:usize)->Value {
-    let columns=columns.clamp(1,512);let frames=source.samples.len()/source.channels;
+    let columns=columns.clamp(1,2048);let frames=source.samples.len()/source.channels;
     let first=first.min(frames);let last=last.min(frames).max(first);let count=last-first;
     let mut colors=BTreeMap::new();let mut smooth=BTreeMap::new();let mut rows=Vec::with_capacity(columns);
     for x in 0..columns {
@@ -215,7 +215,7 @@ pub(super) fn prepare_async(source:&Source)->Result<bool,String>{
 /// zoom. Sub-block views keep the source block's color, independent of volume.
 /// The returned mono and signed stereo extrema come from cached exact ranges.
 pub(super) fn analyze_cardinal(source:&Source,first:usize,last:usize,columns:usize)->(Value,Vec<[f32;2]>) {
- let frames=source.samples.len()/source.channels;let first=first.min(frames);let last=last.min(frames).max(first);let count=last-first;let columns=columns.clamp(1,512);
+ let frames=source.samples.len()/source.channels;let first=first.min(frames);let last=last.min(frames).max(first);let count=last-first;let columns=columns.clamp(1,2048);
  let (mut rows,mono)=super::amplitude_rgb::analyze_preview(source,first,last,columns);let summary=cardinal_summary(source);
  for (x,row) in rows.as_array_mut().unwrap().iter_mut().enumerate(){
   let begin=first+x*count/columns;let end=(first+(x+1)*count/columns).max(begin+1).min(last);let color=summary.column(begin,end);

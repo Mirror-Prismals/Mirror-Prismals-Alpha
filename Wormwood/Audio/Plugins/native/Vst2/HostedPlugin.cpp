@@ -213,7 +213,9 @@ void Discover(Vst3Context& ctx, const std::string& root, const std::string& user
     }
     backendRoot = resolved.string();
 #if defined(__APPLE__) && defined(__aarch64__)
-    for(const auto& folder : {std::filesystem::path(userRoot) / "USER_VST2", std::filesystem::path(userRoot) / "USER_PLUGINS"}) {
+    std::vector<std::filesystem::path> folders={std::filesystem::path(userRoot) / "USER_VST2", std::filesystem::path(userRoot) / "USER_PLUGINS"};
+    if(ctx.scanSystemVst){folders.emplace_back("/Library/Audio/Plug-Ins/VST");if(const auto home=std::getenv("HOME"))folders.push_back(std::filesystem::path(home)/"Library/Audio/Plug-Ins/VST");}
+    for(const auto& folder : folders) {
     std::error_code error;
     for (std::filesystem::recursive_directory_iterator it(folder, std::filesystem::directory_options::skip_permission_denied, error), end; !error && it != end; it.increment(error)) {
         const auto path = it->path();

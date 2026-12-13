@@ -43,7 +43,14 @@ const THEME_BASE:usize=MAX*STRIDE+4;
 // Keep artwork, animated bubble rows and theme slots unchanged.
 const TIMELINE_LAYER_BASE:usize=THEME_BASE+MAX*8+32;
 const PANEL_LIGHT_BASE:usize=TIMELINE_LAYER_BASE+MAX/4;
-const METADATA_ROWS:usize=PANEL_LIGHT_BASE+64;
+const PANEL_LIGHT_ROWS:usize=1+crate::workstation::theme_studio::MAX_STAGE_LIGHTS*5;
+const MATERIAL_BASE:usize=PANEL_LIGHT_BASE+PANEL_LIGHT_ROWS;
+const METADATA_ROWS:usize=MATERIAL_BASE+MAX;
+fn stage_light_header(design:&crate::workstation::theme_studio::Design,count:usize)->[f32;4]{
+ [if design.stage_enabled{count.min(crate::workstation::theme_studio::MAX_STAGE_LIGHTS)as f32}else{0.},
+ if design.stage_enabled{design.stage_ambient}else{design.stage_ambient.max(1.)},
+ if design.baked_shading{1.}else{0.},1.]
+}
 fn timeline_layer_flags(count:usize,ranges:&[(usize,usize)],enabled:bool)->Vec<[f32;4]>{
  let mut flags=vec![[0.;4];count.div_ceil(4)];
  if enabled {for &(start,end) in ranges {for sprite in start/STRIDE..(end/STRIDE).min(count){flags[sprite/4][sprite%4]=1.;}}}
@@ -121,7 +128,13 @@ pub(super) struct Pipeline{
  art:BTreeMap<(i64,usize),Art>,rows:Vec<[f32;4]>,count:u32,uploads:u64,draws:std::cell::Cell<u64>,missing:std::collections::BTreeSet<(i64,usize)>,bytes:usize,image_buffer_bytes:usize,auxiliary_buffer_bytes:usize,
 }
 // Index zero is zoom in both the timeline and waveform editor packets.
-fn timeline_bar_art(index:usize)->(i64,usize){if index==0{(-7,12704)}else{(-1,32)}}
+fn timeline_bar_art(_index:usize)->(i64,usize){(-1,32)}
+// Author-selected Ruby Tips default is independent of the underlying panel gem.
+// Explicit theme material choices, including Original ivory, still win.
+fn default_sprite_material(sprite:&[[f32;4]],theme:Option<&Value>)->(u8,u8){
+ if sprite[3][0]==0.{crate::workstation::theme_studio::panel_surface(theme,sprite[3][1] as usize)}
+ else if sprite[3][0]==4.&&matches!(sprite[3][1] as u32,0|1){(0,12)}else{(0,0)}
+}
 fn r(frame:&[[f32;4]],at:usize)->[f32;4]{frame.get(at).copied().unwrap_or([0.;4])}
 fn studio_row(mut art:[f32;4],frame:&[[f32;4]])->[f32;4]{
  art[3]*=if r(frame,11)[3]>0.5&&r(frame,9)[2]<0.5&&r(frame,9)[0]>=0.{1.}else{0.};art
@@ -333,6 +346,12 @@ impl Pipeline{
   // No cache key, recapture request, optical plan, or settle generation exists.
   for i in 0..4{let b=32+i*40;let c=r(f,b+2);let h=r(f,b+3);if r(f,b)[0]<=0.||h[0]<=0.||h[1]<=0.{continue;}
    if let Some(a)=self.art.get(&(-(i as i64)-1,b)).cloned(){let scale=[2.*h[0]/(a.hi[0]-a.lo[0]),2.*h[1]/(a.hi[1]-a.lo[1]),2.*h[2]/(a.hi[2]-a.lo[2])];let pose=std::array::from_fn(|j|c[j]-(a.lo[j]+a.hi[j])*0.5*scale[j]);self.image((-(i as i64)-1,b),pose,scale,unclip,0.,i as f32,if i==2{r(f,116)[3]}else{0.});}}
+  {
+   let pixels=[r(f,8)[0],r(f,8)[1]];let mpp=1.3/pixels[1].max(1.);
+   let bounds=std::array::from_fn(|i|{let b=32+i*40;let c=r(f,b+2);let h=r(f,b+3);if r(f,b)[0]<=0.{return [0.;4];}[(c[0]-h[0])/mpp+pixels[0]*0.5,pixels[1]*0.5-(c[1]+h[1])/mpp,2.*h[0]/mpp,2.*h[1]/mpp]});
+   crate::workstation::theme_studio::publish_bounds(bounds);
+   for sprite in crate::workstation::theme_studio::compose(bounds,pixels,self.theme.as_ref().map(|t|&t.document)){if self.rows.len()/STRIDE>=MAX{break;}self.rows.extend_from_slice(&sprite);}
+  }
   // The input chain shares the bottom housing; mark its right edge with a
   // cheap unlit vertical divider instead of another baked panel image.
   let pre=r(f,r(f,232)[0]as usize+60);
@@ -374,7 +393,12 @@ impl Pipeline{
      }
     }
    }
-   self.image((tree[0]as i64,mat),[p[0],p[1],p[2]],[p[3];3],clip,1.,(4+i*256)as f32,if i<4{r(f,45730)[i]}else if (13..29).contains(&i){tree[2]}else{0.});
+   let mut depth=p[2];
+   if i<4 && crate::workstation::panel_pages::enabled(){
+    let edge=crate::workstation::panel_pages::config().location[0];
+    if edge!=0{if let Some(a)=self.art.get(&(tree[0]as i64,mat)){depth=depth.max(r(f,34+40*edge)[2]+r(f,35+40*edge)[2]+0.002-a.lo[2]*p[3]);}}
+   }
+   self.image((tree[0]as i64,mat),[p[0],p[1],depth],[p[3];3],clip,1.,(4+i*256)as f32,if i<4{r(f,45730)[i]}else if (13..29).contains(&i){tree[2]}else{0.});
    if i>=65 {
     let mut font=tree[2]*p[3];let mut y=p[1];
     {
@@ -446,7 +470,7 @@ impl Pipeline{
    let (instance,at)=if i<(header[0]as usize).min(256){(i,header[1]as usize+i*3)}else{let j=i-(header[0]as usize).min(256);(192+j,bottom[0]as usize+12+j*3)};
    let timeline_start=self.rows.len();
    let track_color=if instance<192{r(f,header[2]as usize+instance*2)[0].min(0.)}else{0.};
-   let p=r(f,at);let tree=r(f,at+1);let size=r(f,at+2);let selected=if instance<192 && (tree[3]== -2. || tree[3]==2.){1.}else{0.};if p[3]<=0.{continue;}let clip=if instance>=192{r(f,bottom[0]as usize)}else{r(f,249)};
+   let p=r(f,at);let tree=r(f,at+1);let size=r(f,at+2);let selected=if instance<192 && (tree[3]== -2. || tree[3]==2.){1.}else{0.};if p[3]<=0.{continue;}let clip=if instance>=192{r(f,bottom[0]as usize)}else if tree[3]== -6.||tree[3]== -5.{r(f,crate::workstation::timeline_scene::WAVE_BASE+instance*crate::workstation::timeline_scene::WAVE_STRIDE)}else{r(f,249)};
    if instance<192 && tree[3]== -4. {
     // One independent, persistent Blender image per pad. The same packet
     // rectangle drives its pointer target; resizing changes placement only.
@@ -457,7 +481,10 @@ impl Pipeline{
      [0.;4],[0.;4],image,[0.;4]]);
     continue;
    }
-   if instance<192 && tree[3]== -5. {
+   if instance<192 && tree[3]== -6. {
+    let surface=r(f,crate::workstation::timeline_scene::WAVE_BASE+instance*crate::workstation::timeline_scene::WAVE_STRIDE+1);
+    self.rows.extend_from_slice(&[[p[0],p[1],surface[0]*0.5,surface[1]*0.5],[p[2],1.,0.,0.],clip,[13.,0.,0.,0.],[0.015,0.11,0.13,0.8],[0.;4],[0.;4],[0.;4]]);
+   }else if instance<192 && tree[3]== -5. {
     // Pad labels are live display content and have no control body.
    }else if instance>=192 && r(f,bottom[0]as usize+2)[1]==3. {
     // Bottom controls reuse the transport mini-button artwork. Disabled controls
@@ -515,46 +542,25 @@ impl Pipeline{
    let mut font=size[3];let mut y=p[1];let before=self.rows.len();
    if instance>=192{let count=(0..16).map(|n|r(f,letters+n/4)[n%4]).take_while(|c|*c>=32.).count().max(1) as f32;font=(crate::workstation::settings::font_size() as f32*r(f,bottom[0]as usize+2)[0]).min(size[0]*p[3]/(count*0.55));y+=size[1]*p[3]*0.5+font*0.85;}
    self.text(f,letters,if instance>=192{16}else{8},[p[0],y,p[2]+0.001],font,clip);
-   if tree[3]== -5. {
+   if tree[3]== -6. {for row in (before..self.rows.len()).step_by(STRIDE){self.rows[row+3][1]=2.;self.rows[row+4]=[0.1,0.95,1.,1.];}}
+   else if tree[3]== -5. {
     // Pale silicone needs dark ink regardless of the surrounding theme.
     // Glyph ID two keeps opacity and color independent of theme text styling.
     for row in (before..self.rows.len()).step_by(STRIDE){
      self.rows[row+3][1]=2.;self.rows[row+4]=[0.055,0.065,0.075,1.];
     }
    }else if instance>=192{for row in (before..self.rows.len()).step_by(STRIDE){self.rows[row+3][1]=1.;}}
-   if instance<192 {timeline_ranges.push((timeline_start,self.rows.len()));}
+   if instance<192 && tree[3]!= -6. && tree[3]!= -5. {timeline_ranges.push((timeline_start,self.rows.len()));}
   }
   let drum_end=self.rows.len();
   // Rulers use fixed ruby art; only rectangles and depth vary.
 
-  // The editor displays the same baked aluminum clip behind its unlit FFT.
-  let editor_base=bottom[0]as usize;
-  if bottom[1]>0.5 && r(f,editor_base+11)[0]>0.5 {
-   let v=r(f,editor_base+1);let width=v[2]-v[0];let height=v[3]-v[1];let scale=height/0.036;
-   let (artwork,detail,finish)=self.clip_art.finish(r(f,253)[1]);
-   self.rows.extend_from_slice(&[
-    [(v[0]+v[2])*0.5,(v[1]+v[3])*0.5,width*0.5,height*0.5],
-    [r(f,editor_base+2)[3]+0.0004,scale,0.,0.],v,[12.,0.,0.,finish],
-    [0.,-0.018,width/scale,0.018],[v[0],(v[1]+v[3])*0.5,scale,scale],artwork,detail]);
-  }
-  // Zoom uses the existing ivory crystal; loop retains ruby artwork.
-  // Range edits only move/clip these images; no lighting work is performed.
-  let base=bottom[0]as usize;
-  if bottom[1]>0.5 && r(f,base+11)[0]>0.5 {
-   let v=r(f,base+1);let mpp=r(f,base+2)[0];let range=r(f,base+10);
-   let left=v[0]-8.*mpp;let right=v[2]+8.*mpp;let top=v[3]+8.*mpp;
-   for (i,lo,hi) in [(0,range[0],range[1]),(1,((range[2]-range[0])/(range[1]-range[0]).max(1e-12)).clamp(0.,1.),((range[3]-range[0])/(range[1]-range[0]).max(1e-12)).clamp(0.,1.))] {
-    // Full-length track and selected range, as on the timeline.
-    for (a0,a1,h) in [(0.,1.,5.),(lo,hi,16.)] {
-     if a1<=a0 {continue;}let key=timeline_bar_art(i);
-     if let Some(a)=self.art.get(&key).cloned(){let x0=left+a0*(right-left);let x1=left+a1*(right-left);let y=top+(if i==0{35.}else{13.})*mpp;
-      let scale=[(x1-x0)/(a.hi[0]-a.lo[0]),h*mpp/(a.hi[1]-a.lo[1]),mpp];
-      let z=r(f,base+2)[3]+if h==16.{0.002}else{0.001};
-      let pos=[(x0+x1)*0.5-(a.lo[0]+a.hi[0])*0.5*scale[0],y-(a.lo[1]+a.hi[1])*0.5*scale[1],z-a.hi[2]*scale[2]];
-      self.image(key,pos,scale,r(f,base),4.,i as f32,0.);
-     }
-    }
-   }
+  let base=bottom[0] as usize;
+  let preview=r(f,base+5);
+  if bottom[1]>0.5 && preview[3]<0. {
+    let v=r(f,base+1);
+    self.rows.extend_from_slice(&[[(v[0]+v[2])*0.5,(v[1]+v[3])*0.5,(v[2]-v[0])*0.5,(v[3]-v[1])*0.5],
+        [r(f,base+2)[3]+0.001,1.,0.,0.],r(f,base),[31.,preview[0]+240.,-preview[3],0.],[0.;4],[0.;4],[0.;4],[0.;4]]);
   }
   // Actual Cycles source-material frames: placement and film clocks are
   // separate. Pixel alpha transmits the retained world, never a fixed matte.
@@ -622,20 +628,40 @@ impl Pipeline{
   // original application. Do not leave DAW panel/control images over its keys.
   if r(f,crate::workstation::piano_scene::BASE)[0]>0.5{
    self.rows=self.rows.chunks_exact(STRIDE).filter(|sprite|sprite[3][0]==7.).flat_map(|sprite|sprite.iter().copied()).collect();
-   // Piano toolbar reuses the transport's immutable mini ruby/colorless-ruby art.
+   // Piano toolbar uses its independently modeled, offline Blender controls.
    // Only placement and image selection change; never refresh lighting.
    let base=crate::workstation::piano_scene::BASE;
    let room=r(f,base);let mpp=1.3/room[2];let selected=r(f,base+6)[0]as usize;
-   let count=(r(f,base+8)[0]as usize).min(18);
+   let count=(r(f,base+8)[0]as usize).min(19);
+   if r(f,base+8)[1]>0.5 {
+    let field=r(f,base+1);let clip=[(field[0]-room[1]*0.5)*mpp,(room[2]*0.5-field[1]-field[3])*mpp,(field[0]+field[2]-room[1]*0.5)*mpp,(room[2]*0.5-field[1])*mpp];
+    let n=(r(f,base+8)[2] as usize).min(4096);
+    for i in 0..n {
+     let p=r(f,crate::workstation::piano_scene::SPECTRAL+i);
+     if i+1<n {let q=r(f,crate::workstation::piano_scene::SPECTRAL+i+1);let start=p[0].max(clip[0]);let end=q[0].min(clip[2]);let steps=(((end-start).max(0.)/mpp).ceil()as usize).min(2048);
+      for j in 0..steps {let t=((start+(end-start)*j as f32/steps as f32-p[0])/(q[0]-p[0]).max(1e-12)).clamp(0.,1.);let x=p[0]+(q[0]-p[0])*t;let y=p[1]+(q[1]-p[1])*t;
+       self.rows.extend_from_slice(&[[x,y,mpp*0.8,mpp*1.2],[0.02,1.,0.,0.],clip,[13.,0.,0.,0.],[0.95,0.55,0.15,1.],[0.;4],[0.;4],[0.;4]]);if self.rows.len()/STRIDE>=MAX-32{break;}
+      }
+     }
+     self.rows.extend_from_slice(&[[p[0],p[1],mpp*3.5,mpp*3.5],[0.025,1.,0.,0.],clip,[13.,0.,0.,0.],[1.,0.82,0.45,1.],[0.;4],[0.;4],[0.;4]]);
+     if self.rows.len()/STRIDE>=MAX-32{break;}
+    }
+   }
    for i in 0..count {
     let bounds=r(f,base+1980+i);let width=bounds[2];let height=bounds[3];
-    let latched=i==selected;let key=(2911427,if latched{12704}else{2911387});
+    let latched=i==selected;
     let center=[(bounds[0]+width*0.5-room[1]*0.5)*mpp,(room[2]*0.5-bounds[1]-height*0.5)*mpp];
     let z=if latched{0.009}else{0.012};
-    if let Some(a)=self.art.get(&key).cloned(){
-     let scale=[width*mpp/(a.hi[0]-a.lo[0]),height*mpp/(a.hi[1]-a.lo[1]),height*mpp/(a.hi[1]-a.lo[1])];
-     let pose=[center[0]-(a.lo[0]+a.hi[0])*0.5*scale[0],center[1]-(a.lo[1]+a.hi[1])*0.5*scale[1],z-a.hi[2]*scale[2]];
-     self.image(key,pose,scale,unclip,1.,0.,0.);
+    if let Some(image)=self.workflow_art.piano(if i==18{13}else if r(f,base+8)[1]>0.5&&i==4{17}else{i}){
+     self.rows.extend_from_slice(&[
+      [center[0],center[1],width*mpp*0.5,height*mpp*0.5],[z,0.,0.,0.],unclip,[19.,0.,0.,0.],
+      [0.;4],[0.;4],image,[0.;4]]);
+    }
+    if latched {
+     self.rows.extend_from_slice(&[
+      [center[0],center[1]-height*mpp*0.39,width*mpp*0.25,height*mpp*0.025],
+      [z+0.001,1.,0.,0.],unclip,[13.,0.,0.,0.],
+      [0.95,0.25,0.06,1.],[0.;4],[0.;4],[0.;4]]);
     }
     for row in [i,count+i] {
      let text=base+512+row*18;let label=r(f,text);
@@ -655,7 +681,8 @@ impl Pipeline{
    let size = r(f, bars+3+i);
    if size[3] <= 0. || p[3] <= 0. { continue; }
    let half = [size[0]*p[3], size[1]*p[3]];
-   // Keep the upper zoom ivory and the lower loop ruby, without rebaking.
+   // Defaults share the panel gem cut; theme geometry/material overrides
+   // are applied independently in the common sprite material pass.
    let key = timeline_bar_art(i);
    if let Some(a) = self.art.get(&key).cloned() {
     let scale = [2.*half[0]/(a.hi[0]-a.lo[0]),2.*half[1]/(a.hi[1]-a.lo[1]),p[3]];
@@ -664,7 +691,7 @@ impl Pipeline{
    }
   }
   let ruler=r(f,bars);let timing=r(f,bars+3);
-  if timing[3]>0. {
+  if ruler[3]==0. && timing[3]>0. {
    for (fraction,text) in crate::workstation::clip_overview::time_labels(timing[0]as f64,timing[1]as f64,timing[2]as f64) {
     let width=text.len()as f32*0.55*timing[3];
     let left=(ruler[0]+fraction as f32*ruler[2]-width*0.5).clamp(ruler[0],(ruler[0]+ruler[2]-width).max(ruler[0]));
@@ -702,6 +729,23 @@ impl Pipeline{
   self.births=births;self.frame_rows(now);
   if self.rows.iter().flatten().any(|v|!v.is_finite()){return Err("nonfinite baked DAW sprite transform".into());}
   self.count=(self.rows.len()/STRIDE)as u32;self.uploads+=1;
+  let mut materials=Vec::new();
+  for sprite in self.rows.chunks_exact(STRIDE){
+   let (geometry,surface)=default_sprite_material(sprite,self.theme.as_ref().map(|t|&t.document));
+   let (kind,target,_)=sprite_theme_target(sprite);
+   let geometry=self.theme.as_ref().and_then(|t|t.geometry_id(kind,&target)).unwrap_or(geometry);
+   let surface=self.theme.as_ref().and_then(|t|t.surface_id(kind,&target)).unwrap_or(surface);
+   let image=match surface {2=>self.clip_art.gem_surface[if sprite[0][2]/sprite[0][3]<0.5 {0}else if sprite[0][2]/sprite[0][3]>2. {2}else{1}],3|5|6|12=>self.clip_art.liquid,4=>self.clip_art.panel_base[0],_=>[0.;4]};
+   let geo=if geometry==1 {if kind=="button" {"classic-native-button"}else{"classic-native"}}else if geometry==2 {"porcelain"}else{"gem"};
+   let mat=match surface {2=>"gem",3=>"ink",4=>"metal",5=>"porcelain",7=>"matte-plum",8=>"porcelain-colored",10=>"ink-black",11=>"classic-painted",_=>""};
+   let aspect=(sprite[0][2]/sprite[0][3]).max(0.001);
+   let pair=self.clip_art.pairs.iter().filter(|p|p.0==geo&&p.1==mat).min_by(|a,b|(a.2/aspect).ln().abs().total_cmp(&(b.2/aspect).ln().abs()));
+   if let Some(pair)=pair{let image=pair.3;materials.push([((if surface==11 {11}else if geometry==1 {9}else{7})+geometry as u16*16)as f32,image[0],image[1],image[2]]);}else{materials.push([(surface as u16+geometry as u16*16) as f32,image[0],image[1],image[2]]);}
+
+   let _=geometry;
+  }
+  if !materials.is_empty(){self.write_metadata(queue,(MATERIAL_BASE*16)as u64,materials.as_ptr().cast(),materials.len()*16);}
+
   let timeline_layers=timeline_layer_flags(self.count as usize,&timeline_ranges,
       !drum_workspace && r(f,crate::workstation::piano_scene::BASE)[0]<0.5);
   if !timeline_layers.is_empty(){self.write_metadata(queue,(TIMELINE_LAYER_BASE*16)as u64,timeline_layers.as_ptr().cast(),timeline_layers.len()*16);}
@@ -738,13 +782,34 @@ impl Pipeline{
    // Two packed RGB values fit exactly in f32 and use the last reserved global row.
    let pack=|c:[f32;4]|->f32{let b=c.map(|v|(v.clamp(0.,1.)*255.).round()as u32);((b[0]<<16)|(b[1]<<8)|b[2])as f32};
    globals.push([pack(theme.color("playhead_laser",[1.,0.,0.,1.])),pack(theme.color("playhead_chevron",[1.;4])),if theme.document["artwork_bank"]=="CandyShell"{1.}else{0.},0.]);
-   let mut lights=[[0f32;4];64];
+   let mut lights=[[0f32;4];PANEL_LIGHT_ROWS];
+   let design=crate::workstation::theme_studio::current(Some(&theme.document));
    for (panel,name)in ["panel_top","panel_bottom","panel_left","panel_right"].iter().enumerate(){
-    if let Some(items)=theme.document["panel_paint_lights"][*name].as_array(){lights[panel*16][0]=items.len().min(4)as f32;
+    let edited:Vec<_>=design.panels[panel].paint_lights.iter().map(|l|{let mut v=l.clone();let hex=|key:&str| (l[key].as_f64().unwrap_or(1.).clamp(0.,1.)*255.).round()as u8;v["color"]=json!(format!("{:02X}{:02X}{:02X}FF",hex("red"),hex("green"),hex("blue")));v["position"]=json!([l["aim_x"],l["aim_y"]]);v["size"]=json!([l["width"],l["height"]]);v["gobo"]=json!(["open","stripes","dots","window"][l["gobo"].as_u64().unwrap_or(0).min(3)as usize]);if l["enabled"]==false{v["strength"]=json!(0.);}v}).collect();
+    let items=if edited.is_empty(){theme.document["panel_paint_lights"][*name].as_array()}else{Some(&edited)};
+    if let Some(items)=items{lights[panel*16][0]=items.len().min(4)as f32;
      for(i,l)in items.iter().take(4).enumerate(){let at=panel*16+1+i*3;let n=|key:&str,j:usize,default:f32|l[key][j].as_f64().filter(|v|v.is_finite()).map(|v|v.clamp(0.,1.)as f32).unwrap_or(default);
       lights[at]=[n("position",0,0.5),n("position",1,0.5),n("size",0,0.5).max(0.03),n("size",1,0.5).max(0.03)];
       let c=l["color"].as_str().and_then(|s|crate::workstation::cardinal_theme::color_hex(s).ok()).unwrap_or([1.;4]);lights[at+1]=[c[0],c[1],c[2],l["strength"].as_f64().filter(|v|v.is_finite()).unwrap_or(0.5).clamp(0.,1.)as f32];lights[at+2][0]=if l["shape"]=="rectangle"{1.}else{0.};
+      lights[at+2][1]=l["rotation"].as_f64().filter(|v|v.is_finite()).unwrap_or(0.).to_radians()as f32;
+      lights[at+2][2]=match l["gobo"].as_str(){Some("stripes")=>1.,Some("dots")=>2.,Some("window")=>3.,_=>0.};
+      lights[at+2][3]=l["gobo_scale"].as_f64().filter(|v|v.is_finite()).unwrap_or(8.).clamp(1.,32.)as f32;
+      let direction=panel*16+13+i/2;let slot=(i%2)*2;
+      lights[direction][slot]=l["azimuth"].as_f64().filter(|v|v.is_finite()).unwrap_or(315.).to_radians()as f32;
+      lights[direction][slot+1]=l["elevation"].as_f64().filter(|v|v.is_finite()).unwrap_or(45.).clamp(0.,90.).to_radians()as f32;
      }
+    }
+   }
+   let edited_rig:Vec<_>=design.lightbox.iter().map(|l|{let mut v=l.clone();v["position"]=json!([l["x"],l["y"],l["z"]]);v["target"]=json!([l["target_x"],l["target_y"],l["target_z"]]);let channel=|k:&str|(l[k].as_f64().unwrap_or(1.).clamp(0.,1.)*255.).round()as u8;v["color"]=json!(format!("{:02X}{:02X}{:02X}FF",channel("red"),channel("green"),channel("blue")));v}).collect();
+   let empty_rig=Vec::new();
+   let rig=if edited_rig.is_empty(){theme.document["painted_lightbox"]["lights"].as_array()}else{Some(&edited_rig)};
+   if let Some(rig)=rig.or_else(||if !design.baked_shading||!design.stage_enabled||design.stage_ambient!=0.16{Some(&empty_rig)}else{None}){
+    lights=[[0.;4];PANEL_LIGHT_ROWS];lights[0]=stage_light_header(&design,rig.len());
+    for(i,l)in rig.iter().take(crate::workstation::theme_studio::MAX_STAGE_LIGHTS).enumerate(){let at=1+i*5;let number=|key:&str,default:f32|l[key].as_f64().filter(|v|v.is_finite()).unwrap_or(default as f64)as f32;
+     let vector=|key:&str,default:[f32;3]|std::array::from_fn::<_,3,_>(|j|l[key][j].as_f64().filter(|v|v.is_finite()).unwrap_or(default[j]as f64)as f32);
+     let p=vector("position",[0.,0.,1.]);let aim=vector("target",[0.,0.,0.]);let c=l["color"].as_str().and_then(|s|crate::workstation::cardinal_theme::color_hex(s).ok()).unwrap_or([1.;4]);
+     lights[at]=[p[0],p[1],p[2],if l["enabled"]==false{0.}else{number("intensity",2.).clamp(0.,20.)}];lights[at+1]=[aim[0],aim[1],aim[2],number("beam_angle",90.).clamp(5.,175.).to_radians()];
+     lights[at+2]=[c[0],c[1],c[2],number("edge",number("softness",0.4)).clamp(0.001,1.)];lights[at+3]=[number("rotation",0.).to_radians(),number("gobo",0.).clamp(0.,3.),number("gobo_scale",4.).clamp(1.,32.),number("focus",0.).clamp(0.,1.)];
     }
    }
    self.write_metadata(queue,(PANEL_LIGHT_BASE*16)as u64,lights.as_ptr().cast(),lights.len()*16);
@@ -790,11 +855,12 @@ impl Pipeline{
  }
  #[cfg(not(target_arch="wasm32"))]
  pub(super) unsafe fn draw(&self,pass:WGPURenderPassEncoder,fullscreen_first:u32,galaxy:Option<(&super::sample_galaxy::Renderer,[u32;2],[f32;4])>){let a=self.api;
-  if let Some((renderer,output,clip))=galaxy {renderer.draw_clipped(pass,output,clip);}else{
+  {
   if self.piano_active&&self.piano_background.active(){self.piano_background.draw(pass);}else if self.piano_active&&!self.piano_inherit{(a.wgpuRenderPassEncoderSetPipeline)(pass,self.backdrop);(a.wgpuRenderPassEncoderSetBindGroup)(pass,0,self.group,0,ptr::null());(a.wgpuRenderPassEncoderDraw)(pass,6,1,fullscreen_first,0);}else if self.plain_screen&&self.custom_background.active(){self.custom_background.draw(pass);}else if self.plain_screen{(a.wgpuRenderPassEncoderSetPipeline)(pass,self.backdrop);(a.wgpuRenderPassEncoderSetBindGroup)(pass,0,self.group,0,ptr::null());(a.wgpuRenderPassEncoderDraw)(pass,6,1,fullscreen_first,0);}
   }
   (a.wgpuRenderPassEncoderSetPipeline)(pass,self.render);(a.wgpuRenderPassEncoderSetBindGroup)(pass,0,self.group,0,ptr::null());(a.wgpuRenderPassEncoderDraw)(pass,6,self.count,0,0);
   (a.wgpuRenderPassEncoderSetPipeline)(pass,self.overlay);(a.wgpuRenderPassEncoderDraw)(pass,6,1,fullscreen_first,0);self.draws.set(self.draws.get()+1);
+  if let Some((renderer,output,clip))=galaxy {renderer.draw_clipped(pass,output,clip);}
  }
  pub(super) fn info(&self)->Value{json!({"enabled":true,"policy":"offline immutable lighting; independent image composition","theme":self.theme.as_ref().map(|t|t.summary()).unwrap_or(json!({"name":"July","gem_name":"Ruby","main":true})),"disk_image_bytes":self.bytes,"gpu_image_buffer_bytes":self.image_buffer_bytes,"gpu_auxiliary_image_buffer_bytes":self.auxiliary_buffer_bytes,"art_variants":self.art.len(),"aluminum_clip_sprites":self.rows.chunks_exact(STRIDE).filter(|s|s[3][0]==12.).count(),"clip_finish":if self.rows.chunks_exact(STRIDE).any(|s|s[3][0]==12.&&s[3][3]>1.5){"liquid-ink"}else if self.rows.chunks_exact(STRIDE).any(|s|s[3][0]==12.&&s[6][0]==self.clip_art.images[1][0]){"black-aluminum"}else{"aluminum"},"sprite_count":self.count,"transform_uploads":self.uploads,"draws":self.draws.get(),"bubble_image_bytes":self.bubble_bank.bytes,"timeline_midi_bubble_count":self.rows.chunks_exact(STRIDE).filter(|s|s[3][0]==7.&&s[3][3]>0.5).count(),"animated_bubble_count":self.animations.len(),"bubble_frame_uploads":self.animation_uploads,"runtime_optical_bakes":0,"runtime_optical_resolves":0,"missing_art":self.missing.iter().collect::<Vec<_>>()})}
 }
@@ -810,9 +876,56 @@ impl Drop for Pipeline{fn drop(&mut self){unsafe{let a=self.api;for p in [self.r
   assert_eq!(timeline_layer_flags(3,&ranges,true),vec![[0.,1.,1.,0.]]);
   assert!(timeline_layer_flags(0,&ranges,true).is_empty());
  }
+ #[test]fn stage_light_switches_keep_ambient_and_baked_relief_independent(){
+  let mut d=crate::workstation::theme_studio::Design::default();
+  assert_eq!(stage_light_header(&d,16),[16.,0.16,1.,1.]);
+  d.baked_shading=false;assert_eq!(stage_light_header(&d,16),[16.,0.16,0.,1.]);
+  d.stage_enabled=false;assert_eq!(stage_light_header(&d,16),[0.,1.,0.,1.]);
+  d.stage_enabled=true;d.stage_ambient=0.8;assert_eq!(stage_light_header(&d,32),[16.,0.8,0.,1.]);
+ }
+ #[test]fn timeline_bars_share_original_ruby_art_with_independent_theme_materials(){
+  let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+  let manifest:Value=serde_json::from_slice(&std::fs::read(root.join("Art/AudioWorkstation/Baked/manifest.json")).unwrap()).unwrap();
+  let entries=manifest["entries"].as_array().unwrap();
+  let panel=entries.iter().find(|e|e["name"]=="Panel0").unwrap();
+  let zoom=entries.iter().find(|e|e["name"]=="TimelineZoomIvory").unwrap();
+  for field in ["root","end","min","max","kind","panel","edge"]{assert_eq!(zoom[field],panel[field],"same gem geometry: {field}");}
+  assert_eq!(timeline_bar_art(0),(-1,32));assert_eq!(timeline_bar_art(1),(-1,32));
+  let mut sprite=[[0.;4];STRIDE];sprite[3]=[4.,0.,0.,0.];
+  assert_eq!(sprite_theme_target(&sprite),("surface","timeline_zoom".into(),-1.));
+  let mut document:Value=serde_json::from_slice(&std::fs::read(root.join("Art/AudioWorkstation/CardinalThemes/Default.json")).unwrap()).unwrap();
+  document["element_geometry"]["surface:timeline_zoom"]=json!("porcelain");
+  document["element_materials"]["surface:timeline_zoom"]=json!("liquid-ink");
+  let theme=crate::workstation::cardinal_theme::Theme::parse(document).unwrap();
+  assert_eq!(theme.geometry_id("surface","timeline_zoom"),Some(2));
+  assert_eq!(theme.surface_id("surface","timeline_zoom"),Some(3));
+  assert_eq!(timeline_bar_art(0).0,timeline_bar_art(1).0);
+ }
+ #[test]fn ruby_tips_default_keeps_loop_and_explicit_theme_choices_independent(){
+  let mut sprite=[[0.;4];STRIDE];sprite[3]=[4.,0.,0.,0.];
+  assert_eq!(default_sprite_material(&sprite,None),(0,12));
+  sprite[3][1]=1.;assert_eq!(default_sprite_material(&sprite,None),(0,12));
+  sprite[3][1]=2.;assert_eq!(default_sprite_material(&sprite,None),(0,0));
+  let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+  let mut doc:Value=serde_json::from_slice(&std::fs::read(root.join("Art/AudioWorkstation/CardinalThemes/Default.json")).unwrap()).unwrap();
+  doc["element_materials"]["surface:timeline_zoom"]=json!("original");
+  let theme=crate::workstation::cardinal_theme::Theme::parse(doc).unwrap();
+  assert_eq!(theme.surface_id("surface","timeline_zoom"),Some(0));
+ }
+ #[test]fn parsed_ruby_tips_shader_is_valid(){
+  let text=source(include_str!("../Procedures/Shaders/workstation.wgsl")).unwrap();
+  let module=naga::front::wgsl::parse_str(&text).unwrap_or_else(|e|panic!("{}",e.emit_to_string(&text)));
+  naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).unwrap();
+  assert!(module.functions.iter().any(|(_,f)|f.name.as_deref()==Some("rubyTipPaint")));
+  // The temporary GPU swatch additionally checks rendered left/right samples.
+ }
  #[test]fn timeline_layer_metadata_is_separate_from_artwork_and_theme_slots(){
   assert_eq!(TIMELINE_LAYER_BASE,131108);
   assert_eq!(PANEL_LIGHT_BASE-TIMELINE_LAYER_BASE,MAX/4);
+  assert_eq!(PANEL_LIGHT_ROWS,81);
+  assert_eq!(MATERIAL_BASE,133237);
+  assert!(include_str!("WorkstationBaked.wgsl").contains("133237u+input.sprite"));
+  assert!(include_str!("CardinalTheme.wgsl").contains("min(u32(bakedSprites.rows[133156u].x),16u)"));
   assert!(include_str!("WorkstationBaked.wgsl").contains("const TIMELINE_LAYER_BASE:u32=131108u;"));
  }
 
@@ -1134,7 +1247,7 @@ fn cardinal_style(t:&crate::workstation::cardinal_theme::Theme,atlas:Option<&car
  let mode=s[3];let id=mode[1]as usize;
  let (kind,target,icon)=sprite_theme_target(s);
  let is_2d=sprite_is_2d(t,s);
- if !is_2d{return Ok([[0.;4];8]);}
+ if !is_2d {let m=t.material(kind,&target);return Ok([m.color,m.a,m.b,m.gradient,m.effects,m.glyph,[icon,0.,0.,0.],[0.;4]]);}
  let m=t.material(kind,&target);let mut color=m.color;
  if mode[0]==7.{color=t.palette("midi_pitch_palette",s[7][0]as usize%12,color);
   if mode[3]<0.5 && s[7][2]>0.5 {let rgb=crate::workstation::piano_appearance::config().rgb(s[7][0]as u8,s[7][1].max(1.)as u16);color[..3].copy_from_slice(&rgb.map(|v|v as f32));}
@@ -1142,7 +1255,7 @@ fn cardinal_style(t:&crate::workstation::cardinal_theme::Theme,atlas:Option<&car
  let meter=mode[0]==8.||(mode[0]==3.&&id>=800000&&(id-800000)/256%3==2);
  let image=if m.gem{atlas.map(|a|a.image(&format!("{kind}:{target}"),(s[0][2]/s[0][3]).max(0.001))).unwrap_or([0.;4])}else{[0.;4]};
  if m.gem&&image[3]<0.5{return Err(format!("Cardinal crystal atlas is missing {kind}:{target}"));}
- let classic=t.shape(kind,&target)=="classic"&&!m.gem&&!m.jelly
+ let classic=(t.shape(kind,&target)=="classic" || (mode[0]==0. && crate::workstation::theme_studio::panel_surface(Some(&t.document),id).0>0))&&!m.gem&&!m.jelly
   && ((mode[0]==0.&&id<4)||kind=="button"||mode[0]==4.);
  // Classic handles use the saved track pigment directly. Their front/top/side
  // faces remain cheap display polygons, independent of the baked gem artwork.
@@ -1174,13 +1287,16 @@ fn sprite_theme_target(s:&[[f32;4]])->(&'static str,String,f32){
  }
 }
 fn sprite_is_2d(t:&crate::workstation::cardinal_theme::Theme,s:&[[f32;4]])->bool{
+ let(kind,target,_)=sprite_theme_target(s);
+ if s[3][0]==1. && t.geometry_id(kind,&target).is_some_and(|g|g>0){return true;}
  if fixed_mixer_mute(s[3][0],s[3][1]){return false;}
  if fixed_page_selector(s[3][0],s[3][1]){return false;}
  if s[3][0]==5.&&s[3][1]==2.{return false;}
- if s[3][0]==18. || s[3][0]==19. || s[3][0]==20.{return false;}
+ if s[3][0]==18. || s[3][0]==19. || s[3][0]==20. || s[3][0]==21.{return false;}
  if s[3][0]==7.&&s[3][3]<0.5{let style=crate::workstation::piano_appearance::style_code();return style>0;}
  if s[3][0]==5.{return matches!(t.document["text_style"].as_str(),Some("flat"|"outline"))||t.dimension("text","text")==crate::workstation::cardinal_theme::Dimension::Two;}
  if s[3][0]==12.&&t.document["version"].as_u64().unwrap_or(0)<6{return false;}
+ if s[3][0]==0. && crate::workstation::theme_studio::panel_surface(Some(&t.document),s[3][1] as usize).0>0{return true;}
  let(kind,target,_)=sprite_theme_target(s);
  t.dimension(kind,&target)==crate::workstation::cardinal_theme::Dimension::Two
 }

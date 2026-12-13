@@ -3,13 +3,128 @@
 //! the DAW is closed. UI owns only its existing bounded display mirror.
 use super::{retrospective_buffer::Buffer,loopback_history::{History,Source,Copy as AudioCopy}};
 use crate::host::Host;
+use super::capture_listeners::{Source as ListenerSource, Copy as ListenerCopy};
 use serde_json::{Value,json};
-#[derive(Default)]pub(crate) struct Service{pub buffer:Buffer}
+struct RecallJob {copy:ListenerCopy,upload:Value,revision:Value,output_frames:u64,output_at:u64,rate:u32}
+#[derive(Default)]pub(crate) struct Service{pub buffer:Buffer, listeners:super::capture_listeners::Listeners, pub inputs:Vec<String>, job:Option<RecallJob>, completion:Option<Value>, error:Option<String>, settings_path:Option<std::path::PathBuf>, capture_head:u64, legacy_requested:bool }
 impl Service{
- pub(crate) fn observe(&mut self,block:&Value)->Result<(),String>{self.buffer.ingest(&json!({"blocks":[block]})).map(|_|())}
+ pub(crate) fn prepare(&mut self,rate:u32){
+  if let Err(error)=self.listeners.configure(rate,300,&[],0){self.error=Some(error);return;}
+  self.settings_path=super::settings::preferences_path().and_then(|p|p.parent().map(|p|p.join("capture-history.json")));
+  let Some(path)=self.settings_path.as_ref()else{return;};
+  let run=(||->Result<(),String>{
+   let bytes=match std::fs::read(path){Ok(b)=>b,Err(e)if e.kind()==std::io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e.to_string())};
+   if bytes.len()>16384{return Err("Capture settings are too large".into());}
+   let settings:Value=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+   let sources=settings["sources"].as_array().filter(|a|a.len()<=36).ok_or("Invalid capture source settings")?.iter().map(|s|ListenerSource::parse(s.as_str().ok_or("Invalid capture source")?)).collect::<Result<Vec<_>,String>>()?;
+   let seconds=settings["seconds"].as_u64().and_then(|n|u32::try_from(n).ok()).ok_or("Invalid history duration")?;
+   self.listeners.configure(rate,seconds,&sources,0)
+  })();
+  if let Err(error)=run{self.error=Some(format!("Capture settings could not be restored: {error}"));}
+ }
+ fn save_settings(&self)->Result<(),String>{
+  use std::io::Write;
+  let Some(path)=self.settings_path.as_ref()else{return Ok(());};let parent=path.parent().ok_or("Capture settings folder unavailable")?;
+  std::fs::create_dir_all(parent).map_err(|e|e.to_string())?;
+  let temporary=path.with_extension("json.tmp");
+  let mut file=std::fs::File::create(&temporary).map_err(|e|e.to_string())?;
+  file.write_all(&serde_json::to_vec(&json!({"version":1,"seconds":self.listeners.seconds(),"sources":self.listeners.sources().iter().map(|s|s.key()).collect::<Vec<_>>()})).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+  file.sync_all().map_err(|e|e.to_string())?;drop(file);
+  std::fs::rename(temporary,path).map_err(|e|e.to_string())?;crate::platform_runtime::sync_parent_directory(parent).map_err(|e|e.to_string())
+ }
+
+ pub(crate) fn observe(&mut self,block:&Value)->Result<(),String>{
+  if self.legacy_requested{self.buffer.ingest(&json!({"blocks":[block]}))?;}
+  let first=block["capture_start_frame"].as_u64().ok_or("capture clock required")?;
+  self.capture_head=first.checked_add(block["frames"].as_u64().ok_or("capture length required")?).ok_or("capture clock overflow")?;
+  self.listeners.begin_block(block["sample_rate"].as_u64().unwrap_or(0)as u32,block["capture_epoch"].as_u64(),first);
+  for (key,matrix) in [("physical",false),("matrix_audio",true)] {
+   let channels=if matrix {&block[key]}else{&block["live_inputs"][key]};
+   for (index,channel) in channels.as_array().into_iter().flatten().enumerate() {
+    let source=if matrix {super::capture_listeners::Source::Matrix(index)}else{super::capture_listeners::Source::Input(index)};
+    if !self.listeners.enabled(source) {continue;}
+    let samples=channel.as_array().ok_or("capture channel required")?.iter().map(|v|v.as_f64().map(|n|n as f32).ok_or("invalid capture sample")).collect::<Result<Vec<_>,_>>()?;
+    self.listeners.push(source,first,&samples)?;
+   }
+  }
+  Ok(())
+ }
+ fn pump_recall(&mut self,host:&mut Host,recording:bool){
+  let Some(mut job)=self.job.take()else{return;};
+  let run=(||->Result<Option<Value>,String>{
+   if recording{return Err("History recall cancelled because recording started".into());}
+   // Bounded conversion/upload per UI frame. The immutable copy survives ring wrap.
+   let count=(job.output_frames-job.output_at).min(32768)as usize;
+   let source_pos=|i:u64|job.copy.first as f64+i as f64*job.copy.rate as f64/job.rate as f64;
+   let first=(source_pos(job.output_at).floor()as u64).min(job.copy.end-1);
+   let end=((source_pos(job.output_at+count as u64).ceil()as u64)+1).min(job.copy.end);
+   let samples=job.copy.read(first,(end-first)as usize)?;
+   let mut output=Vec::with_capacity(count);
+   for i in 0..count{let p=source_pos(job.output_at+i as u64).min((job.copy.end-1)as f64)-first as f64;let a=(p.floor()as usize).min(samples.len()-1);let b=(a+1).min(samples.len()-1);output.push(samples[a]+(samples[b]-samples[a])*(p-a as f64)as f32);}
+   host.invoke("WorkstationDataSystem.AppendRetrospectiveAudio",json!({"upload":job.upload,"samples":output}))?;
+   job.output_at+=count as u64;
+   if job.output_at==job.output_frames {let mut result=host.invoke("WorkstationDataSystem.CommitRetrospectiveAudio",json!({"upload":job.upload,"document_revision":job.revision}))?;result["notice"]=json!("History recalled at the playhead. Undo restores the previous session.");Ok(Some(result))}else{Ok(None)}
+  })();
+  match run {Ok(Some(result))=>self.completion=Some(result),Ok(None)=>self.job=Some(job),Err(error)=>{let _=host.invoke("WorkstationDataSystem.AbortRetrospectiveAudio",json!({"upload":job.upload}));self.error=Some(error);}}
+ }
  pub(crate) fn command(&mut self,host:&mut Host,input:&Value,rate:u32,playhead:u64,recording:bool)->Result<Value,String>{
   self.buffer.set_recording(recording);
+  if matches!(input["action"].as_str(),Some("source"|"read"|"recall_audio"|"recall_midi")){self.legacy_requested=true;}
   match input["action"].as_str(){
+   Some("listeners")=>{
+    self.pump_recall(host,recording);
+    let source=ListenerSource::parse(input["selected"].as_str().unwrap_or("matrix:0"))?;
+    let mut result=self.listeners.status(source,&self.inputs,input["columns"].as_u64().unwrap_or(240)as usize);
+    result["busy"]=json!(self.job.is_some());result["completion"]=self.completion.take().unwrap_or(Value::Null);result["error"]=json!(self.error.take());Ok(result)
+   },
+   Some("toggle_listener")|Some("toggle_inputs")|Some("toggle_matrix")|Some("listener_memory")=>{
+    let mut sources=self.listeners.sources();let mut seconds=self.listeners.seconds();
+    match input["action"].as_str().unwrap(){
+     "toggle_listener"=>{let source=ListenerSource::parse(input["selected"].as_str().ok_or("Select a source")?)?;if sources.contains(&source){sources.retain(|s|*s!=source);}else{if let ListenerSource::Input(i)=source{if i>=self.inputs.len(){return Err("This physical input is unavailable".into());}}sources.push(source);}},
+     "toggle_inputs"|"toggle_matrix"=>{let group:Vec<_>=if input["action"]=="toggle_inputs"{(0..self.inputs.len().min(32)).map(ListenerSource::Input).collect()}else{(0..4).map(ListenerSource::Matrix).collect()};if group.is_empty(){return Err("No input channels are open. Check microphone access in Audio Settings, select the input, then apply the devices.".into());}let all=group.iter().all(|s|sources.contains(s));for source in group{if all{sources.retain(|s|*s!=source);}else if !sources.contains(&source){sources.push(source);}}},
+     _=>seconds=match seconds{300=>600,600=>1200,_=>300}
+    }
+    self.listeners.configure(rate,seconds,&sources,self.capture_head)?;
+    let source=ListenerSource::parse(input["selected"].as_str().unwrap_or("matrix:0"))?;
+    let mut result=self.listeners.status(source,&self.inputs,240);if let Err(error)=self.save_settings(){result["notice"]=json!(format!("Capture enabled; could not save preferences: {error}"));}Ok(result)
+   },
+   Some("clear_listener")=>{let source=ListenerSource::parse(input["selected"].as_str().ok_or("Select a source")?)?;self.listeners.clear(source);Ok(self.listeners.status(source,&self.inputs,240))},
+   Some("recall_listener")=>{
+    if recording{return Err("Stop recording before recalling history".into());}if self.job.is_some(){return Err("A history recall is already in progress".into());}
+    let source=ListenerSource::parse(input["selected"].as_str().ok_or("Select a source")?)?;
+    let (oldest,head)=self.listeners.bounds(source).ok_or("No history for this source yet")?;
+    let first=input["first_frame"].as_u64().unwrap_or(oldest);let end=input["end_frame"].as_u64().unwrap_or(head);
+    let copy=self.listeners.snapshot(source,first,end)?;
+    let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+    let track=input["track"].as_str().or_else(||snapshot["tracks"].as_array()?.iter()
+        .find(|t|t["kind"]=="audio" && t["frozen"]!=true && !snapshot["clips"].as_array().into_iter().flatten().any(|c|c["track"]==t["id"]))?["id"].as_str())
+        .ok_or("Add or select an audio track to receive this history")?;
+    let frames=(((end-first)as f64*rate as f64/copy.rate as f64).round()as u64).max(1);
+    let upload=host.invoke("WorkstationDataSystem.BeginRetrospectiveAudio",json!({"document_revision":snapshot["revision"],"track":track,"start_frame":playhead,"sample_rate":rate,"channels":1,"frames":frames,"preserve_existing":true}))?;
+    self.completion=None;self.error=None;
+    self.job=Some(RecallJob{copy,upload:upload["upload"].clone(),revision:snapshot["revision"].clone(),output_frames:frames,output_at:0,rate});
+    Ok(json!({"notice":"Recalling selected input history at the playhead..."}))
+   },
+   Some("configure_listeners")=>{
+    let seconds=input["seconds"].as_u64().ok_or("history duration required")?;
+    let mut sources=Vec::new();
+    for (key,matrix) in [("inputs",false),("matrix",true)] {for id in input[key].as_array().ok_or("capture source list required")? {let index=id.as_u64().ok_or("invalid capture source")? as usize;sources.push(if matrix {super::capture_listeners::Source::Matrix(index)}else{super::capture_listeners::Source::Input(index)});}}
+    self.listeners.configure(rate,u32::try_from(seconds).map_err(|_|"invalid history duration")?,&sources,self.capture_head)?;
+    self.save_settings()?;Ok(json!({"configured":true,"seconds":seconds,"inputs":input["inputs"],"matrix":input["matrix"]}))
+   },
+   Some("read_listener")=>{
+    let index=input["index"].as_u64().ok_or("capture source index required")? as usize;
+    let source=match input["kind"].as_str(){Some("input")=>super::capture_listeners::Source::Input(index),Some("matrix")=>super::capture_listeners::Source::Matrix(index),_=>return Err("invalid capture source kind".into())};
+    let first=input["first_frame"].as_u64().ok_or("first frame required")?;let end=input["end_frame"].as_u64().ok_or("end frame required")?;
+    if end.saturating_sub(first)>65536{return Err("Capture read exceeds 65536 frames".into())}
+    Ok(json!({"first_frame":first,"end_frame":end,"samples":self.listeners.read(source,first,end)?}))
+   },
+   Some("listener_bounds")=>{
+    let index=input["index"].as_u64().ok_or("capture source index required")? as usize;
+    let source=match input["kind"].as_str(){Some("input")=>super::capture_listeners::Source::Input(index),Some("matrix")=>super::capture_listeners::Source::Matrix(index),_=>return Err("invalid capture source kind".into())};
+    let (first,end)=self.listeners.bounds(source).ok_or("Capture source is disabled")?;
+    Ok(json!({"first_frame":first,"end_frame":end,"sample_rate":rate}))
+   },
    Some("source")=>{let source=match input["source"].as_str(){Some("MIC")=>Source::Microphone,Some("PLAYER")|Some("PLAYER AUDIO")=>Source::Player,_=>return Err("retrospective source must be MIC or PLAYER".into())};self.buffer.request_source(source);Ok(self.buffer.status())},
    Some("clear")=>{self.buffer.clear();Ok(self.buffer.status())},
    Some("read")=>Ok(self.buffer.read_window(input["from_frame"].as_u64().unwrap_or(0))),

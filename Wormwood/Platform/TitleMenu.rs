@@ -43,9 +43,9 @@ impl Menu {
     }
     pub(crate) fn frame(&self,size:[f64;2])->Frame {
         let [w,h]=size;let (top,count)=self.rows(size);let width=500f64.min((w-48.).max(1.));
-        let rows=self.labels.iter().enumerate().skip(self.first).take(count).map(|(i,label)|Row{label:label.clone(),action:i as u32,enabled:true,selected:i==self.selected,rect:[(w-width)*0.5,top+(i-self.first)as f64*48.,width,36.]}).collect();
+        let rows=self.labels.iter().enumerate().skip(self.first).take(count).map(|(i,label)|Row{label:label.clone(),action:i as u32,enabled:true,selected:i==self.selected,rect:[(w-width)*0.5,top+(i-self.first)as f64*48.,width,36.],control:None}).collect();
         let logo_w=(w*0.65).min(700.);let logo_h=(logo_w/4.2096).min(h*0.20);
-        Frame{heading:self.heading.clone(),rows,clip:[0.,top,w,(h-top-40.).max(1.)],logo:[(w-logo_w)*0.5,28.,logo_w,logo_h],brand:[(w-logo_w)*0.5,logo_h+36.,logo_w,55.],title:[0.,top-64.-if self.entry.is_some(){58.}else{0.},w,30.],help:String::new(),help_rect:[24.,top,w-48.,40.],footer:[0.,h-36.,w,24.],notice:String::new(),title_screen:Some(Visual{prismals:self.prismals,seconds:self.started.elapsed().as_secs_f64(),subtitle:self.subtitle.clone(),entry:self.entry.clone(),scope:if self.prismals{scope_paths([(w-logo_w)*0.5,logo_h+36.,logo_w,55.],self.started.elapsed().as_secs_f64(),&self.outline)}else{Vec::new()}})}
+        Frame{heading:self.heading.clone(),rows,clip:[0.,top,w,(h-top-40.).max(1.)],logo:[(w-logo_w)*0.5,28.,logo_w,logo_h],brand:[(w-logo_w)*0.5,logo_h+36.,logo_w,55.],title:[0.,top-64.-if self.entry.is_some(){58.}else{0.},w,30.],show_prismals:self.prismals,animation_seconds:self.started.elapsed().as_secs_f64(),help:String::new(),help_rect:[24.,top,w-48.,40.],footer:[0.,h-36.,w,24.],notice:String::new(),capturing_control:false,title_screen:Some(Visual{prismals:self.prismals,seconds:self.started.elapsed().as_secs_f64(),subtitle:self.subtitle.clone(),entry:self.entry.clone(),scope:if self.prismals{scope_paths([(w-logo_w)*0.5,logo_h+36.,logo_w,55.],self.started.elapsed().as_secs_f64(),&self.outline)}else{Vec::new()}})}
     }
     pub(crate) fn input(&mut self,event:Input,size:[f64;2]) {
         let (_,visible)=self.rows(size);

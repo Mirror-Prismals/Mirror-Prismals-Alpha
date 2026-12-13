@@ -277,7 +277,7 @@ impl Kit {
         let clips = value["clips"]
             .as_array()
             .ok_or("timeline clips must be an array")?;
-        let scroll = integer(&value["scroll_tracks"])?;
+        let scroll = if value["lane_layout"].as_u64()==Some(2) {0}else{integer(&value["scroll_tracks"])?};
         let mpp = 1.3 / view.height;
         let world = |x: f64, y: f64| [(x - view.width * 0.5) * mpp, (view.height * 0.5 - y) * mpp];
         let low = world(left, top + height);
@@ -290,8 +290,18 @@ impl Kit {
         header[5][3] = value["liquid_ink_color"].as_u64().filter(|v|*v<=0xffffff).unwrap_or(super::settings::LIQUID_INK_BASE_COLOR as u64) as f32;
         let mut count = 0;
         let mut visible = Vec::new();
-        let visible_rows = super::arrangement::lane_count(tracks,scroll,body.height);
-        for (index, track) in tracks.iter().enumerate().skip(scroll).take(visible_rows) {
+        let visible_indices:Vec<usize>=if value["lane_layout"].as_u64()==Some(2) {
+            tracks.iter().enumerate().filter_map(|(i,track)|{
+                let lane_top=super::arrangement::lane_top(tracks,0,i);
+                let lane_height=super::arrangement::lane_height(track);
+                (lane_top+lane_height>0.&&lane_top<body.height).then_some(i)
+            }).take(super::arrangement::MAX_VISIBLE_TRACKS).collect()
+        } else {
+            let rows=super::arrangement::lane_count(tracks,scroll,body.height);
+            (scroll..scroll.saturating_add(rows).min(tracks.len())).collect()
+        };
+        for index in visible_indices {
+            let track=&tracks[index];
             let lane_height=super::arrangement::lane_height(track);
             let y = top + RULER_HEIGHT + super::arrangement::lane_top(tracks,scroll,index);
             visible.push((track["id"].as_str().ok_or("track requires an ID")?, y,lane_height));
@@ -360,7 +370,7 @@ impl Kit {
                 asset.root as f32,
                 asset.end as f32,
                 asset.material_base as f32,
-                if value["selected_clip"] == clip["id"] {2.} else {1.},
+                if value["selected_clip"] == clip["id"] || value["selected_clips"].as_array().is_some_and(|ids|ids.contains(&clip["id"])) {2.} else {1.},
             ];
             packed[at + 2] = [
                 ((to - from) * mpp / scale) as f32,
@@ -494,7 +504,8 @@ impl Kit {
                 let font=(desired_font*mpp).min(label_width*mpp/(label.len().max(1) as f64*0.58));
                 packed[at+2]=[(asset.max[0]-asset.min[0]) as f32,(asset.max[1]-asset.min[1]) as f32,(asset.max[2]-asset.min[2]) as f32,font as f32];
                 for (j,b) in label.bytes().enumerate(){packed[LABEL_BASE-DYNAMIC_BASE+index*2+j/4][j%4]=b as f32;}
-                if c["text_only"]==true {
+                if c["hologram"]==true {packed[at][2]=0.267;packed[at+1][3]=-6.;}
+                else if c["text_only"]==true {
                     // Pad numbers/sample names are unlit live text, not miniature gem controls.
                     packed[at][2]=0.266;
                     packed[at+1][3]=-5.;
@@ -507,6 +518,7 @@ impl Kit {
                         (u/(rows[35][0].min(rows[35][1]) as f64-0.000001).max(1e-12)) as f32,0.];
                 }
                 let low=world(x,y+h);let high=world(x+w,y);
+                if c["hologram"]==true||c["text_only"]==true{wave_rows[index*WAVE_STRIDE]=[low[0]as f32,low[1]as f32,high[0]as f32,high[1]as f32];wave_rows[index*WAVE_STRIDE+1]=[(w*mpp)as f32,(h*mpp)as f32,0.,0.];}
                 header[1][0]=header[1][0].min(low[0] as f32);header[1][1]=header[1][1].min(low[1] as f32);
                 header[1][2]=header[1][2].max(high[0] as f32);header[1][3]=header[1][3].max(high[1] as f32);
             }

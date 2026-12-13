@@ -20,8 +20,13 @@ pub(crate) use super::panel_layout_core::{Viewport, AdaptiveSpan, Options, Rect}
 use super::panel_layout_core::{SIDE_FRACTION, FACE_INSET};
 // All presentation and pointer consumers enter the same reload boundary.
 pub(crate) fn layout(view: Viewport, motion: &Snapshot, options: Options) -> Result<[Rect; 4], String> {
-    super::ui_reload::layout(view, motion, options, false)
-        .unwrap_or_else(|| super::panel_layout_core::layout(view, motion, options))
+    let hidden=super::panel_pages::config().hidden;
+    let mut adjusted=*motion;
+    if motion.mobile_page.is_none(){for e in 0..4{if hidden[e]{adjusted.extensions[e]=0.;adjusted.open[e]=false;adjusted.fullscreen[e]=0.;}}}
+    let mut result=super::ui_reload::layout(view, &adjusted, options, false)
+        .unwrap_or_else(|| super::panel_layout_core::layout(view, &adjusted, options))?;
+    if motion.mobile_page.is_none(){for e in 0..4{if hidden[e]{result[e].x=-16384.;}}}
+    Ok(result)
 }
 pub(crate) fn preamp_rect(view: Viewport, motion: &Snapshot, options: Options) -> Result<Rect, String> {
     super::ui_reload::layout(view, motion, options, true)

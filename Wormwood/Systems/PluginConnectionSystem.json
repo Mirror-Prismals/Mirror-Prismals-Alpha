@@ -94,7 +94,9 @@
           "Workstation/StockSidechain.rs",
           "Workstation/SidechainRouting.rs",
           "Workstation/Channels.rs",
-          "Workstation/DelayCompensation.rs"
+          "Workstation/DelayCompensation.rs",
+          "Audio/Plugins/native/StockVuMeter.h",
+          "Workstation/StockVuMeter.rs"
         ],
         "checks": [
           {
@@ -192,14 +194,20 @@
             "kind": "behavior",
             "expectation": "The desktop Sidechain stock insert defaults to a 6 dB volume ducker. It accepts a different audio/MIDI track or channel as an external post-insert, pre-fader trigger. Trigger audio remains on its own route and is not mixed into the insert. Muted/solo-excluded triggers supply silence. Compressor mode applies threshold/ratio gain reduction with a depth limit; Ducker mode requests a fixed depth above threshold; Dynamic EQ applies ratio-based reduction only around the selected band using a normalized state-variable bandpass. All modes share attack/release shaping and a gain-reduction readout. Only controls relevant to the mode are shown. Routing dependencies render triggers first, compensate source and target insert latency, reject feedback, and preserve trigger chains for export/freeze. Missing or unselected sources fail open with silence at the detector. External sidechain inserts stay in playback chains, outside capture preamps and the final mix bus. No processing occurs in hardware audio callbacks.",
             "procedure": "Build ./Build.command and hand off output/macOS/Mirror.app. Author checks source selection in either track order, trigger isolation, fixed-depth versus ratio response, band-limited EQ reduction, attack/release, missing/muted sources, cycle rejection, delayed-plugin alignment and saved/exported/frozen results. Build success alone does not establish listening or runtime behavior."
+          },
+          {
+            "id": "stock_vu_monitor",
+            "kind": "behavior",
+            "expectation": "VU Meter is a standalone Mirror stock insert, reusing the baked Real Summer dial and 150 ms stereo RMS indication calibrated to 0 VU = -18 dBFS. It observes audio at its insert position without processing or latency; bypass and saved state follow ordinary stock insert ownership. No In The Box module is introduced.",
+            "procedure": "Run stock_vu_meter Cargo tests for calibrated bounded presentation, actual native-host bit-exact stereo PCM, zero latency, bypass, save/restore and render-host cloning at 44.1/48/96 kHz. Run the standalone test_stock_vu.cpp and normal Build.command; verify baked dial and live needle in the packaged app separately."
           }
         ]
       },
       {
         "id": "manual_user_catalog_refresh",
-        "description": "Plugin discovery reads only the explicit editable USER root supplied by the application, including packaged runs. A manual import can request a catalog refresh. Repeated refresh reuses loaded VST3/CLAP modules, rebuilds catalog rows without duplicates and retains current insert instances. System-wide plugin directories remain excluded.",
+        "description": "Plugin discovery reads the explicit editable USER root supplied by the application, including packaged runs; system VST discovery is additionally available through an explicit opt-in. A manual import can request a catalog refresh. Repeated refresh reuses loaded VST3/CLAP modules, rebuilds catalog rows without duplicates and retains current insert instances. System VST folders remain excluded by default; the author-requested onboarding/Settings opt-in includes standard installed VST directories. Disabling is saved immediately but takes effect on restart, preserving active inserts and export/freeze in the current session.",
         "retention": "supported",
-        "selection": "Command scan, with refresh true only when explicitly requested after manual import.",
+        "selection": "Command scan, with refresh true after manual import or explicit system-VST opt-in.",
         "implements": [
           "Command"
         ],

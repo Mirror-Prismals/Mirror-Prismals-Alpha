@@ -159,6 +159,7 @@ def package_companion(app: Path, name: str, identifier: str, source: str):
         # The launcher remains responsible for its game subprocesses in TCC.
         # A description on Mirror.app alone does not cover this launch path.
         info['NSMicrophoneUsageDescription'] = MICROPHONE_USAGE_DESCRIPTION
+        info['NSAudioCaptureUsageDescription'] = 'Record desktop audio into a track when you select Desktop Audio.'
     (contents/'Info.plist').write_bytes(plistlib.dumps(info))
     if source == 'LauncherEntry.m':
         verify_microphone_usage(app)
@@ -247,9 +248,9 @@ def verify_launch(app: Path):
     )
     report = json.loads(completed.stdout)
     metadata = json.loads((contents / 'Resources' / 'build-info.json').read_text())
-    expected_arguments = ['--title', 'WebGPU']
+    expected_arguments = ['--new-session', 'WebGPU']
     if report.get('arguments') != expected_arguments:
-        raise ValueError('Finder launch must open the game title through WebGPU')
+        raise ValueError('Finder launch must open a fresh theatre DAW session through WebGPU')
     if report.get('engine') != str(engine):
         raise ValueError('Finder launch references another engine executable')
     asset_root = str(contents / 'Resources' / 'EngineAssets')
@@ -337,6 +338,7 @@ to debug those modifications. Mirror's proprietary terms do not restrict those r
     # The engine promotes itself when it opens a window. Keep Finder startup quiet.
     info['LSUIElement']=True
     info['NSMicrophoneUsageDescription']=MICROPHONE_USAGE_DESCRIPTION
+    info['NSAudioCaptureUsageDescription']='Record desktop audio into a track when you select Desktop Audio.'
     (contents/'Info.plist').write_bytes(plistlib.dumps(info))
     run(['xcrun','clang','-mmacosx-version-min=13.0','-fobjc-arc','-framework','Cocoa',ROOT/'BuildSupport/macOS/GameEntry.m','-o',mac/'Wormwood'])
     # Store build identity inside the signature so a copied bundle remains identifiable.

@@ -291,7 +291,7 @@ impl State {
                 if notes.len() > 2048 {
                     return Err("recorded MIDI segment exceeds piano-roll note capacity".into());
                 }
-                let clip = Clip { mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
+                let clip = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
                     id,
                     track: track.clone(),
                     start: logical as f64 / rate as f64,
@@ -398,7 +398,7 @@ fn portion(clip: &Clip, start: f64, end: f64, id: String) -> Clip {
             })
         })
         .collect();
-    Clip { mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
+    Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
         id,
         track: clip.track.clone(),
         start,
@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn midi_overwrite_archives_overlap_and_keeps_clipped_outside_notes() {
         let mut d = document(1);
-        let old = Clip { mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
+        let old = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
             id: "old".into(),
             track: "m".into(),
             start: 0.,

@@ -180,12 +180,12 @@ impl Connection {
         if !self.cached.borrow().is_null() { return self.cached.borrow().clone(); }
         #[cfg(target_os="macos")] {
             let mut catalog=crate::stock_host::catalog();
-            for (id,name) in [("LShaping","U Shaping EQ"),("Tuner","Tuner"),("Sidechain","Sidechain"),("BalancePan","Balance / Pan")]{
+            for (id,name) in [("LShaping","U Shaping EQ"),("Tuner","Tuner"),("VuMeter","VU Meter"),("Sidechain","Sidechain"),("BalancePan","Balance / Pan")]{
                 catalog.push(json!({"stock":id,"name":name,"format":"Stock","instrument":false}));
             }
             return json!({"available":true,"scanned":false,"inserts":[],"catalog":catalog});
         }
-        json!({"available":cfg!(target_os="macos"),"scanned":false,"inserts":[],"catalog":if cfg!(target_os="macos"){json!([{"stock":"LShaping","name":"U Shaping EQ","format":"Stock","instrument":false},{"stock":"Tuner","name":"Tuner","format":"Stock","instrument":false},{"stock":"Sidechain","name":"Sidechain","format":"Stock","instrument":false},{"stock":"BalancePan","name":"Balance / Pan","format":"Stock","instrument":false}])}else{json!([])}})
+        json!({"available":cfg!(target_os="macos"),"scanned":false,"inserts":[],"catalog":if cfg!(target_os="macos"){json!([{"stock":"LShaping","name":"U Shaping EQ","format":"Stock","instrument":false},{"stock":"Tuner","name":"Tuner","format":"Stock","instrument":false},{"stock":"VuMeter","name":"VU Meter","format":"Stock","instrument":false},{"stock":"Sidechain","name":"Sidechain","format":"Stock","instrument":false},{"stock":"BalancePan","name":"Balance / Pan","format":"Stock","instrument":false}])}else{json!([])}})
     }
     /// A separate render host keeps offline DSP and automation away from playback.
     pub(crate) fn clone_track(&self, track:&str, kind:&str, rate:u32, root:&str)->Result<Self,String>{
@@ -354,6 +354,7 @@ impl Connection {
             }
             if q["op"]=="scan" {
                 let root=q["root"].as_str().ok_or("plugin scan root")?;
+                request_value["scan_system_vst"]=json!(crate::workstation::plugin_discovery::scan_enabled());
                 request_value["mod_plugins"]=crate::modding::workstation_plugins(std::path::Path::new(root))?;
             }
             if q["op"]=="add" && q["sample_rate"].is_null() && self.prepared_rate.get()!=0 {
@@ -376,7 +377,9 @@ impl Connection {
                 *self.cached.borrow_mut() = result.clone();
                 // Commands are main-thread only. Prewarm controller metadata
                 // here so render-side CC evaluation can never query a controller.
-                self.automation_catalog(false)?;
+                let graph = Self::automation_graph(&result);
+                let cached = self.cc_cache.borrow().as_ref().is_some_and(|(previous, _)| *previous == graph);
+                if !cached { self.automation_catalog(false)?; }
             }
             Ok(result)
         }
@@ -386,13 +389,15 @@ impl Connection {
             Err("Third-party plugin hosting is excluded on this platform".into())
         }
     }
+    fn automation_graph(status:&Value)->Value {
+        Value::Array(status["inserts"].as_array().map_or_else(Vec::new,|rows|rows.iter()
+            .filter(|row|row["chain"].as_str().unwrap_or("playback")=="playback")
+            .map(|row|json!({"id":row["id"],"track":row["track"],"name":row["name"],"instrument":row["instrument"],"format":row["format"]})).collect()))
+    }
     /// Metadata cache is invalidated by the real insert graph, and refreshed
     /// explicitly when opening/reselecting an automation target.
     pub(crate) fn automation_catalog(&self,refresh:bool)->Result<Value,String>{
-        let status=self.status();
-        let graph=Value::Array(status["inserts"].as_array().map_or_else(Vec::new,|rows|rows.iter()
-            .filter(|row|row["chain"].as_str().unwrap_or("playback")=="playback")
-            .map(|row|json!({"id":row["id"],"track":row["track"],"name":row["name"],"instrument":row["instrument"],"format":row["format"]})).collect()));
+        let graph=Self::automation_graph(&self.status());
         if graph.as_array().is_none_or(Vec::is_empty){
             #[cfg(target_os="macos")] {self.cc_cache.borrow_mut().take();}
             return Ok(json!({"devices":[]}));

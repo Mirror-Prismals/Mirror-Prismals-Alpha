@@ -441,8 +441,14 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             // Actual audio/MIDI lane furniture is visual only; the explicit
             // palette preview remains available for authored-material checks.
             if input["monitor_preview"] != true {
-                state.input_monitors.as_ref().ok_or("missing authored input monitors")?
-                    .append_lanes(&mut rows,viewport,&input["timeline"])?;
+            let panel_bounds=crate::workstation::panel_layout::visual_bounds(viewport,&panel_snapshot,options)?;
+            let (left_side,right_side)=if options.swap_sides {(3,2)}else{(2,3)};
+            let opening=[
+                (panel_bounds[left_side].x+panel_bounds[left_side].width).clamp(0.,viewport.width),
+                panel_bounds[right_side].x.clamp(0.,viewport.width),
+            ];
+            state.input_monitors.as_ref().ok_or("missing authored input monitors")?
+                    .append_lanes_in_opening(&mut rows,viewport,&input["timeline"],opening)?;
             }
             stages.mark();
             state.track_io.as_ref().ok_or("missing authored track I/O hardware")?

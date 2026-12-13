@@ -1,0 +1,300 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "geometry": "classic",
+      "material": "gem",
+      "aspect": 0.25,
+      "file": "classic-gem-0.25.png",
+      "offset": 0,
+      "width": 128,
+      "height": 512
+    },
+    {
+      "geometry": "classic",
+      "material": "gem",
+      "aspect": 1.0,
+      "file": "classic-gem-1.0.png",
+      "offset": 65536,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "geometry": "classic",
+      "material": "gem",
+      "aspect": 4.0,
+      "file": "classic-gem-4.0.png",
+      "offset": 327680,
+      "width": 512,
+      "height": 128
+    },
+    {
+      "geometry": "gem",
+      "material": "ink",
+      "aspect": 0.25,
+      "file": "gem-ink-0.25.png",
+      "offset": 393216,
+      "width": 128,
+      "height": 512
+    },
+    {
+      "geometry": "gem",
+      "material": "ink",
+      "aspect": 1.0,
+      "file": "gem-ink-1.0.png",
+      "offset": 458752,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "geometry": "gem",
+      "material": "ink",
+      "aspect": 4.0,
+      "file": "gem-ink-4.0.png",
+      "offset": 720896,
+      "width": 512,
+      "height": 128
+    },
+    {
+      "geometry": "gem",
+      "material": "matte-plum",
+      "aspect": 0.25,
+      "file": "gem-matte-plum-0.25.png",
+      "offset": 786432,
+      "width": 128,
+      "height": 512
+    },
+    {
+      "geometry": "gem",
+      "material": "matte-plum",
+      "aspect": 1.0,
+      "file": "gem-matte-plum-1.0.png",
+      "offset": 851968,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "geometry": "gem",
+      "material": "matte-plum",
+      "aspect": 4.0,
+      "file": "gem-matte-plum-4.0.png",
+      "offset": 1114112,
+      "width": 512,
+      "height": 128
+    },
+    {
+      "geometry": "gem",
+      "material": "metal",
+      "aspect": 0.25,
+      "file": "gem-metal-0.25.png",
+      "offset": 1179648,
+      "width": 128,
+      "height": 512
+    },
+    {
+      "geometry": "gem",
+      "material": "metal",
+      "aspect": 1.0,
+      "file": "gem-metal-1.0.png",
+      "offset": 1245184,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "geometry": "gem",
+      "material": "metal",
+      "aspect": 4.0,
+      "file": "gem-metal-4.0.png",
+      "offset": 1507328,
+      "width": 512,
+      "height": 128
+    },
+    {
+      "geometry": "porcelain",
+      "material": "porcelain",
+      "aspect": 0.25,
+      "file": "porcelain-porcelain-0.25.png",
+      "offset": 1572864,
+      "width": 128,
+      "height": 512
+    },
+    {
+      "geometry": "porcelain",
+      "material": "porcelain",
+      "aspect": 1.0,
+      "file": "porcelain-porcelain-1.0.png",
+      "offset": 1638400,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "geometry": "porcelain",
+      "material": "porcelain",
+      "aspect": 4.0,
+      "file": "porcelain-porcelain-4.0.png",
+      "offset": 1900544,
+      "width": 512,
+      "height": 128
+    },
+    {
+      "geometry": "porcelain",
+      "material": "porcelain-colored",
+      "aspect": 0.25,
+      "file": "porcelain-porcelain-colored-0.25.png",
+      "offset": 1966080,
+      "width": 128,
+      "height": 512
+    },
+    {
+      "geometry": "porcelain",
+      "material": "porcelain-colored",
+      "aspect": 1.0,
+      "file": "porcelain-porcelain-colored-1.0.png",
+      "offset": 2031616,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "geometry": "porcelain",
+      "material": "porcelain-colored",
+      "aspect": 4.0,
+      "file": "porcelain-porcelain-colored-4.0.png",
+      "offset": 2293760,
+      "width": 512,
+      "height": 128
+    },
+    {
+      "geometry": "porcelain",
+      "material": "ink",
+      "aspect": 0.25,
+      "file": "porcelain-ink-0.25.png",
+      "offset": 2359296,
+      "width": 128,
+      "height": 512
+    },
+    {
+      "geometry": "porcelain",
+      "material": "ink",
+      "aspect": 1.0,
+      "file": "porcelain-ink-1.0.png",
+      "offset": 2424832,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "geometry": "porcelain",
+      "material": "ink",
+      "aspect": 4.0,
+      "file": "porcelain-ink-4.0.png",
+      "offset": 2686976,
+      "width": 512,
+      "height": 128
+    },
+    {
+      "geometry": "porcelain",
+      "material": "ink-black",
+      "aspect": 0.25,
+      "file": "porcelain-ink-black-0.25.png",
+      "offset": 2752512,
+      "width": 128,
+      "height": 512
+    },
+    {
+      "geometry": "porcelain",
+      "material": "ink-black",
+      "aspect": 1.0,
+      "file": "porcelain-ink-black-1.0.png",
+      "offset": 2818048,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "geometry": "porcelain",
+      "material": "ink-black",
+      "aspect": 4.0,
+      "file": "porcelain-ink-black-4.0.png",
+      "offset": 3080192,
+      "width": 512,
+      "height": 128
+    },
+    {
+      "geometry": "classic-native",
+      "material": "gem",
+      "aspect": 0.25,
+      "offset": 3145728,
+      "width": 132,
+      "height": 512,
+      "file": "classic-native-solid-gem-0.25.png",
+      "front_width": 256.0,
+      "front_height": 1024.0,
+      "extrusion": 12.0,
+      "optics": "whole closed dielectric; original gem studio"
+    },
+    {
+      "geometry": "classic-native",
+      "material": "gem",
+      "aspect": 1.0,
+      "offset": 3213312,
+      "width": 512,
+      "height": 512,
+      "file": "classic-native-solid-gem-1.0.png",
+      "front_width": 256.0,
+      "front_height": 256.0,
+      "extrusion": 12.0,
+      "optics": "whole closed dielectric; original gem studio"
+    },
+    {
+      "geometry": "classic-native",
+      "material": "gem",
+      "aspect": 4.0,
+      "offset": 3475456,
+      "width": 512,
+      "height": 132,
+      "file": "classic-native-solid-gem-4.0.png",
+      "front_width": 1024.0,
+      "front_height": 256.0,
+      "extrusion": 12.0,
+      "optics": "whole closed dielectric; original gem studio"
+    },
+    {
+      "geometry": "classic-native-button",
+      "material": "gem",
+      "aspect": 1.0,
+      "offset": 3543040,
+      "width": 512,
+      "height": 512,
+      "file": "classic-native-button-solid-gem-1.0.png",
+      "front_width": 128.0,
+      "front_height": 128.0,
+      "extrusion": 15.0,
+      "optics": "whole closed dielectric; original gem studio"
+    },
+    {
+      "geometry": "gem",
+      "material": "classic-painted",
+      "aspect": 0.25,
+      "file": "gem-classic-painted-0.25.png",
+      "offset": 3805184,
+      "width": 128,
+      "height": 512
+    },
+    {
+      "geometry": "gem",
+      "material": "classic-painted",
+      "aspect": 1.0,
+      "file": "gem-classic-painted-1.0.png",
+      "offset": 3870720,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "geometry": "gem",
+      "material": "classic-painted",
+      "aspect": 4.0,
+      "file": "gem-classic-painted-4.0.png",
+      "offset": 4132864,
+      "width": 512,
+      "height": 128
+    }
+  ]
+}

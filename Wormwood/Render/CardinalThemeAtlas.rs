@@ -9,8 +9,9 @@ impl Atlas{
  pub fn load(root:&Path,theme:&Theme)->Result<(Self,Vec<u8>),String>{
   let needs=theme.needs_crystal_artwork();
   if !needs{return Ok((Self{entries:vec![]},vec![0;16]));}
-  if theme.name.contains('/')||theme.name.contains('\\')||theme.name==".."{return Err("invalid Cardinal atlas name".into());}
-  let folder=root.join("Art/AudioWorkstation/CardinalThemes/Baked").join(&theme.name);
+  let artwork_name=theme.document["artwork_source"].as_str().unwrap_or(&theme.name);
+  if artwork_name.contains('/')||artwork_name.contains('\\')||artwork_name==".."{return Err("invalid Cardinal atlas name".into());}
+  let folder=root.join("Art/AudioWorkstation/CardinalThemes/Baked").join(artwork_name);
   let manifest:Value=serde_json::from_slice(&std::fs::read(folder.join("manifest.json")).map_err(|e|format!("Cardinal crystal artwork missing: {e}; run the explicit offline bake_cardinal_themes.py tool"))?).map_err(|e|e.to_string())?;
   if manifest["schema"]!=1||!theme.matches_artwork(&manifest["theme"]){return Err("Cardinal artwork does not match this preset; rebuild it with the offline bake_cardinal_themes.py tool".into());}
   let pixels=std::fs::read(folder.join("images.rgba8")).map_err(|e|e.to_string())?;

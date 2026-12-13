@@ -190,7 +190,7 @@ static NSImage *WWWhitePorcelain(NSString *root){
 // Reuse the stock EQ's original native plot/labels in the cached preview.
 extern void ww_workstation_drag_eq(NSFont *font,NSDictionary *graph);
 static NSImage *WWDragCompose(NSString *root,NSDictionary *payload,NSFont *font){
- NSString *kind=payload[@"preview"];BOOL track=[@[@"audio",@"midi",@"cc",@"cc3d",@"mida",@"varispeed",@"comp"] containsObject:kind];
+ NSString *kind=payload[@"preview"];BOOL track=[@[@"audio",@"midi",@"cc",@"cc3d",@"meter",@"mida",@"varispeed",@"comp"] containsObject:kind];
  BOOL meter=[@[@"matrix",@"mix",@"channel"] containsObject:kind],eq=[kind isEqual:@"eq"],tape=[kind isEqual:@"tape"];
  NSString *name=track?([kind isEqual:@"comp"]?@"CompLaneIvory":@"Panel0"):meter?@"GemMeter_Ivory":eq?@"StockEQ0":tape?(([payload[@"clip_finish"] isEqual:@"liquid-ink"]||[payload[@"clip_finish"] isEqual:@"porcelain"]||[payload[@"clip_finish"] isEqual:@"porcelain-bare"])?@"LiquidInkClip":([payload[@"clip_finish"] isEqual:@"black-aluminum"]?@"BlackAluminumClip":@"AluminumClip")):@"Edison";
  NSImage *source=[payload[@"clip_finish"] isEqual:@"porcelain-bare"]?WWWhitePorcelain(root):[name isEqual:@"LiquidInkClip"]?ww_workstation_liquid_image(root,payload[@"liquid_ink_color"]):WWDragImage(root,name);if(!source)return nil;
@@ -306,7 +306,22 @@ bool ww_workstation_cursor_label(void *nativeWindow,const char *caption,double x
  // Fade display is unlit UI content; never recapture lighting for a drag.
  for(NSDictionary *fade in self.rangeData[@"fades"]){
   NSArray *c=fade[@"clip"];[NSGraphicsContext saveGraphicsState];
-  [[NSBezierPath bezierPathWithRect:NSInsetRect(NSMakeRect([c[0]doubleValue],[c[1]doubleValue],[c[2]doubleValue],[c[3]doubleValue]),0.,[fade[@"kind"]isEqual:@"cc"]?-12.:-5.)]addClip];
+  CGFloat clipBleed=[fade[@"kind"]isEqual:@"cc"]?-12.:([fade[@"kind"]isEqual:@"cc3d"]?0.:-5.);
+  [[NSBezierPath bezierPathWithRect:NSInsetRect(NSMakeRect([c[0]doubleValue],[c[1]doubleValue],[c[2]doubleValue],[c[3]doubleValue]),0.,clipBleed)]addClip];
+  if([fade[@"kind"]isEqual:@"meter"]){
+   // Unlit timeline ruler. No scene capture, optical shading or audio clock edits.
+   CGFloat x=[c[0]doubleValue],y=[c[1]doubleValue],w=[c[2]doubleValue],h=[c[3]doubleValue];
+   [[NSColor colorWithWhite:.06 alpha:.75]setFill];NSRectFill(NSMakeRect(x,y,w,h));
+   NSDictionary *style=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:12. weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};
+   [fade[@"reading"] drawAtPoint:NSMakePoint(x+7.,y+3.) withAttributes:style];
+   [[NSColor colorWithWhite:1. alpha:.85]setStroke];
+   NSBezierPath *line=[NSBezierPath bezierPath];line.lineWidth=1.;
+   [line moveToPoint:NSMakePoint(x,y+h-2.)];[line lineToPoint:NSMakePoint(x+w,y+h-2.)];
+   for(NSDictionary *tick in fade[@"ticks"]){CGFloat tx=[tick[@"x"]doubleValue];BOOL bar=[tick[@"bar"]boolValue];
+    [line moveToPoint:NSMakePoint(tx,y+h-2.)];[line lineToPoint:NSMakePoint(tx,y+h-(bar?19.:10.))];
+    if(bar&&h>48.)[tick[@"label"] drawAtPoint:NSMakePoint(tx+3.,y+h-35.) withAttributes:style];}
+   [line stroke];[NSGraphicsContext restoreGraphicsState];continue;
+  }
   if([fade[@"kind"]isEqual:@"cc3d"]){
    for(NSDictionary *face in fade[@"mesh"]){
     NSArray *rgb=face[@"color"];[[NSColor colorWithSRGBRed:[rgb[0]doubleValue]/255. green:[rgb[1]doubleValue]/255. blue:[rgb[2]doubleValue]/255. alpha:1.]setFill];

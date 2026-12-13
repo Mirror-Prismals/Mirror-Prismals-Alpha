@@ -10,34 +10,29 @@ pub(crate) const STRIDE: usize = 5;
 pub(crate) const MAX_CONTROLS: usize = 7;
 pub(crate) const END: usize = POSE_BASE + MAX_CONTROLS * STRIDE;
 const SCALE: f64 = 1.2;
-pub(crate) const POPOUT_SLOT: usize = 19;
 /// Shared page-two grid for both independently handled control groups.
 /// Slots read left-to-right, then top-to-bottom, like Cardinal's option rows.
 pub(crate) fn option_rect(panel: Rect, slot: usize) -> Rect {
-    let columns = if panel.width >= 120. { 2 } else { 1 };
+    let columns = if panel.width >= 2.*78.*SCALE+48. { 2 } else { 1 };
     let width = (78. * SCALE).min(((panel.width - 24. - (columns - 1) as f64 * 24.) / columns as f64).max(1.));
     let grid_width = columns as f64 * width + (columns - 1) as f64 * 24.;
     Rect {
         x: panel.x + (panel.width - grid_width) * 0.5 + (slot % columns) as f64 * (width + 24.),
-        y: panel.y + 34. + (slot / columns) as f64 * option_spacing(panel, columns),
+        y: panel.y + 34. + (slot / columns) as f64 * 62.,
         width,
-        height: (option_spacing(panel, columns) - 4.).clamp(1., 36. * SCALE),
+        height: 36. * SCALE,
     }
 }
+pub(crate) fn visible(panel:Rect, r:Rect)->bool { r.y >= panel.y && r.y+r.height <= panel.y+panel.height }
 fn scaled_layout(panel: Rect, page: usize, scroll: f64, scale: f64) -> (Vec<(Action,Rect)>,f64) {
     let (targets,limit)=layout(Rect{x:panel.x/scale,y:panel.y/scale,width:panel.width/scale,height:panel.height/scale},page,scroll/scale);
     (targets.into_iter().map(|(a,r)|(a,Rect{x:r.x*scale,y:r.y*scale,width:r.width*scale,height:r.height*scale})).collect(),limit*scale)
-}
-fn option_spacing(panel: Rect, columns: usize) -> f64 {
-    let footer = if panel.width < 276. { 138. } else { 81.6 };
-    ((panel.height - footer - 34. + 4.) / (20 / columns) as f64).clamp(5., 60.)
 }
 /// Shared geometry for the controls formerly on right page three.
 pub(crate) fn settings_rect(panel: Rect, text: &str) -> Option<Rect> {
     let slot = match text { "SETTINGS" => 12, "LOAD" => 13, "SAVE" => 14, "ORIGAMI" => 15, _ => return None };
     let rect = option_rect(panel, slot);
-    let footer = if panel.width < 276. { 138. } else { 81.6 };
-    (rect.y + rect.height <= panel.y + panel.height - footer + 0.001).then_some(rect)
+    Some(rect)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -53,9 +48,10 @@ enum Action {
 #[derive(Default)]
 pub(crate) struct Ui {
     pub chord_mode: bool,
+    pub window_open: bool,
     pub ui_scale: f64,
     page: usize,
-    scroll: f64,
+    pub scroll: f64,
     previous_down: bool,
     captured: Option<Action>,
     pending: Option<Action>,
@@ -73,18 +69,20 @@ fn contains(rect: Rect, p: [f64; 2]) -> bool {
         && p[1] >= rect.y
         && p[1] <= rect.y + rect.height
 }
-fn layout(panel: Rect, page: usize, _scroll: f64) -> (Vec<(Action, Rect)>, f64) {
+fn layout(panel: Rect, page: usize, scroll: f64) -> (Vec<(Action, Rect)>, f64) {
     let mut targets = vec![];
     if page == 1 {
         for (action, slot) in [(Action::Keyboard, 5), (Action::Meters, 7),
             (Action::Faders, 8), (Action::Arming, 9), (Action::FitPanels, 16)] {
-            let rect = option_rect(panel, slot);
-            if rect.y + rect.height <= panel.y + panel.height - if panel.width < 276. { 138. } else { 81.6 } {
+            let mut rect = option_rect(panel, slot);
+            rect.y -= scroll;
+            if visible(panel, rect) {
                 targets.push((action, rect));
             }
         }
     }
-    let max_scroll = 0.;
+    let last = option_rect(panel, 20);
+    let max_scroll = (last.y + last.height + 12. - panel.y - panel.height).max(0.);
     (targets, max_scroll)
 }
 impl Ui {
@@ -124,7 +122,7 @@ impl Ui {
         input: &Value,
         panel: Rect,
         page: &mut usize,
-        enabled: bool,
+        _enabled: bool,
         blocked: bool,
         dt: f64,
     ) -> bool {
@@ -142,6 +140,7 @@ impl Ui {
             .filter(|v| v.is_finite())
             .unwrap_or(0.);
         let (_, max_scroll) = scaled_layout(panel, *page, self.scroll, if self.ui_scale>0. {self.ui_scale} else {1.});
+        self.scroll=self.scroll.min(max_scroll);
         if *page == 1 && !blocked && point.is_some_and(|p| contains(panel, p)) {
             self.scroll = (self.scroll - wheel * 30. * SCALE).clamp(0., max_scroll);
         }
@@ -174,7 +173,7 @@ impl Ui {
         }
         let step = (0.5 / 0.15 * dt.clamp(0., 1.)) as f32;
         for i in 0..7 {
-            let target = if (i == 2 && !self.timeline_unfitted) || (i == 3 && (enabled ^ toggle)) || (i >= 4 && self.timeline[i-4])
+            let target = if (i == 2 && !self.timeline_unfitted) || (i == 3 && self.window_open) || (i >= 4 && self.timeline[i-4])
                 || self.hold[i]
                 || (down && self.captured.is_some_and(|a| a as usize == i))
             {
@@ -198,8 +197,8 @@ impl Ui {
         json!({"panel":[panel.x,panel.y,panel.width,panel.height],"enabled":enabled,
             "pressure":self.pressure,"page":self.page,
             "controls":self.targets.iter().map(|(action,rect)|json!({"rect":[rect.x,rect.y,rect.width,rect.height],
-                "text":match action{Action::FitPanels=>"FIT PANELS",Action::Keyboard=>if self.chord_mode {"CHORDS"} else if enabled {"PIANO"} else {"KEYBOARD"},Action::Meters=>"LANE METERS",Action::Faders=>"LANE FADERS",Action::Arming=>"LANE ARMING"},
-                "active":if *action==Action::FitPanels{!self.timeline_unfitted}else if *action as usize>=4{self.timeline[*action as usize-4]}else{false},
+                "text":match action{Action::FitPanels=>"FIT PANELS",Action::Keyboard=>"KEYBOARD",Action::Meters=>"LANE METERS",Action::Faders=>"LANE FADERS",Action::Arming=>"LANE ARMING"},
+                "active":if *action==Action::Keyboard{self.window_open}else if *action==Action::FitPanels{!self.timeline_unfitted}else if *action as usize>=4{self.timeline[*action as usize-4]}else{false},
                 "pressure":self.pressure[*action as usize]})).collect::<Vec<_>>()})
     }
 }
@@ -302,6 +301,18 @@ mod tests {
         assert!(ui.timeline_unfitted);
         click(&mut ui,&mut page,Action::FitPanels);
         assert!(!ui.timeline_unfitted);
+    }
+    #[test]
+    fn short_panel_scrolls_to_fit_without_scaling_icons() {
+        let full=panel();
+        let short=Rect{height:220.,..full};
+        let (start,limit)=layout(short,1,0.);
+        assert!(limit>0.);
+        let key=start.iter().find(|(a,_)|*a==Action::Keyboard).unwrap().1;
+        assert_eq!(key.height,option_rect(full,5).height);
+        let scrolled=option_rect(short,16).y-short.y-16.;
+        let (end,_)=layout(short,1,scrolled.min(limit));
+        assert!(end.iter().any(|(a,r)|*a==Action::FitPanels && visible(short,*r)));
     }
     fn panel() -> Rect {
         Rect {

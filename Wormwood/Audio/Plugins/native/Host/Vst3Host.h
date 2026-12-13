@@ -127,6 +127,7 @@ struct Vst3Context {
     double processPitchBend = -1; // normalized channel-1 wheel, -1 skips unchanged zero state
     int processClockNumerator = 4, processClockDenominator = 4;
     bool browserCacheBuilt = false;
+    bool scanSystemVst = false;
     std::vector<std::unique_ptr<Vst3Plugin>> plugins;
     std::vector<std::unique_ptr<ClapPlugin>> clapPlugins;
     std::vector<std::unique_ptr<ClapLibrary>> clapLibraries;
@@ -136,7 +137,7 @@ struct Vst3Context {
     Steinberg::IPtr<Steinberg::Vst::HostApplication> hostApp;
 };
 namespace Vst3SystemLogic {
-    void Discover(Vst3Context&, const std::string&);
+    void Discover(Vst3Context&, const std::string&, bool systemFolders=false);
     Vst3Plugin* Create(Vst3Context&, const Vst3AvailablePlugin&);
     void Destroy(Vst3Context&, Vst3Plugin*);
     void Vst3_OpenPluginUI(Vst3Plugin&);

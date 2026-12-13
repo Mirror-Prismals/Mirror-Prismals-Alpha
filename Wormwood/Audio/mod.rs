@@ -80,3 +80,6 @@ mod environment_audition_tests;
 #[cfg(test)]
 #[path = "ReflectionAuditionTests.rs"]
 mod reflection_audition_tests;
+
+#[path="DesktopAudio.rs"]
+pub(crate) mod desktop_audio;

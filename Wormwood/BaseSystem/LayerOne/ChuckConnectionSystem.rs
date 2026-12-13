@@ -12,6 +12,7 @@ pub(crate) struct State {
     entity: Option<u64>,
     mix_routes: [Route;17],
     wet_routes: crate::audio::reflection_routing::Snapshot,
+    game_paused: bool,
     pending_events: Vec<Value>,
     retired_requests: std::collections::BTreeSet<u64>,
 }
@@ -25,6 +26,7 @@ impl State {
             unsafe extern "C" { fn ww_environment_sound_gain(channel:u32)->f32; }
             route.gain*=unsafe {ww_environment_sound_gain(channel as u32)};
         }
+        mute_game_routes(&mut routes, self.game_paused);
         self.session.as_ref().ok_or("ChucK not prepared")?.routes(routes)
     }
     pub fn reflection_routes(&self, mut snapshot:crate::audio::reflection_routing::Snapshot, microphone:bool)->Result<(),String>{
@@ -33,6 +35,7 @@ impl State {
             unsafe extern "C" {fn ww_environment_sound_gain(channel:u32)->f32;}
             for (channel,route) in snapshot.routes.iter_mut().enumerate(){route.gain*=unsafe {ww_environment_sound_gain(channel as u32)};}
         }
+        if !microphone { mute_game_reflection_routes(&mut snapshot,self.game_paused); }
         self.session.as_ref().ok_or("ChucK not prepared")?.reflection_routes(snapshot,microphone)
     }
     pub fn set_reflection_routes(&mut self,snapshot:crate::audio::reflection_routing::Snapshot,microphone:bool)->Result<(),String>{
@@ -224,7 +227,10 @@ impl State {
                 self.refresh_mix()?;
                 Ok(Value::Null)
             }
-            "RefreshMix" => {crate::audio::reflection_control::refresh(); self.refresh_mix()?;self.reflection_routes(self.wet_routes,false)?;Ok(Value::Null)},
+            "RefreshMix" => {
+                if let Some(paused)=input.get("game_paused").and_then(Value::as_bool) {self.game_paused=paused;}
+                crate::audio::reflection_control::refresh(); self.refresh_mix()?;self.reflection_routes(self.wet_routes,false)?;Ok(Value::Null)
+            },
             "Telemetry" => Ok(self
                 .session
                 .as_ref()
@@ -243,6 +249,7 @@ impl State {
                 }
                 self.mix_routes=[Route::default();17];
                 self.wet_routes=Default::default();
+                self.game_paused=false;
                 self.entity = None;
                 self.pending_events.clear();
                 self.retired_requests.clear();
@@ -250,5 +257,40 @@ impl State {
             }
             _ => Err("unknown ChucK hook".into()),
         }
+    }
+}
+
+// Keep the stored game mix intact so the same routes resume after the menu.
+// Inactive dry routes also clear delayed echoes, rather than leaking a tail.
+fn mute_game_routes(routes:&mut [Route;17], paused:bool) {
+    if paused { for route in routes { route.active=false; route.gain=0.; } }
+}
+fn mute_game_reflection_routes(snapshot:&mut crate::audio::reflection_routing::Snapshot,paused:bool){
+    if paused{for route in &mut snapshot.routes{route.gain=0.;}}
+}
+
+#[cfg(test)]
+mod pause_mix_tests {
+    use super::*;
+    #[test]
+    fn pause_mutes_a_copy_without_losing_the_game_mix() {
+        let mut original=[Route::default();17];
+        original[2]=Route{active:true,gain:0.7,echo_gain:0.4,..Route::default()};
+        let mut paused=original;
+        mute_game_routes(&mut paused,true);
+        assert!(!paused[2].active);assert_eq!(paused[2].gain,0.);
+        let mut resumed=original;
+        mute_game_routes(&mut resumed,false);
+        assert!(resumed[2].active);assert_eq!(resumed[2].gain,0.7);
+        assert_eq!(resumed[2].echo_gain,0.4);
+    }
+    #[test]
+    fn pause_mutes_reflections_and_resume_restores_the_saved_snapshot(){
+        let mut stored=crate::audio::reflection_routing::Snapshot::default();
+        stored.routes[3].gain=0.6;
+        let mut paused=stored;mute_game_reflection_routes(&mut paused,true);
+        assert_eq!(paused.routes[3].gain,0.);
+        let mut resumed=stored;mute_game_reflection_routes(&mut resumed,false);
+        assert_eq!(resumed.routes[3].gain,0.6);
     }
 }

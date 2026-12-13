@@ -1,4 +1,4 @@
-//! Control-thread piano-roll interaction; the time/pitch lattice is never drawn.
+//! Control-thread piano-roll interaction; the time/pitch lattice stays hidden except for optional pointer-local ink.
 //!
 //! Adapted from the explicitly authorized Salamander137 PianoRollInputSystem,
 //! PianoRollLayoutSystem and PianoRollResourceSystem interaction paths. Notes use
@@ -203,11 +203,12 @@ impl Clip {
             request.as_object_mut().unwrap().extend(self.cc_properties.as_object().unwrap().clone());
             return request;
         }
-        json!({"document_revision":revision,"id":self.id,"track":self.track,"kind":"midi",
+        let mut request=json!({"document_revision":revision,"id":self.id,"track":self.track,"kind":"midi",
             "edo":self.edo,"scale":self.scale,"root":self.root,"start_seconds":self.start,"bpm":self.bpm,"length_quarters":self.length,
             "meter":{"numerator":self.numerator,"denominator":self.denominator},
             "notes":notes.iter().map(|n| super::note_bend::write(super::piano_tuning::note(&json!({"id":n.id,"quarter":n.quarter,
-                "length_quarters":n.length,"pitch":n.pitch,"velocity":n.velocity,"bend_semitones":n.bend}),self.edo),n.bend)).collect::<Vec<_>>()})
+                "length_quarters":n.length,"pitch":n.pitch,"velocity":n.velocity,"bend_semitones":n.bend}),self.edo),n.bend)).collect::<Vec<_>>()});
+        request.as_object_mut().unwrap().extend(self.cc_properties.as_object().unwrap().clone());request
     }
 }
 
@@ -253,7 +254,7 @@ fn read_snapshot(snapshot: &Value, clip_id: &str) -> Result<(u64, Clip, usize), 
         .find(|v| v["id"] == clip_id)
         .ok_or("piano roll: clip was removed")?;
     let cc_duration = if value["kind"] == "cc" || value["cc_editor"] == true { Some(finite(value,"duration_seconds",MIN_LENGTH,86400.)?) } else { None };
-    let cc_properties=if cc_duration.is_some(){json!(["gain","output","lane"].into_iter().filter_map(|key|value.get(key).map(|v|(key.to_owned(),v.clone()))).collect::<serde_json::Map<String,Value>>())}else{json!({})};
+    let cc_properties=json!(["gain","output","lane","clip_window","loop_range","mida_source"].into_iter().filter_map(|key|value.get(key).map(|v|(key.to_owned(),v.clone()))).collect::<serde_json::Map<String,Value>>());
     let projected;
     let value = if cc_duration.is_some() { projected = cc_projection(value)?; &projected } else { value };
     if value["kind"] != "midi" {
@@ -572,6 +573,13 @@ impl Editor {
             .map_or(f64::from(note.pitch)/127.,|n|n.velocity);
         Some((note.pitch,value))
     }
+    pub(crate) fn automation_points(&self)->Vec<[f64;2]>{
+        let Some(clip)=&self.clip else{return Vec::new();};
+        self.draft.iter().map(|n|{
+            let value=clip.notes.iter().find(|old|old.id==n.id&&old.pitch==n.pitch).map_or(n.pitch as f64/127.,|old|old.velocity);
+            [n.quarter,value]
+        }).collect()
+    }
     pub(crate) fn notes(&self) -> Vec<RenderNote> {
         self.draft
             .iter()
@@ -587,6 +595,22 @@ impl Editor {
             })
             .collect()
     }
+    pub(crate) fn cursor_texture(&self,rect:Rect)->Option<&'static str>{
+        if !self.is_open(){return None;}
+        if let Some(g)=&self.gesture {return Some(match &g.kind {
+            GestureKind::Resize{..}=>"resize_a_horizontal",GestureKind::Move{..}=>"hand_closed",
+            GestureKind::Velocity{..}|GestureKind::Bend{..}=>"resize_a_vertical",
+            GestureKind::Paint{..}=>"drawing_brush",GestureKind::Erase=>"cursor_disabled",
+            _=>"drawing_pencil"});}
+        let p=self.previous.pointer?;if !rect.contains(p){return None;}
+        if let Some(i)=self.hit(p,rect,false){let note=&self.draft[i];
+            let start=self.view.project(note.quarter,note.pitch as f64,rect)[0];
+            let width=(note.length/self.view.quarters_per_width*rect.width).max(if self.is_cc(){10.}else{2.});
+            return Some(if !self.is_cc()&&p[0]>=start+width-(width*0.35).min(8.){"resize_a_horizontal"}else{"resize_a_cross"});
+        }
+        Some(if self.mode==Mode::Paint{"drawing_brush"}else{"drawing_pencil"})
+    }
+
     pub(crate) fn status(&self) -> Value {
         json!({"open":self.is_open(),"cc_editor":self.is_cc(),"clip_id":self.clip.as_ref().map(|c| &c.id),"revision":self.revision,
             "edo":self.clip.as_ref().map_or(12,|c|c.edo),"scale":self.clip.as_ref().map_or(0,|c|c.scale),"root":self.clip.as_ref().map_or(0,|c|c.root),"arp_count":self.arp_count,"arp_direction":self.arp_direction,"arp_extension":self.arp_extension,"arp_chord":self.arp_chord,"selected_note":self.selected,"mode":if self.mode==Mode::Draw {"draw"}else if self.mode==Mode::Paint {"paint"}else{"arp"},
@@ -2422,7 +2446,9 @@ mod cc_editor_tests {
         let scene=room.scene(&e,rect);
         assert_eq!(scene["cc_editor"],true);
         assert!(scene["keyboard_width"].as_f64().unwrap()>0.);
-        assert_eq!(scene["labels"][4],"SECONDS");
+        assert_eq!(scene["labels"].as_array().unwrap().len(),5);
+        assert!(scene["automation_curve"].as_array().is_some_and(|p|!p.is_empty()));
+        assert!(room.presentation(&e,rect,crate::workstation::panel_layout::Viewport{width:1000.,height:700.,canvas_scale:1.}).is_null());
         let field=room.edit_rect(&e,rect);
         let point=e.viewport().project(2.,64.,field);
         assert!(e.update(&Input{left:true,pointer:Some(point),..Default::default()},field,0.016).unwrap().is_none());

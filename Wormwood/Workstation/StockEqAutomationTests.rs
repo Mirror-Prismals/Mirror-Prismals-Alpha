@@ -199,3 +199,36 @@ fn stock_cc_gaps_and_disconnect_restore_authored_settings_without_resaving_the_c
         saved
     );
 }
+
+
+#[test]
+fn stock_vu_meter_passes_pcm_and_persists_without_audio_history() {
+    use crate::base_system::layer_one::plugin_connection_system::Connection;
+    for rate in [44100,48000,96000] {
+        let host=Connection::default();
+        let added=host.command(&json!({"op":"add","track":"audio","track_kind":"audio","stock":"VuMeter","sample_rate":rate})).unwrap();
+        let id=added["inserts"][0]["id"].clone();
+        assert_eq!(host.latency_frames("audio","playback",rate).unwrap(),0);
+        let samples:Vec<[f32;2]>=(0..512).map(|i|[(i as f32*0.17).sin()*0.18,(i as f32*0.11).cos()*0.08]).collect();
+        for block in 0..150 {
+            let mut pcm=samples.clone();
+            host.process("audio",&mut pcm,rate,block*512,[120.,0.,4.,4.],&[0.;128]).unwrap();
+            assert!(pcm.iter().zip(&samples).all(|(a,b)|a[0].to_bits()==b[0].to_bits()&&a[1].to_bits()==b[1].to_bits()));
+        }
+        let level=host.command(&json!({"op":"status"})).unwrap()["inserts"][0]["level_dbfs"].as_f64().unwrap();
+        assert!(level > -30. && level < -15.);
+        host.command(&json!({"op":"bypass","id":id,"value":true})).unwrap();
+        let saved=host.command(&json!({"op":"save","id":id})).unwrap();
+        host.command(&json!({"op":"bypass","id":id,"value":false})).unwrap();
+        let restored=host.command(&json!({"op":"restore","id":id,"state":saved["state"]})).unwrap();
+        assert_eq!(restored["inserts"][0]["bypassed"],true);
+        assert_eq!(restored["inserts"][0]["level_dbfs"],-120.);
+        let mut pcm=samples.clone();host.process("audio",&mut pcm,rate,0,[120.,0.,4.,4.],&[0.;128]).unwrap();assert_eq!(pcm,samples);
+        let cloned=host.clone_track("audio","audio",rate,env!("CARGO_MANIFEST_DIR")).unwrap();
+        assert_eq!(cloned.status()["inserts"][0]["plugin_id"],"VuMeter");
+        assert_eq!(cloned.status()["inserts"][0]["bypassed"],true);
+        assert_eq!(cloned.latency_frames("audio","playback",rate).unwrap(),0);
+        host.command(&json!({"op":"remove","id":id})).unwrap();
+        assert!(host.status()["inserts"].as_array().unwrap().is_empty());
+    }
+}

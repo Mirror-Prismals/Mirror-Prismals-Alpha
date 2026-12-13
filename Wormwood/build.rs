@@ -40,6 +40,7 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref()==Ok("macos") {
         println!("cargo:rerun-if-changed=Render/MaterialHUD.m");
         println!("cargo:rerun-if-changed=Render/PauseMenu.m");
+        println!("cargo:rerun-if-changed=Render/WorkstationAccessPreferences.h");
         println!("cargo:rustc-link-search=native=/opt/homebrew/lib");
         for library in ["opusfile", "opus", "ogg"] { println!("cargo:rustc-link-lib=static={library}"); }
         println!("cargo:rustc-link-lib=framework=AVFoundation");
@@ -58,6 +59,9 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=Security");
         let display_object=out.join("display-cadence.o");
         let aggregate_object=out.join("mac-audio-aggregate.o");
+        let desktop_object=out.join("desktop-audio.o");
+        println!("cargo:rerun-if-changed=Platform/DesktopAudio.m");
+        println!("cargo:rustc-link-lib=framework=ScreenCaptureKit");
         let background_object=out.join("background-video.o");println!("cargo:rerun-if-changed=Render/BackgroundVideo.m");
         println!("cargo:rerun-if-changed=BaseSystem/LayerOne/MacAudioAggregate.m");
         println!("cargo:rustc-link-lib=framework=CoreAudio");
@@ -85,7 +89,8 @@ fn main() {
         assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-c","Render/WorkstationControls.m","-o"]).arg(&controls_object).status().expect("compile workstation controls").success());
         assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-c","BaseSystem/LayerOne/MacAudioAggregate.m","-o"]).arg(&aggregate_object).status().expect("compile CoreAudio duplex setup").success());
         assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-c","Render/BackgroundVideo.m","-o"]).arg(&background_object).status().expect("compile background video decoder").success());
-        assert!(Command::new("xcrun").args(["ar","rcs"]).arg(&archive).arg(&object).arg(&pause_object).arg(&front_menu_object).arg(&title_music_object).arg(&sync_object).arg(&export_object).arg(&display_object).arg(&controls_object).arg(&aggregate_object).arg(&background_object).status().expect("archive native game UI").success());
+        assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-c","Platform/DesktopAudio.m","-o"]).arg(&desktop_object).status().expect("compile desktop capture").success());
+        assert!(Command::new("xcrun").args(["ar","rcs"]).arg(&archive).arg(&object).arg(&pause_object).arg(&front_menu_object).arg(&title_music_object).arg(&sync_object).arg(&export_object).arg(&display_object).arg(&controls_object).arg(&aggregate_object).arg(&desktop_object).arg(&background_object).status().expect("archive native game UI").success());
         println!("cargo:rustc-link-search=native={}",out.display());println!("cargo:rustc-link-lib=static=mirror_material_hud");println!("cargo:rustc-link-lib=framework=Cocoa");
     }
 // Native VST3/CLAP/AU/VST2 hosting is desktop-only; no SDK/compiler/link

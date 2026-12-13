@@ -132,11 +132,28 @@ fn save_vegetation(host:&mut Host)->Result<(),String> {
     file.write_all(&bytes).and_then(|_|file.sync_all()).map_err(|e|format!("write vegetation save {}: {e}",pending.display()))?;
     std::fs::rename(&pending,&path).map_err(|e|format!("commit vegetation save (pending preserved): {e}"))
 }
+pub(crate) fn save_world(host:&mut Host)->Result<Value,String>{
+    let result=(||{
+        let world=host.world.as_ref().ok_or("There is no active world to save")?.clone();
+        if world.daw_only{return Err("This session has no game world".into());}
+        save_vegetation(host)?;
+        host.environment.save_position(host.world_save_root())?;
+        host.invoke("PlanetSurfaceSystem.Save",Value::Null)?;
+        let session=host.audio_workstation.saved_session_path();
+        let (world,lease)=crate::worlds::preserve(&world,&crate::instances::active_root()?,session.as_deref())?;
+        let report=json!({"saved":true,"name":world.name,"world_dir":world.world_dir});
+        if let Some(lease)=lease{host.world_save_lock=Some(lease);}
+        crate::worlds::save_notice(format!("World saved: {}. DAW sessions are saved separately.",world.name));
+        host.world=Some(world);Ok(report)
+    })();
+    if let Err(e)=&result{crate::worlds::save_notice(format!("World could not be saved: {e}"));}result
+}
 pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
     if !matches!(CURRENT, Target::MacOS | Target::Windows | Target::Ios | Target::Web) {
         return Err("interactive application is unavailable on this platform; use the standalone workstation".into());
     }
     let environment = input["procedure"] == "planet_surface";
+    if environment && host.system_enabled("AudioWorkstationSystem"){super::audio_workstation_system::begin_world_onboarding(host);}
     let benchmark_request = host.game_workstation_benchmark.clone();
     if benchmark_request.is_some() && !environment { return Err("combined benchmark requires the real planet scene".into()); }
     let mut combined_workstation = Value::Null;
@@ -207,6 +224,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
             let status = host.invoke("CueSystem.Advance", Value::Null)?;
             let prepare_return=environment && (startup_computer || benchmark_request.is_some());
             flight_state=host.invoke(step,json!({"entity":status["visual"]["entity"],"dt":0.,"move":[false,false,false,false,false,false],"look":[0,0],"reset":true,"initialize":true,"startup_seated":startup_computer,"defer_presentation":false,"boost":false}))?;
+            flight_state["prismals_enabled"]=json!(host.mods.enabled("prismals"));
             if prepare_return {
                 // The finite embedded benchmark exercises this same hidden
                 // startup preparation before its repeated focus transitions.
@@ -323,6 +341,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
                 if environment {
                     close = window["closed"] == true || window["flight"]["quit"] == true;
                     let menu=&window["flight"]["pause_menu"];
+                    if menu["save_world"]==true{if let Err(e)=host.invoke("ApplicationSystem.SaveWorld",Value::Null){eprintln!("Save world: {e}");}}
                     if menu["active"]==true {
                         menu_settings=menu.clone();
                         close |= menu["quit"]==true;
@@ -410,6 +429,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
                         request["cheats"]=json!(menu["cheats"]["enabled"]==true || flight_state["cheats"]==true);
                         if std::env::var("WORMWOOD_COMPUTER_SCREEN_VERIFY").as_deref()==Ok("1") {request["computer_screen"]=json!(true);}
                         if daw_only_entry {request["daw_only"]=json!(true);}
+                        if paused && environment_audio {host.invoke("EnvironmentAudioSystem.RefreshMix",json!({"game_paused":false}))?;}
                         paused=false;
                         if glasses["open"]==true {request["eyewear"]=json!(host.glasses.worn_kind());}
                         // Benchmark selection wears the real pair without enabling
@@ -487,6 +507,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
                     };
                     if next_pause != paused {
                         paused = next_pause;
+                        if environment_audio {host.invoke("EnvironmentAudioSystem.RefreshMix",json!({"game_paused":paused}))?;}
                         host.invoke(
                             "GraphicsConnectionSystem.InputMode",
                             json!({"entity":status["visual"]["entity"],"pointer":paused,"pause_menu":flight_state}),
@@ -502,7 +523,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
                         }
                     }
                     if paused && !close {
-                        if environment_audio {host.invoke("EnvironmentAudioSystem.RefreshMix",Value::Null)?;}
+                        if environment_audio {host.invoke("EnvironmentAudioSystem.RefreshMix",json!({"game_paused":true}))?;}
                         std::thread::sleep(std::time::Duration::from_millis(16));
                         continue;
                     }
@@ -540,6 +561,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
                     close = frames >= host.close_after_frames().unwrap_or(72) as u64;
                 }
                 if close {
+                    if environment&&host.world.is_some()&&host.invoke("AudioWorkstationSystem.ConfirmQuit",Value::Null)?["quit"]!=true{continue;}
                     return Ok(status);
                 }
                 if environment {

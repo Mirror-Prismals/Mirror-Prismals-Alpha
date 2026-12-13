@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub(crate) const DEVICES: &[(&str, &str, bool)] = &[
+    ("real-summer", "Real Summer", false),
+    ("in-the-box", "In the Box (Audio)", false),
+    ("in-the-box-midi", "In the Box (MIDI)", true),
     ("real-tape", "Real Tape", false),
     ("starried", "Starried", false),
     ("hyacinth", "Hyacinth", true),
@@ -16,11 +19,8 @@ pub(crate) fn catalog() -> Vec<Value> {
     DEVICES
         .iter()
         .filter(|(id, _, _)| {
-            crate::modding::active_package_root(if *id == "color-distortion-midi" {
-                "color-distortion"
-            } else {
-                id
-            })
+            if *id == "in-the-box-midi" && crate::platform_profile::CURRENT != crate::platform_profile::Target::MacOS { return false }
+            crate::modding::active_package_root(id.strip_suffix("-midi").unwrap_or(id))
             .is_some()
         })
         .map(|(id, name, instrument)| {
@@ -35,6 +35,7 @@ pub(crate) struct Device {
     engine: Engine,
     parameters: Vec<(crate::stock_dsp::Parameter, f64, Option<f64>)>,
     pub bypass: bool,
+    automation_active: bool,
 }
 impl Device {
     pub fn new(id: &str, rate: u32) -> Result<Self, String> {
@@ -52,6 +53,7 @@ impl Device {
             engine,
             parameters,
             bypass: false,
+            automation_active: false,
         })
     }
     pub fn parameters(&self) -> Value {
@@ -69,16 +71,19 @@ impl Device {
             p.2 = None;
         } else {
             p.2 = Some(value);
+            self.automation_active = true;
         }
         Ok(())
     }
     pub fn reset_automation(&mut self) -> Result<(), String> {
+        if !self.automation_active {return Ok(())}
         for (p, _, automated) in &mut self.parameters {
             if automated.is_some() {
                 self.engine.set(p.id, p.value)?;
                 *automated = None;
             }
         }
+        self.automation_active = false;
         Ok(())
     }
     pub fn save(&mut self) -> Result<Vec<u8>, String> {
@@ -116,7 +121,7 @@ impl Device {
         let parameters = self.engine.parameters();
         for (p, _, automated) in &mut self.parameters {
             *automated = None;
-            if let Some(current) = parameters.iter().find(|i| i.id == p.id) {
+            if let Some(current) = parameters.get(p.id as usize).filter(|i| i.id == p.id).or_else(|| parameters.iter().find(|i| i.id == p.id)) {
                 p.value = current.value;
             }
         }
@@ -170,6 +175,13 @@ mod desktop {
             }
         }
     }
+    // Native views are handed directly from the window owner, never from a project command.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn ww_stock_editor_parent(d: *mut Device, parent: usize) -> bool {
+        let Some(device) = (unsafe { d.as_ref() }) else {return false};
+        let op = if parent == 0 { mirror_stock_api::EDITOR_DETACH } else { mirror_stock_api::EDITOR_ATTACH };
+        device.engine.control(op, &parent.to_ne_bytes()).is_ok()
+    }
     #[unsafe(no_mangle)]
     unsafe extern "C" fn ww_stock_control(
         device: *mut Device,
@@ -180,6 +192,12 @@ mod desktop {
             let q: Value = serde_json::from_slice(unsafe { CStr::from_ptr(request) }.to_bytes())
                 .map_err(|e| e.to_string())?;
             match q["op"].as_str() {
+                Some("editor_size") => {
+                    let bytes = d.engine.control(mirror_stock_api::EDITOR_SIZE, &[]).unwrap_or_default();
+                    if bytes.len() != 8 {return Ok(Value::Null)}
+                    Ok(json!([u32::from_le_bytes(bytes[0..4].try_into().unwrap()),
+                              u32::from_le_bytes(bytes[4..8].try_into().unwrap())]))
+                }
                 Some("parameters") => Ok(d.parameters()),
                 Some("save") => Ok(json!(d.save()?)),
                 Some("restore") => {
@@ -276,11 +294,19 @@ pub(crate) fn check_playback(root: &Path, wav: &Path) -> Result<Value, String> {
         let id = insert["id"].clone();
         if insert["plugin_id"] != key
             || insert["format"] != "Stock"
-            || insert["inline_parameters"]
+            || if key == "in-the-box" || key == "in-the-box-midi" {insert["native_editor"] != true || !insert["inline_parameters"].is_null()} else {insert["inline_parameters"]
                 .as_array()
-                .is_none_or(Vec::is_empty)
+                .is_none_or(Vec::is_empty)}
         {
             return Err(format!("{key}: missing stock controls"));
+        }
+        if insert["native_editor"] == true && std::env::var_os("MIRROR_CHECK_STOCK_WINDOWS").is_some() {
+            for visible in [true, false, true, false] {
+                let response = connection.command(&json!({"op":"toggle_editor","id":id}))?;
+                if response["inserts"][0]["editor_open"] != visible {
+                    return Err(format!("{key}: Edison window toggle failed"));
+                }
+            }
         }
         let configure = match key {
             "hyacinth" => vec![(0, 1. / 18.), (1, 1.)],

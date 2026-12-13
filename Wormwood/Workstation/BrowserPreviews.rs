@@ -121,6 +121,10 @@ impl Cache {
                     faces.push(face(r,[20.,10.,15.],0.4));
                     status(&mut labels,r,c,None,"BALANCE / PAN");
                 },
+                Item::Plugin(entry) if entry["stock"]=="VuMeter"=>{
+                    faces.push(face(r,[20.,10.,15.],0.4));
+                    status(&mut labels,r,c,None,"VU METER · 0 VU = −18 dBFS · MONITOR ONLY");
+                },
                 Item::Plugin(entry) if entry["stock"]=="Tuner"=>{
                     faces.push(face(r,[20.,10.,15.],0.4));
                     status(&mut labels,r,c,None,"TUNER · 12 / 19 / 24 / 31 / 53 EDO");
@@ -147,6 +151,9 @@ impl Cache {
                     for i in 0..4 {faces.push(face([lane[0]+i as f64*lane[2]/4.,lane[1],1.,lane[3]],[255.,255.,255.],0.15));}
                     if *kind=="midi" {
                         for (i,p) in [0.6,0.35,0.5,0.2,0.4].iter().enumerate(){faces.push(face([lane[0]+i as f64*lane[2]/5.,lane[1]+p*lane[3],lane[2]*0.16,5.*c],[255.,220.,245.],0.9));}
+                    }else if *kind=="meter" {
+                        status(&mut labels,r,c,None,"120.000 BPM · 4/4");
+                        for i in 0..17{faces.push(face([lane[0]+i as f64*lane[2]/16.,lane[1]+lane[3]*0.6,1.*c,lane[3]*if i%4==0{0.4}else{0.2}],[240.,240.,230.],0.9));}
                     }else if *kind=="cc3d" {
                         for i in 0..96{let t=i as f64/95.;let angle=t*std::f64::consts::TAU*3.;let x=lane[0]+t*lane[2]+angle.cos()*4.*c;let y=lane[1]+lane[3]*(0.5+angle.sin()*0.32);faces.push(face([x,y,2.*c,2.*c],[255.,150.+100.*t,240.-100.*t],1.));}
                     }else if *kind=="cc" || *kind=="varispeed" {
