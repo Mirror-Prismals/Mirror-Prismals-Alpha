@@ -623,11 +623,18 @@
           "Render/mod.rs",
           "Render/window.rs",
           "Render/webgpu.rs",
+          "Render/MonitorTransfer.rs",
           "Render/Performance.rs",
           "Workstation/Benchmark.rs",
           "Host/Host.rs"
         ],
         "checks": [
+          {
+            "id": "parked_screen_transfer",
+            "kind": "behavior",
+            "expectation": "While parked, the in-world screen keeps its last complete image while a bounded transfer is pending. It retains the startup sampler, centering and channel order. Resize and focus changes discard obsolete transfers.",
+            "procedure": "Run monitor_shader_validates and a bounded native area-soak route with WORMWOOD_VERIFY_MONITOR=1. Compare the GPU result and synchronous reference on the same frame. Repeat without verification for timings and exercise resize, refocus and shutdown with pending frames."
+          },
           {
             "id": "resident_focus_ownership",
             "kind": "behavior",

@@ -41,6 +41,7 @@ fn workstation_bubble_snapshot(host: &mut Host) -> Value {
 fn workstation_bubble_begin(host: &mut Host) {
     let status = host.invoke("AudioWorkstationSystem.Begin", Value::Null).unwrap();
     assert_eq!(status["open"], true);
+    host.audio_workstation.enter_timeline_fixture();
     let settled = workstation_bubble_step(host, Value::Null);
     assert_eq!(settled["animating"], false);
     assert!(settled["panels"].as_array().unwrap().iter().all(|p| p["open"] == true));
@@ -305,8 +306,13 @@ fn workstation_bubble_create_selected_arrangement_clip(host: &mut Host) -> [f64;
     assert_eq!(status["arrangement"]["selected_clip"], snapshot["clips"][0]["id"]);
     assert_eq!(status["piano_roll"]["open"], false);
     let rect = crate::workstation::drum_rack_ui::Ui::default().timeline_rect(piano_roll_scene::canvas(view, &motion.snapshot(), Options::default()).unwrap());
-    [rect.left + arrangement::BODY_OFFSET + 16.,
-        rect.top + arrangement::RULER_HEIGHT + arrangement::LANE_HEIGHT * 0.5]
+    // A snapped selection starts at a time on the ruler, independent of the handle width.
+    let clip = &snapshot["clips"][0];
+    let mid = clip["start_seconds"].as_f64().unwrap() + clip["duration_seconds"].as_f64().unwrap() * 0.5;
+    let view = &status["arrangement"];
+    let fraction = (mid - view["start_seconds"].as_f64().unwrap()) / view["seconds_per_width"].as_f64().unwrap();
+    let body = arrangement::clip_body(rect);
+    [body.left + fraction * body.width, body.top + arrangement::LANE_HEIGHT * 0.5]
 }
 
 #[test]
@@ -417,7 +423,8 @@ fn workstation_arrangement_double_click_opens_selected_midi_without_note_creatio
  let p=workstation_bubble_create_selected_arrangement_clip(&mut host);let before=workstation_bubble_snapshot(&mut host);
  for (time,left) in [(1.,true),(1.05,false),(1.15,true)]{arrangement::test_click_clock(Some(time));let s=workstation_bubble_step(&mut host,json!({"pointer":p,"left":left}));assert_eq!(s["piano_roll"]["open"],false);}
  arrangement::test_click_clock(Some(1.25));let opened=workstation_bubble_step(&mut host,json!({"pointer":p,"left":false}));
- assert_eq!(opened["piano_roll"]["open"],true);assert_eq!(opened["piano_roll"]["clip_id"],before["clips"][0]["id"]);
+ assert_eq!(opened["piano_roll"]["open"],true,"p={p:?}, clip={}, arrangement={}, error={}",before["clips"][0],opened["arrangement"],opened["arrangement_error"]);
+ assert_eq!(opened["piano_roll"]["clip_id"],before["clips"][0]["id"]);
  assert_eq!(opened["piano_workspace"]["active"],true);
  assert_eq!(opened["piano_roll"]["gesture_active"],false);assert_eq!(workstation_bubble_snapshot(&mut host),before);
  workstation_bubble_step(&mut host,json!({"pointer":p,"left":false}));assert_eq!(workstation_bubble_snapshot(&mut host),before);
@@ -608,7 +615,10 @@ fn workstation_timeline_zoom_point(host:&mut Host)->[f64;2] {
  }
 }
 #[test]fn workstation_timeline_export_cancels_capture_without_rearming_held_press(){
- let mut h=traced_host();export_fixture(&mut h);workstation_bubble_begin(&mut h);
+ let mut h=traced_host();
+ // Test pointer capture with the same baked timeline compositor as Mirror.
+ h.backend="WebGPU".into();
+ export_fixture(&mut h);workstation_bubble_begin(&mut h);
  let p=workstation_timeline_zoom_point(&mut h);
  let down=workstation_bubble_step(&mut h,json!({"pointer":p,"left":true}));assert_eq!(down["arrangement"]["gesture_active"],true);
  let destination=std::env::temp_dir().join(format!("mirror-timeline-export-{}",h.run_id));

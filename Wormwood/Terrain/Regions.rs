@@ -128,7 +128,17 @@ fn island_distance(x: f64, z: f64, half_x: f64, half_z: f64, radius: f64) -> f64
     radius - a.max(0.).hypot(b.max(0.)) - a.max(b).min(0.)
 }
 pub(crate) fn southern(n: Point) -> Option<(Region, f64)> {
+    // Latitude is atan2(z, hypot(x, y)). For positive z the arc length is
+    // bounded above by RADIUS * z / |y|. Even the northernmost part of the
+    // coastal blend begins beyond 15 km. Keep ample margin around the limit
+    // and evaluate the full chart everywhere the blend could be reachable.
+    if n[2] <= 0. || RADIUS * n[2] < n[1].abs() * (0.5 * SOUTH_COAST) {
+        return None;
+    }
     let (x, south) = southern_coordinates(n);
+    southern_at(x, south)
+}
+fn southern_at(x: f64, south: f64) -> Option<(Region, f64)> {
     let shore = SOUTH_COAST + 100.*(x/2_300.).sin();
     if south < shore - 500. { return None; }
     if south < shore + 200. {
@@ -166,14 +176,46 @@ fn plains(x: f64, z: f64) -> f64 {
         + 0.09 * (wx / 1.3).sin() * (wz / 1.7).sin()
         + 0.035 * (wx / 0.41 + wz / 0.53).sin()
 }
+/// Conservative upper bound for uncarved ground in the central plains.
+/// For a segment above the reference sphere, radial projection can only
+/// shrink its maximum absolute X and Z. Within 512 m of each axis there
+/// are no biome blends. Bound the change from plains(-TOWN_X, -TOWN_Z)
+/// using |sin(a) - sin(b)| and |cos(a) - cos(b)| <= |a - b|.
+/// Both micro terms vanish at spawn. The distant ridge contributes less
+/// than a millimetre throughout this box. Revisit with plains / region edits.
+pub(super) fn central_ceiling(x: f64, z: f64) -> Option<f64> {
+    if x > 512. || z > 512. { return None; }
+    Some(2.5 * (x / 1_100. + z / 1_400.) + 0.5 * z / 270. + 0.09 + 0.035 + 0.001)
+}
+
+/// Bound the smooth part of plains() along a source leg that can start
+/// right at the ground. In this box the projection onto the sphere moves
+/// either horizontal coordinate by <0.11 m. Include that uncertainty and
+/// the full micro relief. Carving and the drainage datum are handled by
+/// the caller. No other region or ridge enters this box.
+pub(super) fn plains_ceiling(a: Point, b: Point) -> Option<f64> {
+    if [a,b].iter().any(|p| p[0].abs() > 1000. || p[2].abs() > 1000.
+        || p[1] < RADIUS-32.) { return None; }
+    if a[1].min(b[1]) > RADIUS + 600. {return Some(4.);}
+    if a[1].max(b[1]) > RADIUS + 600. {return None;}
+    let x = (a[0]+b[0])*0.5 - TOWN_X;
+    let z = (a[2]+b[2])*0.5 - TOWN_Z;
+    let dx = (a[0]-b[0]).abs()*0.5 + 0.11;
+    let dz = (a[2]-b[2]).abs()*0.5 + 0.11;
+    let smooth_height = 2.5*(x/1_100.).sin()*(z/1_400.).cos() + 0.5*(z/270.).sin();
+    let variation = 2.5*(dx/1_100. + dz/1_400.) + 0.5*dz/270.;
+    Some(smooth_height - plains(-TOWN_X,-TOWN_Z) + variation + 0.09 + 0.035 + 0.001)
+}
+
 /// Regional height is shared by collision, drainage, vegetation and rendering.
-pub(crate) fn height(n: Point, old: f64) -> f64 {
+pub(super) fn height(n: Point, relief: impl Fn() -> f64) -> f64 {
     if let Some((_, h)) = southern(n) { return h; }
     let (x, z) = coordinates(n);
-    let base = east_west_height(x, z, old);
+    let base = east_west_height(x, z, &relief);
     let north = -z;
-    let land = 28. + 4. * (x / 1_500.).sin() * (north / 1_800.).cos();
+    let northern_land = || 28. + 4. * (x / 1_500.).sin() * (north / 1_800.).cos();
     if north >= POLAR_START {
+        let land = northern_land();
         let city = 1. - smooth((x.hypot(north - ICE_CITY_NORTH) - 650.) / 300.);
         let snow = land * (1. - city) + 28. * city;
         let edge = (x - NORTH_WEST).min(NORTH_EAST - x);
@@ -182,6 +224,7 @@ pub(crate) fn height(n: Point, old: f64) -> f64 {
     }
     let side = (x - NORTH_WEST).min(NORTH_EAST - x);
     if side >= 0. && north >= NORTH_SEA_START - 250. {
+        let land = northern_land();
         // Lower only the interior of the rectangle. The original landform
         // meets each bank continuously, including the western mountain ridge.
         if north < NORTH_SEA_END {
@@ -195,19 +238,20 @@ pub(crate) fn height(n: Point, old: f64) -> f64 {
     if (NORTH_FOREST_START..NORTH_SEA_START).contains(&north) && x < FOREST_START {
         let edge = FOREST_START - (north - NORTH_FOREST_START);
         let weight = smooth((x - edge) / 200.) * smooth((north - NORTH_FOREST_START) / 200.);
-        return base + (old - base) * weight;
+        return base + (relief() - base) * weight;
     }
     base
 }
-fn east_west_height(x: f64, z: f64, old: f64) -> f64 {
+fn east_west_height(x: f64, z: f64, relief: impl Fn() -> f64) -> f64 {
     let p = plains(x, z) - plains(-TOWN_X, -TOWN_Z);
-    let ridge_center = RIDGE + 180. * (z / 4_700.).sin();
-    let d = (x - ridge_center) / 760.;
-    let ridge = 1_550. * (-d * d).exp() * (0.88 + 0.12 * (z / 1_900.).cos())
-        + 210. * (-((x - ridge_center + 750.) / 470.).powi(2)).exp();
     if x < FOREST_START {
+        let ridge_center = RIDGE + 180. * (z / 4_700.).sin();
+        let d = (x - ridge_center) / 760.;
+        let ridge = 1_550. * (-d * d).exp() * (0.88 + 0.12 * (z / 1_900.).cos())
+            + 210. * (-((x - ridge_center + 750.) / 470.).powi(2)).exp();
         return p + ridge;
     }
+    let old = relief();
     if x < DESERT_START {
         return p + (old - p) * smooth((x - FOREST_START) / 200.);
     }
@@ -231,6 +275,30 @@ mod tests {
         let x = (x + TOWN_X) / RADIUS;
         let z = (z + TOWN_Z) / RADIUS;
         [x, (1. - x * x - z * z).sqrt(), z]
+    }
+    #[test]
+    fn southern_bound_preserves_exact_shore_and_island_heights() {
+        for east in [-800_000., -15_000., 0., 42_000., 8_000_000.] {
+            for south in [-50_000., 0., 8_000., 15_399., 15_500., 15_601., 16_000.,
+                          17_000., 106_000., JUNGLE_CITY_SOUTH, 3_000_000.] {
+                for scale in [0.003, 1., RADIUS] {
+                    let n = southern_normal(east, south).map(|v| v * scale);
+                    let (x, z) = southern_coordinates(n);
+                    assert_eq!(southern(n), southern_at(x, z));
+                }
+            }
+        }
+    }
+    #[test]
+    fn only_relief_regions_evaluate_the_fold_field() {
+        for (x, z, expected) in [(0., 0., 0), (-7_000., 0., 0), (0., 16_000., 0),
+                                  (0., -2_500., 1), (1_100., 0., 1), (21_100., 0., 1)] {
+            let calls = std::cell::Cell::new(0);
+            let n = normal(x, z);
+            let h = height(n, || { calls.set(calls.get() + 1); 42. });
+            assert!(h.is_finite());
+            assert_eq!(calls.get(), expected, "at {x}, {z}");
+        }
     }
     #[test]
     fn northern_geography_has_connected_forest_sea_and_treeless_pole() {
@@ -455,15 +523,15 @@ mod tests {
     #[test]
     fn regional_high_north_south_ridge_and_western_plain() {
         for z in [-1_000., 0., 1_000.] {
-            assert!(height(normal(RIDGE, z), 0.) > 1_100.);
-            assert!(height(normal(WEST_CITY, z), 0.).abs() < 5.);
+            assert!(height(normal(RIDGE, z), || 0.) > 1_100.);
+            assert!(height(normal(WEST_CITY, z), || 0.).abs() < 5.);
         }
-        assert!(height(normal(0., 0.), 0.).abs() < 5.);
+        assert!(height(normal(0., 0.), || 0.).abs() < 5.);
     }
     #[test]
     fn regional_ocean_bed_and_city_pad() {
-        assert!((height(normal(EAST_CITY, 0.), 0.) - 42.).abs() < 1e-6);
-        assert_eq!(height(normal(COAST + 1_000., 0.), 0.), -14.);
+        assert!((height(normal(EAST_CITY, 0.), || 0.) - 42.).abs() < 1e-6);
+        assert_eq!(height(normal(COAST + 1_000., 0.), || 0.), -14.);
         assert!(sandy(normal(EAST_CITY, 0.)));
     }
 }
@@ -505,7 +573,7 @@ mod southern_tests {
     }
     #[test]
     fn southern_original_surface_uses_biome_material() {
-        let data=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let field=super::super::underground::Field::parse(&data).unwrap().unwrap();
         let sampler=super::super::surface_cover::Sampler::new(&field).unwrap();
         for (x,south) in [(0.,106_000.),(2000.,260_000.),(0.,36_000.)] {

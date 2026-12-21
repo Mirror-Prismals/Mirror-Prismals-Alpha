@@ -203,13 +203,13 @@ fn cardinalJelly(uv:vec2<f32>,size:vec2<f32>,tint:vec3<f32>,pressed:f32)->vec3<f
 fn cardinalMirror(value:i32)->u32{let period=2046;let wrapped=((value%period)+period)%period;return u32(select(wrapped,period-wrapped,wrapped>=1024));}
 fn cardinalGrain(p:vec2<f32>,background:bool)->f32{
  let x=cardinalMirror(i32(round(p.x)));let y=cardinalMirror(i32(round(p.y)));
- let word=bubbleImages.pixels[u32(bakedSprites.rows[CARDINAL_GLOBAL_BASE+23u].z)+y*1024u+x];let shift=select(0u,8u,background);
+ let word=themeImages.pixels[u32(bakedSprites.rows[CARDINAL_GLOBAL_BASE+23u].z)+y*1024u+x];let shift=select(0u,8u,background);
  return f32((word>>shift)&255u)/255.0-0.5;
 }
 
 fn cardinalCrystalPixel(spec:vec4<f32>,p:vec2<i32>)->vec4<f32>{
  let xy=vec2<u32>(clamp(p,vec2<i32>(0),vec2<i32>(i32(spec.y)-1)));
- let word=bubbleImages.pixels[u32(bakedSprites.rows[CARDINAL_GLOBAL_BASE+23u].w)+u32(spec.x)+xy.y*u32(spec.z)+xy.x];
+ let word=themeImages.pixels[u32(bakedSprites.rows[CARDINAL_GLOBAL_BASE+23u].w)+u32(spec.x)+xy.y*u32(spec.z)+xy.x];
  return vec4<f32>(f32(word&255u),f32((word>>8u)&255u),f32((word>>16u)&255u),f32(word>>24u))/255.0;
 }
 

@@ -68,7 +68,7 @@ impl Preview {
  use super::*;
  #[test] fn repeated_galaxy_audition_restarts_cached_audio_instead_of_pausing(){
   let (mut producer,mut output)=crate::audio::transport::prepare(48000).unwrap();
-  let mut preview=Preview{path:Some("cached-only.wav".into()),source:Some(Source{sample_rate:48000,channels:1,samples:std::sync::Arc::from([0.1,0.2,0.3,0.4])}),rate:48000,..Default::default()};
+  let mut preview=Preview{path:Some("cached-only.wav".into()),source:Some(Source{sample_rate:48000,channels:1,samples:vec![0.1,0.2,0.3,0.4].into()}),rate:48000,..Default::default()};
   preview.restart("cached-only.wav",48000,&mut producer).unwrap();preview.pump(&mut producer);output.begin_block();
   assert_eq!(output.frame(),[0.1;2]);assert_eq!(output.frame(),[0.2;2]);
   preview.restart("cached-only.wav",48000,&mut producer).unwrap();preview.pump(&mut producer);output.begin_block();
@@ -81,7 +81,7 @@ impl Preview {
  use super::*;
  #[test]fn preview_resamples_and_resumes_without_restarting(){
   let(mut p,mut output)=crate::audio::transport::prepare(48000).unwrap();
-  let mut preview=Preview{path:Some("test.wav".into()),source:Some(Source{sample_rate:24000,channels:1,samples:std::sync::Arc::from([0.,0.5,1.,0.5])}),rate:48000,requested:true,..Default::default()};
+  let mut preview=Preview{path:Some("test.wav".into()),source:Some(Source{sample_rate:24000,channels:1,samples:vec![0.,0.5,1.,0.5].into()}),rate:48000,requested:true,..Default::default()};
   p.preview_reset(8);p.preview_enable(true);preview.pump(&mut p);output.begin_block();assert_eq!(output.frame(),[0.;2]);assert_eq!(output.frame(),[0.25;2]);
   preview.toggle("test.wav",48000,&mut p).unwrap();assert_eq!(output.frame(),[0.;2]);assert_eq!(p.preview_status().1,2);
   preview.toggle("test.wav",48000,&mut p).unwrap();assert_eq!(output.frame(),[0.5;2]);

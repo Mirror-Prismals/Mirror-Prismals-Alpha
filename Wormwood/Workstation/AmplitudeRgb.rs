@@ -44,7 +44,7 @@ impl Pyramid{
  }
 }
 pub(super) fn prepare(source:&Source){let _=cached(source);}
-struct Cached{source:Weak<[f32]>,channels:usize,pyramid:Arc<Pyramid>}
+struct Cached{source:Weak<crate::workstation::pcm::Storage>,channels:usize,pyramid:Arc<Pyramid>}
 fn cached(source:&Source)->Arc<Pyramid>{
  static CACHE:OnceLock<Mutex<Vec<Cached>>>=OnceLock::new();let mut cache=CACHE.get_or_init(||Mutex::new(Vec::new())).lock().unwrap();
  cache.retain(|v|v.source.strong_count()>0);

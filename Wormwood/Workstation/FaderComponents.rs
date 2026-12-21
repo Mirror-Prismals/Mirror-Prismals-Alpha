@@ -115,6 +115,7 @@ impl Kit {
         rows[BASE..BASE + ROWS].fill([0.; 4]);
         // Presentation-only theme choice. The LED extent and level data stay
         // identical; both compositors can omit the surrounding meter casing.
+        rows[BASE + 6][3] = if p["fader_housing"] == false { 1. } else { 0. };
         rows[BASE + 6][2] = if p["meter_housing"] == false { 1. } else { 0. };
         if p["page"] != 0 {
             return Ok(());
@@ -309,10 +310,72 @@ fn intersects(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1]
 }
 
+pub(crate) const CHECK_LANES: usize = 3;
+
+/// Read the same split-component rows the compositor draws. Bus meters can
+/// fill an empty panel, so counting records alone would hide missing faders.
+/// A diagnostic pose is a center and full size in workstation world units.
+pub(crate) fn captured_lane_controls(rows: &Value) -> Result<Vec<(usize, [f64; 4])>, String> {
+    let count = rows[BASE][0].as_f64().filter(|v| {
+        v.is_finite() && v.fract() == 0. && (0.0..=((ROWS - HEADER) / STRIDE) as f64).contains(v)
+    }).ok_or("invalid captured mixer record count")? as usize;
+    let width = rows[8][0].as_f64().ok_or("missing capture width")?;
+    let height = rows[8][1].as_f64().ok_or("missing capture height")?;
+    if width <= 0. || height <= 0. { return Err("invalid mixer viewport".into()); }
+    let half_width = 0.65 * width / height;
+    let read = |at: usize| -> Result<[f64; 4], String> {
+        serde_json::from_value(rows[at].clone()).map_err(|_| format!("missing mixer row {at}"))
+    };
+    let mut controls = Vec::new();
+    for i in 0..count {
+        let start = BASE + HEADER + i * STRIDE;
+        if read(start + 5)?[0] != 1. { continue; } // master-only record
+        let clip = read(start + 4)?;
+        for at in [start + 1, start + 2] { // moving cap, stereo meter
+            let pose = read(at)?;
+            let [x, y, w, h] = pose;
+            if w <= 0. || h <= 0. ||
+                (x - w/2.).max(clip[0]).max(-half_width) >= (x + w/2.).min(clip[2]).min(half_width) ||
+                (y - h/2.).max(clip[1]).max(-0.65) >= (y + h/2.).min(clip[3]).min(0.65) {
+                return Err(format!("mixer control at row {at} is hidden"));
+            }
+            controls.push((at, pose));
+        }
+    }
+    if controls.len() != CHECK_LANES * 2 {
+        return Err(format!("expected {CHECK_LANES} visible lanes, found {}", controls.len()/2));
+    }
+    Ok(controls)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn mixer_capture_rejects_missing_or_clipped_controls_and_bus_only_records() {
+        let mut rows = vec![[0.;4]; BASE+ROWS];
+        rows[8] = [1200.,800.,0.,0.];
+        rows[BASE][0] = (CHECK_LANES+1) as f64;
+        for i in 0..=CHECK_LANES {
+            let at=BASE+HEADER+i*STRIDE;
+            rows[at+1]=[0.,-0.45,0.05,0.05];
+            rows[at+2]=[0.1,-0.45,0.05,0.2];
+            rows[at+4]=[-0.4,-0.6,0.4,-0.3];
+            rows[at+5][0]=if i==CHECK_LANES {2.} else {1.};
+        }
+        let mut packet=json!(rows);
+        let first=BASE+HEADER;
+        assert_eq!(captured_lane_controls(&packet).unwrap().len(),6);
+        packet[first+1][3]=json!(0.);
+        assert!(captured_lane_controls(&packet).is_err());
+        packet[first+1][3]=json!(0.05);
+        packet[first+2][1]=json!(-0.9);
+        assert!(captured_lane_controls(&packet).is_err());
+        packet[first+5][0]=json!(2.);
+        assert!(captured_lane_controls(&packet).is_err());
+    }
 
     #[test]
     fn full_cardinal_aperture_keeps_its_extent_and_clips_only_derived_end_rims() {

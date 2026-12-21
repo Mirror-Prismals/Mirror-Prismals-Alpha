@@ -52,7 +52,7 @@ struct Block {
 }
 #[derive(Clone)]
 struct Geometry {
-    point_ids:std::sync::OnceLock<(Vec<usize>,usize)>,
+    point_ids:std::sync::OnceLock<GeometryPoints>,
     origin: V,
     anchor: [u64; 3],
     lod: i32,
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn coarse_landform_preserves_the_detailed_ground_cover() {
-        let underground:Value=serde_json::from_str(include_str!("../../Procedures/caves.json")).unwrap();
+        let underground:Value=serde_json::from_str(include_str!("../../Terrain/Fixtures/caves.json")).unwrap();
         let surface=json!({"edits":[],"debris":[],"underground":underground});
         let field=Field::from_surface(&surface).unwrap();
         let cave=field.caves.as_ref().unwrap();
@@ -160,7 +160,9 @@ mod tests {
         let point=mesh.iter().flatten().map(|v|[v[0],v[1],v[2]])
             .find(|p|p[0].abs()<12. && p[2].abs()<12. &&
                 world_field::substance(*p)==Substance::Dirt &&
-                (terrain::height(unit(*p))-terrain::underground::local(*p)[1]).abs()<0.5).unwrap();
+                (terrain::height(unit(*p))-terrain::underground::local(*p)[1]).abs()<0.5 &&
+                !terrain::surface_cover::covered_by_roof(&mesh,*p))
+            .expect("fixture needs visible dirt on the top surface");
         let up=unit(point);
         let p=up.map(|v|v*(terrain::RADIUS+terrain::height(up)));
         let expected=terrain::surface_cover::Sampler::new(cave).unwrap().color(p).unwrap();
@@ -175,7 +177,7 @@ mod tests {
 
     #[test]
     fn distant_rings_include_dirt_without_loading_nearby_geometry() {
-        let underground:Value=serde_json::from_str(include_str!("../../Procedures/caves.json")).unwrap();
+        let underground:Value=serde_json::from_str(include_str!("../../Terrain/Fixtures/caves.json")).unwrap();
         let surface=json!({"edits":[],"debris":[],"underground":underground});
         let camera=[0.,terrain::RADIUS+1.8,0.];
         let start=std::time::Instant::now();
@@ -255,7 +257,7 @@ mod tests {
     fn deep_cave_view_has_rock_and_dark_boundary_without_exterior_turf() {
         let eye=terrain::underground::world([-51.,-44.,16.]);
         let view=json!({"position":eye,"yaw":0.,"pitch":0.,"aspect":1.6,"day_night":{"fraction":0.5}});
-        let caves:Value=serde_json::from_str(include_str!("../../Procedures/caves.json")).unwrap();
+        let caves:Value=serde_json::from_str(include_str!("../../Terrain/Fixtures/caves.json")).unwrap();
         let surface=json!({"edits":[],"debris":[],"underground":caves});
         let triangles=planet(&view,&surface,None).unwrap();
         assert!(triangles.iter().any(|t|t[15]<=-4096.));
@@ -331,7 +333,7 @@ pub(super) fn planet_with_canopy(
     let anchor = terrain::mesh_anchor(camera).map(f64::to_bits);
     geometry_cache(camera,deep).with(|c| {
         let mut cache = c.borrow_mut();
-        let asynchronous=cfg!(target_os="macos")&&!cfg!(test)
+        let asynchronous=crate::platform_profile::CURRENT.scene_workers()&&!cfg!(test)
             &&std::env::var("WORMWOOD_GAME_GEOMETRY_SYNC").as_deref()!=Ok("1");
         let accepted=cache.near.as_ref().is_some_and(|g|accepted_geometry(g,surface,camera,deep));
         if asynchronous&&accepted {
@@ -383,7 +385,8 @@ pub(super) fn planet_with_canopy(
                 out.push(face);
             }
         }
-        out.retain(in_frustum);
+        // Projection and material emission already reject every offscreen
+        // face. The sky and cave background quads always span the viewport.
         audit_terrain_materials(&out,camera,view,"complete_ground");
         Ok(out)
     })
@@ -706,7 +709,7 @@ fn in_frustum(t: &[f32; 24]) -> bool {
         return false;
     }
     for axis in 0..3 {
-        if cfg!(target_os = "ios") && axis == 0 {
+        if crate::platform_profile::CURRENT.touch() && axis == 0 {
             continue;
         }
         if (0..3).all(|i| t[i * 4 + axis] > t[i * 4 + 3])
@@ -992,6 +995,93 @@ fn cut_geometry(base: &Geometry, cuts: &[Value], rest: &Value) -> Result<Geometr
     g.blocks.extend(walls.blocks.into_iter().map(|b|Block {start:b.start+offset,end:b.end+offset,..b}));
     Ok(g)
 }
+fn surface_sample(p: V, camera: V, cover: Option<&terrain::surface_cover::Sampler<'_>>) -> MaterialSample {
+    let mut sample=material_sample(p);
+    if sample.original_surface {
+        if let Some(color)=cover.and_then(|cover|cover.color(p)) {
+            sample.color=color;
+        }
+        // Distant faces use a stable broad surface appearance. The
+        // filter never changes height, collision or excavated walls.
+        let appearance=surface_filter::filter(p,camera,
+            surface_filter::Appearance {color:sample.color,normal:sample.normal},
+            |candidate| {
+                let up=unit(candidate);
+                let radius = terrain::RADIUS + terrain::height(up);
+                let point = up.map(|v| v * radius);
+                let kind=world_field::substance(point);
+                let color=cover.and_then(|cover|cover.color(point))
+                    .unwrap_or_else(|| {
+                        if sample.kind==Substance::Turf && sample.color==world_field::ROOT_COLOR && kind==Substance::Turf {
+                            world_field::ROOT_COLOR
+                        } else {kind.color_at(point)}
+                    });
+                (point,color)
+            });
+        sample.color=appearance.color;
+        sample.normal=appearance.normal;
+    }
+    sample
+}
+
+// Classification and the eight-point footprint are independent per unique
+// world position. Only precompute values here. The original serial pass
+// still emits every triangle and applies lighting in exactly the same order.
+fn parallel_samples(
+    triangles: &[[[f64; 6]; 3]], camera: V, field: Option<&terrain::underground::Field>,
+    workers: usize,
+) -> HashMap<[u64; 3], MaterialSample> {
+    let mut seen = std::collections::HashSet::new();
+    let mut points = Vec::new();
+    for v in triangles.iter().flatten() {
+        let p = [v[0], v[1], v[2]];
+        if seen.insert(p.map(f64::to_bits)) { points.push(p); }
+    }
+    drop(seen);
+    let mut samples = HashMap::with_capacity(points.len());
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for index in 0..workers {
+            let points = &points;
+            // Interleave whole sectors so every job sees both near and far
+            // material. Each sampler owns its thread-local tile lookups.
+            let result = std::thread::Builder::new().name("mirror-surface".into())
+                .stack_size(4*1024*1024).spawn_scoped(scope, move || {
+                    let cover = field.and_then(terrain::surface_cover::Sampler::new);
+                    points.chunks(512).skip(index).step_by(workers).flatten().map(|&p| {
+                        (p.map(f64::to_bits), surface_sample(p, camera, cover.as_ref()))
+                    }).collect::<Vec<_>>()
+                });
+            // Missing sectors use the same serial entry fallback below.
+            if let Ok(job) = result { jobs.push(job); }
+        }
+        for job in jobs { samples.extend(job.join().expect("terrain material worker panicked")); }
+    });
+    samples
+}
+
+#[cfg(test)]
+#[test]
+fn parallel_material_matches_serial_at_shared_and_filtered_points() {
+    let data = serde_json::from_str(include_str!("../../Terrain/Fixtures/caves.json")).unwrap();
+    let field = terrain::underground::Field::parse(&data).unwrap().unwrap();
+    let camera = [0., terrain::RADIUS+1.8, 0.];
+    let rings = [8., 260., 1100.].map(|r| ring([0.,1.,0.],r,512));
+    let triangles = connect(&rings, false);
+    let computed = parallel_samples(&triangles, camera, Some(&field), 3);
+    let cover = terrain::surface_cover::Sampler::new(&field);
+    assert_eq!(computed.len(), 1536);
+    for v in rings.iter().flatten() {
+        let p = [v[0],v[1],v[2]];
+        let a = computed[&p.map(f64::to_bits)];
+        let b = surface_sample(p,camera,cover.as_ref());
+        assert_eq!(a.kind,b.kind);
+        assert_eq!(a.original_surface,b.original_surface);
+        assert_eq!(a.color.map(f32::to_bits),b.color.map(f32::to_bits));
+        assert_eq!(a.normal.map(f64::to_bits),b.normal.map(f64::to_bits));
+    }
+}
+
 fn finish(
     surface: &Value,
     camera: V,
@@ -1011,10 +1101,16 @@ fn finish(
         rocks: Vec::new(),
         blocks: Vec::new(),
     };
-    let mut substances = HashMap::new();
     let cover_field = Field::from_surface(surface).ok().and_then(|field|field.caves);
     let cover=cover_field.as_ref().and_then(terrain::surface_cover::Sampler::new);
-    if let Some(cover) = &cover {
+    let workers = if triangles.len() >= 100_000 && crate::platform_profile::CURRENT.scene_workers()
+        && std::env::var("WORMWOOD_GAME_MATERIAL_SYNC").as_deref() != Ok("1") {
+        std::thread::available_parallelism().map_or(1, |n| (n.get()/2).clamp(1,8))
+    } else { 1 };
+    let mut substances = if workers > 1 {
+        parallel_samples(&triangles, camera, cover_field.as_ref(), workers)
+    } else { HashMap::new() };
+    if workers == 1 && let Some(cover) = &cover {
         // Prime exact per-tile material data in parallel before the serial
         // mesh-color pass. Sampling, geometry and the eviction bound stay shared.
         cover.prime(triangles.iter().flatten().map(|p| [p[0], p[1], p[2]]));
@@ -1027,31 +1123,7 @@ fn finish(
             *substances
                 .entry(p.map(f64::to_bits))
                 .or_insert_with(|| {
-                    let mut sample=material_sample(p);
-                    if sample.original_surface {
-                        if let Some(color)=cover.as_ref().and_then(|cover|cover.color(p)) {
-                            sample.color=color;
-                        }
-                        // Distant faces use a stable broad surface appearance. The
-                        // filter never changes height, collision or excavated walls.
-                        let appearance=surface_filter::filter(p,camera,
-                            surface_filter::Appearance {color:sample.color,normal:sample.normal},
-                            |candidate| {
-                                let up=unit(candidate);
-                                let point=up.map(|v|v*(terrain::RADIUS+terrain::height(up)));
-                                let kind=world_field::substance(point);
-                                let color=cover.as_ref().and_then(|cover|cover.color(point))
-                                    .unwrap_or_else(|| {
-                                        if sample.kind==Substance::Turf && sample.color==world_field::ROOT_COLOR && kind==Substance::Turf {
-                                            world_field::ROOT_COLOR
-                                        } else {kind.color_at(point)}
-                                    });
-                                (point,color)
-                            });
-                        sample.color=appearance.color;
-                        sample.normal=appearance.normal;
-                    }
-                    sample
+                    surface_sample(p, camera, cover.as_ref())
                 })
         });
         let material = if samples[0].kind == samples[1].kind || samples[0].kind == samples[2].kind {
@@ -1135,7 +1207,7 @@ mod scene_cpu_terrain_tests {
     use super::*;
     #[test]
     fn scene_cpu_fused_terrain_matches_original_with_motion_light_edits_and_caves() {
-        let caves:Value=serde_json::from_str(include_str!("../../Procedures/caves.json")).unwrap();
+        let caves:Value=serde_json::from_str(include_str!("../../Terrain/Fixtures/caves.json")).unwrap();
         for (camera,yaw,pitch,underground,edits) in [
             ([0.,terrain::RADIUS+1.8,0.],0.,0.,Value::Null,json!([])),
             ([2.25,terrain::RADIUS+1.8,-1.5],1.1,0.15,Value::Null,json!([])),
@@ -1162,6 +1234,9 @@ mod scene_cpu_terrain_tests {
 // Share immutable accepted geometry; only per-camera output belongs to a job.
 // Contiguous block spans preserve the exact original face and draw order.
 struct ProjectionInput {
+    // Ordered (geometry, block) references, never a reordered triangle batch.
+    // None keeps the original serial/frustum path as an equivalence check.
+    visible:Option<Vec<(usize,usize)>>,
     geometries:Vec<Arc<Geometry>>,view:Value,camera:V,deep:bool,
     // One immutable spatial lookup per accepted view, shared by all spans.
     canopy:Arc<crate::vegetation::canopy::Canopy>,
@@ -1171,22 +1246,62 @@ type PointLightingCache=HashMap<[u32;3],[f64;2]>;
 struct StablePointLighting {
     indexed:IndexedProjection,points:PointLightingCache,camera:Option<[u64;3]>,geometries:Vec<Arc<Geometry>>,range:std::ops::Range<usize>,
 }
+// The view owns direct light, canopy motion, season and fog. Cache the final
+// RGB for one projection only. At hard edges or tint changes adjacent faces
+// may share the point's canopy sample, but each must shade its own corner.
+#[derive(Clone, Copy, Default)]
+enum ViewShade {
+    #[default]
+    Pending,
+    Shared([f32; 3]),
+    Seam([f64; 3]),
+}
 #[derive(Clone,Default)]
-struct IndexedPoint {projection_epoch:u64,light_epoch:u64,clip:[f32;4],lighting:[f64;2],canopy_epoch:u64,canopy_light:[f64;3]}
+struct IndexedPoint {projection_epoch:u64,light_epoch:u64,clip:[f32;4],lighting:[f64;2],shade:ViewShade}
 #[derive(Default)]
 struct IndexedProjection {sources:Vec<Arc<Geometry>>,points:Vec<Vec<IndexedPoint>>,epoch:u64,light_epoch:u64,camera:Option<[u64;3]>}
-fn geometry_point_ids(g:&Geometry)->&(Vec<usize>,usize) {
- g.point_ids.get_or_init(||{
-  let mut points=HashMap::new();
-  let ids=g.vertices.iter().map(|v|{let next=points.len();*points.entry([v[0].to_bits(),v[1].to_bits(),v[2].to_bits()]).or_insert(next)}).collect();
-  (ids,points.len())
- })
+#[derive(Clone)]
+struct GeometryPoints {
+    ids: Vec<usize>,
+    uniform: Vec<bool>,
+}
+fn geometry_point_ids(g: &Geometry) -> &GeometryPoints {
+    g.point_ids.get_or_init(|| {
+        // Classify once on the immutable mesh. A material cut or streamed
+        // replacement gets a fresh index, even if it reuses old positions.
+        // Most interior points occur in six neighboring corners. Avoid
+        // repeatedly growing and rehashing a large distant patch on arrival.
+        let estimate = g.vertices.len() / 6;
+        let mut points = HashMap::with_capacity(estimate);
+        let mut uniform = Vec::with_capacity(estimate);
+        let ids = g.vertices.iter().enumerate().map(|(i, v)| {
+            let position = [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()];
+            let (id, first) = *points.entry(position).or_insert_with(|| {
+                uniform.push(true);
+                (uniform.len() - 1, i)
+            });
+            if i != first && uniform[id] {
+                uniform[id] = (3..6).all(|k| v[k].to_bits() == g.vertices[first][k].to_bits())
+                    && g.normals[i].map(f64::to_bits) == g.normals[first].map(f64::to_bits);
+            }
+            id
+        }).collect();
+        GeometryPoints { ids, uniform }
+    })
 }
 fn prepare_indexed(cache:&mut IndexedProjection,input:&ProjectionInput,persistent:bool) {
  let same=cache.sources.len()==input.geometries.len()&&cache.sources.iter().zip(&input.geometries).all(|(a,b)|Arc::ptr_eq(a,b));
  if !same {
+  // Replacing a streamed near tile must not discard point tables for the
+  // unchanged distant geometry. Retain only this input's live allocations.
+  let mut previous=std::mem::take(&mut cache.points);
+  cache.points=input.geometries.iter().map(|g|{
+      if let Some(i)=cache.sources.iter().position(|old|Arc::ptr_eq(old,g)) {
+          if !previous[i].is_empty() {return std::mem::take(&mut previous[i]);}
+      }
+      vec![IndexedPoint::default();geometry_point_ids(g).uniform.len()]
+  }).collect();
   cache.sources.clone_from(&input.geometries);
-  cache.points=input.geometries.iter().map(|g|vec![IndexedPoint::default();geometry_point_ids(g).1]).collect();
  }
  if cache.epoch==u64::MAX||cache.light_epoch==u64::MAX {for points in &mut cache.points{points.fill(IndexedPoint::default());}cache.epoch=0;cache.light_epoch=0;}
  cache.epoch+=1;
@@ -1195,18 +1310,35 @@ fn prepare_indexed(cache:&mut IndexedProjection,input:&ProjectionInput,persisten
  cache.camera=Some(camera);
 }
 thread_local!{static POINT_LIGHTING_CACHE:RefCell<StablePointLighting>=RefCell::new(StablePointLighting::default());}
+fn indexed_projection(light_cache: bool) -> bool {
+    light_cache && std::env::var("WORMWOOD_GAME_INDEXED_PROJECTION").as_deref() != Ok("0")
+}
+
+fn vertex_light_cache(deep: bool) -> bool {
+    !deep && std::env::var("WORMWOOD_GAME_VERTEX_LIGHT_CACHE").as_deref() != Ok("0")
+}
+
+// A streamed patch is complete only once its shared-corner index is ready.
+// Building that index on first draw blocks all projection workers on the
+// same OnceLock. The stream worker can do this while the last accepted mesh
+// is still being drawn. Camera and lighting values stay on the draw path.
+fn index_streamed_meshes(cache: &Cache) {
+    for mesh in cache.near.iter().chain(cache.distant.iter().map(|d| &d.geometry)) {
+        geometry_point_ids(mesh);
+    }
+}
 fn project_span(input:&ProjectionInput,range:std::ops::Range<usize>)->Result<Vec<[f32;24]>,String>{
     // Shared vertices reuse exact results. Projection is refreshed for every
     // job; lighting may survive only the exact eye/immutable-geometry key below.
     // Camera-relative rounding and world changes keep the original equations.
     POINT_LIGHTING_CACHE.with(|cache|{
         let mut cache=cache.borrow_mut();
-        let enabled=!input.deep&&std::env::var("WORMWOOD_GAME_VERTEX_LIGHT_CACHE").as_deref()!=Ok("0");
+        let enabled=vertex_light_cache(input.deep);
         // Fog/exposure depend on the exact eye and accepted geometry, not yaw,
         // pitch or light color. Mod-provided heights may change independently.
         let persistent=enabled&&!terrain::nightworld::enabled()
             &&std::env::var("WORMWOOD_GAME_STABLE_LIGHT_CACHE").as_deref()!=Ok("0");
-        if enabled&&std::env::var("WORMWOOD_GAME_INDEXED_PROJECTION").as_deref()!=Ok("0") {
+        if indexed_projection(enabled) {
             prepare_indexed(&mut cache.indexed,input,persistent);
             return project_span_impl(input,range,None,Some(&mut cache.indexed));
         }
@@ -1237,40 +1369,32 @@ fn project_span_impl(input:&ProjectionInput,range:std::ops::Range<usize>,mut poi
         let fullbright=view["diagnostic_cave_fullbright"]==true;
         let outdoor=surface_illumination::Illumination::new(&lighting);
         let canopy=input.canopy.as_ref();
-        let mut lit = |mut v: Vertex, n: V, prepared:Option<[f64;2]>, canopy_light:Option<[f64;3]>| {
-            // Review-only unlit albedo: preserve geometry, textures and culling.
-            if fullbright {return v;}
+        let day=view["calendar"]["day_of_year"].as_f64().unwrap_or(180.);
+        let mut lit = |v: Vertex, n: V, prepared:Option<[f64;2]>, canopy_light:Option<[f64;3]>| -> [f32;3] {
             let world=std::array::from_fn(|i|camera[i]+v[i] as f64);
-            let diffuse=outdoor.ground([v[3] as f64,v[4] as f64,v[5] as f64],n,canopy_light.unwrap_or_else(||canopy.lighting(world)),world,view["calendar"]["day_of_year"].as_f64().unwrap_or(180.));
+            let diffuse=outdoor.ground([v[3] as f64,v[4] as f64,v[5] as f64],n,canopy_light.unwrap_or_else(||canopy.lighting(world)),world,day);
             let [fog,exposure]=if let Some(prepared)=prepared{prepared}else if let Some(cache)=point_cache.as_deref_mut(){
                 *cache.entry([v[0].to_bits(),v[1].to_bits(),v[2].to_bits()])
                     .or_insert_with(||point_lighting(v,camera,deep))
             }else{point_lighting(v,camera,deep)};
-            for k in 0..3 {
-                v[3 + k] = (diffuse[k]
+            std::array::from_fn(|k| {
+                (diffuse[k]
                     * exposure
                     * (1. - fog)
-                    + if deep {[0.004,0.008,0.016][k]*fog} else {horizon[k]*fog*exposure}) as f32;
-            }
-            v
+                    + if deep {[0.004,0.008,0.016][k]*fog} else {horizon[k]*fog*exposure}) as f32
+            })
         };
 
     let mut local=view.clone();local["position"]=json!([0,0,0]);local["far"]=json!(distance+terrain::RADIUS*2.);
     local["near"]=json!(0.05);local["two_sided"]=json!(true);
     let projector=super::projection::Projector::new(&local);
-    let culler=crate::vegetation::forest::View::from_input(view)?;
     let mut out=PROJECT_OUTPUT.with(|slot|std::mem::take(&mut *slot.borrow_mut()));
     out.clear();out.reserve(range.len()*32);
     if range.start==0 && view["scene_sky_first"]==true {out.extend(lighting.sky(view));}
-    let mut block_index=0;
-        for (gi,g) in input.geometries.iter().enumerate() {
-            let point_ids=indexed.as_ref().map(|_|geometry_point_ids(g).0.as_slice());
+    let mut project_block=|gi:usize,block:&Block| {
+            let g=&input.geometries[gi];
+            let point_ids=indexed.as_ref().map(|_|geometry_point_ids(g));
             let shift=sub(g.origin,camera);
-            for block in &g.blocks {
-                let index=block_index;block_index+=1;
-                if !range.contains(&index){continue;}
-                let center=std::array::from_fn(|k|g.origin[k]+block.center[k]);
-                if !culler.visible(center,block.radius) {continue;}
                 for start in (block.start..block.end).step_by(3) {
                     let tri:[Vertex;3]=std::array::from_fn(|i| {
                         let mut v=g.vertices[start+i];
@@ -1278,12 +1402,13 @@ fn project_span_impl(input:&ProjectionInput,range:std::ops::Range<usize>,mut poi
                         v
                     });
                     let mut face=if let Some(cache)=indexed.as_deref_mut(){
-                        let ids=point_ids.unwrap();
+                        let ids=&point_ids.unwrap().ids;
                         let mut face=[0.;24];
                         for i in 0..3 {
                             let point=&mut cache.points[gi][ids[start+i]];
                             if point.projection_epoch!=cache.epoch {
                                 point.clip=projector.position([tri[i][0],tri[i][1],tri[i][2]]);point.projection_epoch=cache.epoch;
+                                point.shade=ViewShade::Pending;
                             }
                             face[i*4..i*4+4].copy_from_slice(&point.clip);
                             face[12+i*4..15+i*4].copy_from_slice(&tri[i][3..]);face[15+i*4]=1.;
@@ -1293,28 +1418,53 @@ fn project_span_impl(input:&ProjectionInput,range:std::ops::Range<usize>,mut poi
                     // Same final homogeneous clipping predicate as before.
                     // Reject hidden faces before expensive fog/color work.
                     if !in_frustum(&face) {continue;}
-                    for i in 0..3 {
-                        let prepared=if fullbright{None}else if let Some(cache)=indexed.as_deref_mut(){
-                            let point=&mut cache.points[gi][point_ids.unwrap()[start+i]];
-                            if point.light_epoch!=cache.light_epoch {point.lighting=point_lighting(tri[i],camera,deep);point.light_epoch=cache.light_epoch;}
-                            Some(point.lighting)
-                        }else{None};
-                        let canopy_light=if fullbright {None} else if let Some(cache)=indexed.as_deref_mut() {
-                            let point=&mut cache.points[gi][point_ids.unwrap()[start+i]];
-                            if point.canopy_epoch!=cache.epoch {
-                                point.canopy_light=canopy.lighting(std::array::from_fn(|k|camera[k]+tri[i][k] as f64));
-                                point.canopy_epoch=cache.epoch;
-                            }
-                            Some(point.canopy_light)
-                        } else {None};
-                        let v=lit(tri[i],g.normals[start+i],prepared,canopy_light);
-                        face[12+i*4..15+i*4].copy_from_slice(&v[3..]);
+                    // Full-bright inspection keeps the original projected albedo.
+                    if !fullbright {
+                        for (i, &v) in tri.iter().enumerate() {
+                            let normal = g.normals[start+i];
+                            let rgb = if let Some(cache) = indexed.as_deref_mut() {
+                                let points = point_ids.unwrap();
+                                let id = points.ids[start+i];
+                                let point = &mut cache.points[gi][id];
+                                match point.shade {
+                                    ViewShade::Shared(rgb) => rgb,
+                                    ViewShade::Seam(light) => lit(v, normal, Some(point.lighting), Some(light)),
+                                    ViewShade::Pending => {
+                                        if point.light_epoch != cache.light_epoch {
+                                            point.lighting = point_lighting(v, camera, deep);
+                                            point.light_epoch = cache.light_epoch;
+                                        }
+                                        let light = canopy.lighting(std::array::from_fn(|k| camera[k]+v[k] as f64));
+                                        let rgb = lit(v, normal, Some(point.lighting), Some(light));
+                                        point.shade = if points.uniform[id] { ViewShade::Shared(rgb) }
+                                            else { ViewShade::Seam(light) };
+                                        rgb
+                                    }
+                                }
+                            } else {
+                                lit(v, normal, None, None)
+                            };
+                            face[12+i*4..15+i*4].copy_from_slice(&rgb);
+                        }
                     }
                     pack_terrain_material(&mut face,&tri,g.rocks[start],camera);
                     out.push(face);
                 }
+    };
+    if let Some(visible)=&input.visible {
+        for &(gi,bi) in &visible[range] {project_block(gi,&input.geometries[gi].blocks[bi]);}
+    } else {
+        let culler=crate::vegetation::forest::View::from_input(view)?;
+        let mut block_index=0;
+        for (gi,g) in input.geometries.iter().enumerate(){
+            for block in &g.blocks {
+                let i=block_index;block_index+=1;
+                if !range.contains(&i) {continue;}
+                let center=std::array::from_fn(|k|g.origin[k]+block.center[k]);
+                if culler.visible(center,block.radius){project_block(gi,block);}
             }
         }
+    }
 
     audit_terrain_materials(&out, input.camera, &input.view, "landform");
     Ok(out)
@@ -1386,10 +1536,17 @@ impl ProjectionWorker{
   let(tx,rx)=mpsc::sync_channel::<(Arc<ProjectionInput>,std::ops::Range<usize>,Vec<[f32;24]>)>(1);
   let(done_tx,done_rx)=mpsc::sync_channel(1);
   let thread=std::thread::Builder::new().name("mirror-project-terrain".into()).spawn(move||{
+   let trace=std::env::var_os("WORMWOOD_GAME_MEASURE_SPANS").is_some();
    while let Ok((input,range,recycle))=rx.recv(){
     recycle_projection_output(recycle);
     let _scope=crate::host::performance_telemetry::Scope::new(crate::host::performance_telemetry::Category::GameGraphics);
-    if done_tx.send(project_span(&input,range)).is_err(){break;}
+    let start=trace.then(std::time::Instant::now);
+    let result=project_span(&input,range.clone());
+    if let Some(start)=start {
+        eprintln!("terrain-span first={} blocks={} faces={} micros={}",range.start,range.len(),
+            result.as_ref().map_or(0,|v|v.len()),start.elapsed().as_micros());
+    }
+    if done_tx.send(result).is_err(){break;}
    }
   }).map_err(|e|format!("terrain projection pool: {e}"))?;
   Ok(Self{input:Some(tx),output:done_rx,thread:Some(thread),recycle:Vec::new()})
@@ -1399,9 +1556,41 @@ impl Drop for ProjectionWorker{fn drop(&mut self){self.input.take();if let Some(
 thread_local!{static PROJECT_OUTPUT:RefCell<Vec<[f32;24]>>=const{RefCell::new(Vec::new())};}
 pub(super) fn recycle_projection_output(buffer:Vec<[f32;24]>){PROJECT_OUTPUT.with(|slot|*slot.borrow_mut()=buffer);}
 thread_local!{static PROJECTION_POOL:RefCell<Vec<ProjectionWorker>>=const{RefCell::new(Vec::new())};}
+/// Partition the work *after* conservative visibility testing. Dividing the
+/// unculled terrain by block count can give one thread the whole camera view.
+/// Whole blocks and stable contiguous ranges keep sky, winding and draw order.
+fn visible_ranges(input:&mut ProjectionInput)->Result<[usize;4],String>{
+    let culler=crate::vegetation::forest::View::from_input(&input.view)?;
+    let mut visible=Vec::new();
+    let mut weight=0;
+    for (gi,g) in input.geometries.iter().enumerate(){
+        for (bi,b) in g.blocks.iter().enumerate(){
+            let center=std::array::from_fn(|k|g.origin[k]+b.center[k]);
+            if culler.visible(center,b.radius) {
+                visible.push((gi,bi));
+                weight+=b.end-b.start;
+            }
+        }
+    }
+    let mut cuts=[0,0,0,visible.len()];
+    let mut sum=0;
+    let mut next=1;
+    for (i,&(gi,bi)) in visible.iter().enumerate(){
+        let b=&input.geometries[gi].blocks[bi];
+        sum+=b.end-b.start;
+        if next<3 && sum*3>=weight*next {cuts[next]=i+1; next+=1;}
+    }
+    if visible.len()>=3 {
+        cuts[1]=cuts[1].clamp(1,visible.len()-2);
+        cuts[2]=cuts[2].clamp(cuts[1]+1,visible.len()-1);
+    }
+    input.visible=Some(visible);
+    Ok(cuts)
+}
+
 fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool,canopy:Arc<crate::vegetation::canopy::Canopy>)->Result<Vec<[f32;24]>,String>{
  let blocks=geometries.iter().map(|g|g.blocks.len()).sum::<usize>();
- let input=Arc::new(ProjectionInput{geometries,view:view.clone(),camera,deep,canopy});
+ let mut input=ProjectionInput{visible:None,geometries,view:view.clone(),camera,deep,canopy};
  // Preserve exact contiguous face order while projecting independent blocks.
  // Small jobs and single-core machines retain the serial path; 0 is the
  // explicit reference override for equivalence checks and measurements.
@@ -1409,10 +1598,19 @@ fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool
      ||std::env::var("WORMWOOD_GAME_PROJECTION_PARALLEL").as_deref()==Ok("0"){
   return project_span(&input,0..blocks);
  }
+ let cuts=if std::env::var("WORMWOOD_GAME_BALANCE_TERRAIN").as_deref()==Ok("0"){
+     [0,blocks/3,blocks*2/3,blocks]
+ }else{
+     let ranges=visible_ranges(&mut input)?;
+     // One owner for the sky even when the entire terrain is behind the eye.
+     if ranges[3]<24 {return project_span(&input,0..ranges[3]);}
+     ranges
+ };
+ let input=Arc::new(input);
  PROJECTION_POOL.with(|pool|{
   let mut pool=pool.borrow_mut();while pool.len()<3{pool.push(ProjectionWorker::new()?);}
   for (i,worker) in pool.iter_mut().enumerate(){
-   worker.input.as_ref().unwrap().send((input.clone(),blocks*i/3..blocks*(i+1)/3,std::mem::take(&mut worker.recycle))).map_err(|_|"terrain projector terminated".to_owned())?;
+   worker.input.as_ref().unwrap().send((input.clone(),cuts[i]..cuts[i+1],std::mem::take(&mut worker.recycle))).map_err(|_|"terrain projector terminated".to_owned())?;
   }
   let mut output=PROJECT_OUTPUT.with(|slot|std::mem::take(&mut *slot.borrow_mut()));output.clear();let mut failure=None;
   for worker in pool.iter_mut(){
@@ -1426,6 +1624,46 @@ fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool
 
 #[cfg(test)]mod parallel_projection_tests {
  use super::*;
+ #[test]
+ fn shared_corner_shades_match_uncached_seams_and_view_changes() {
+    let camera = [0., terrain::RADIUS + 2., 0.];
+    let corners = [
+        [-1., 0., -4., 0.3, 0.4, 0.2],
+        [ 1., 0., -4., 0.3, 0.4, 0.2],
+        [ 0., 1., -4., 0.3, 0.4, 0.2],
+    ];
+    let mut mesh = Geometry {
+        point_ids: std::sync::OnceLock::new(), origin: camera, anchor: [0;3],
+        lod: 0, edits: json!([]), underground: Value::Null, cave_window: [0;3],
+        vertices: corners.repeat(2), normals: vec![[0.,1.,0.];6], rocks: vec![-1;6],
+        blocks: vec![Block {start:0, end:6, center:[0.,0.,-4.], radius:2.}],
+    };
+    // Coincident corners can have a hard edge, a tint change, or one shared shade.
+    mesh.normals[3] = [1.,0.,0.];
+    mesh.vertices[4][3] = 0.8;
+    assert_eq!(geometry_point_ids(&mesh).uniform, [false, false, true]);
+    let mut input = ProjectionInput {
+        visible: Some(vec![(0,0)]), geometries: vec![Arc::new(mesh)],
+        view: json!({"position":camera,"yaw":0.,"pitch":0.,"aspect":1.6}),
+        camera, deep: false, canopy: Arc::new(crate::vegetation::canopy::Canopy::default()),
+    };
+    let mut cache = IndexedProjection::default();
+    for (dx, fraction, fullbright) in [(0.,0.5,false), (0.,0.2,false), (0.137,0.3,true), (0.137,0.6,false)] {
+        input.camera[0] = dx;
+        input.view["position"] = json!(input.camera);
+        input.view["day_night"] = json!({"fraction":fraction});
+        input.view["diagnostic_cave_fullbright"] = json!(fullbright);
+        prepare_indexed(&mut cache, &input, true);
+        let actual = project_span_impl(&input, 0..1, None, Some(&mut cache)).unwrap();
+        let reference = project_span_lit(&input, 0..1, None).unwrap();
+        assert_eq!(actual.len(), 2);
+        assert_eq!(actual, reference);
+        if !fullbright {
+            assert!(matches!(cache.points[0][2].shade, ViewShade::Shared(_)));
+            assert!(matches!(cache.points[0][1].shade, ViewShade::Seam(_)));
+        }
+    }
+ }
  #[test]fn exterior_accepted_mesh_stays_bounded_during_fast_turn_back(){
   let camera=[1.9316450851616325,6371002.039256963,-97.20798567522479];
   let surface=json!({"edits":[],"debris":[]});
@@ -1438,13 +1676,17 @@ fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool
    let mut cache=Cache::default();
    let warm=json!({"position":camera,"yaw":heading,"pitch":0.,"aspect":1.6});
    prepare_cache(&mut cache,&warm,&surface,camera,altitude,(altitude/8.)as i32,terrain::mesh_anchor(camera).map(f64::to_bits),false).unwrap();
+   assert!(Arc::ptr_eq(cache.near.as_ref().unwrap(), cache.unmined.as_ref().unwrap()));
+   index_streamed_meshes(&cache);
+   assert!(cache.near.as_ref().unwrap().point_ids.get().is_some());
+   assert!(cache.distant.as_ref().unwrap().geometry.point_ids.get().is_some());
    let view=json!({"position":camera,"yaw":0.,"pitch":0.,"aspect":1.6,
     "right":[-0.9896787608671664,0.000002486574636477075,0.14330369947160168],
     "up":[-0.011330833300355305,0.9968678134895165,-0.07826988338658865],
     "forward":[0.14285504018112113,0.07908579153329359,0.9865788742277035]});
    let geometries:Vec<_>=std::iter::once(cache.near.unwrap()).chain(cache.distant.map(|d|d.geometry)).collect();
    let blocks=geometries.iter().map(|g|g.blocks.len()).sum();
-   let projected=project_span(&ProjectionInput{geometries,view:view.clone(),camera,deep:false,canopy:Arc::new(crate::vegetation::canopy::Canopy::default())},0..blocks).unwrap();
+   let projected=project_span(&ProjectionInput{visible:None,geometries,view:view.clone(),camera,deep:false,canopy:Arc::new(crate::vegetation::canopy::Canopy::default())},0..blocks).unwrap();
    let venue=super::super::theatre_mesh(origin,&venue.vertices,&view).unwrap();
    let count=projected.len()+venue.len()+2;
    eprintln!("accepted heading {heading}: terrain {}, venue {}, total {count}",projected.len(),venue.len());
@@ -1456,21 +1698,31 @@ fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool
   let geometry=Geometry{point_ids:std::sync::OnceLock::new(),origin:[0.,terrain::RADIUS,0.],anchor:[0;3],lod:0,edits:json!([]),underground:Value::Null,cave_window:[0;3],
    vertices:vec![[-1.,0.,-4.,0.3,0.4,0.2],[1.,0.,-4.,0.3,0.4,0.2],[0.,1.,-4.,0.3,0.4,0.2],[-1.,0.,-8.,0.6,0.2,0.1],[1.,0.,-8.,0.6,0.2,0.1],[0.,1.,-8.,0.6,0.2,0.1]],
    normals:vec![[0.,1.,0.];6],rocks:vec![-1;6],blocks:vec![Block{start:0,end:3,center:[0.,0.,-4.],radius:2.},Block{start:3,end:6,center:[0.,0.,-8.],radius:2.}]};
-  let input=Arc::new(ProjectionInput{geometries:vec![Arc::new(geometry)],view:json!({"position":[0.,terrain::RADIUS,0.],"yaw":0.,"pitch":0.,"aspect":1.6,"day_night":{"fraction":0.5}}),camera:[0.,terrain::RADIUS,0.],deep:false,canopy:Arc::new(crate::vegetation::canopy::Canopy::default())});
+  let input=Arc::new(ProjectionInput{visible:None,geometries:vec![Arc::new(geometry)],view:json!({"position":[0.,terrain::RADIUS,0.],"yaw":0.,"pitch":0.,"aspect":1.6,"day_night":{"fraction":0.5}}),camera:[0.,terrain::RADIUS,0.],deep:false,canopy:Arc::new(crate::vegetation::canopy::Canopy::default())});
   let expected=project_span(&input,0..2).unwrap();assert!(!expected.is_empty());
   // Repeated views reuse only camera-independent point values. Compare each
   // result to the fully uncached equations after turning, relighting or moving.
   for (dx,yaw,fraction) in [(0.,0.2,0.5),(0.,-0.1,0.2),(0.25,0.,0.8),(0.,0.,0.5)] {
    let camera=[dx,terrain::RADIUS,0.];
-   let current=ProjectionInput{geometries:input.geometries.clone(),
+   let mut current=ProjectionInput{visible:None,geometries:input.geometries.clone(),
     view:json!({"position":camera,"yaw":yaw,"pitch":0.,"aspect":1.6,"day_night":{"fraction":fraction}}),camera,deep:false,canopy:Arc::new(crate::vegetation::canopy::Canopy::default())};
    let got=project_span(&current,0..2).unwrap();
    let reference=project_span_lit(&current,0..2,None).unwrap();
    assert_eq!(got,reference);
+   let cuts=visible_ranges(&mut current).unwrap();
+   assert_eq!(project_span(&current,0..cuts[3]).unwrap(),reference);
   }
 
+  // Distribute enough visible geometry to fill all three spans. The
+  // same input goes through the original uncached serial reference.
+  let mut distributed=ProjectionInput{visible:None,geometries:vec![input.geometries[0].clone();50],
+      view:input.view.clone(),camera:input.camera,deep:false,canopy:input.canopy.clone()};
+  let expected=project_span_lit(&distributed,0..100,None).unwrap();
+  let cuts=visible_ranges(&mut distributed).unwrap();
+  assert!(cuts.windows(2).all(|w| w[0]<w[1]));
+  let input=Arc::new(distributed);
   let workers:Vec<_>=(0..3).map(|_|ProjectionWorker::new().unwrap()).collect();
-  for (i,w) in workers.iter().enumerate(){w.input.as_ref().unwrap().send((input.clone(),2*i/3..2*(i+1)/3,Vec::new())).unwrap();}
+  for (i,w) in workers.iter().enumerate(){w.input.as_ref().unwrap().send((input.clone(),cuts[i]..cuts[i+1],Vec::new())).unwrap();}
   let mut got=Vec::new();for w in workers{got.extend(w.output.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap());}
   assert_eq!(got,expected);
  }
@@ -1533,10 +1785,17 @@ fn prepare_cache(cache:&mut Cache,view:&Value,surface:&Value,camera:V,altitude:f
                 cache.unmined = Some(Arc::new(base));
             }
             let base = cache.unmined.as_ref().unwrap();
-            let mut g = if cuts.is_empty() {base.as_ref().clone()} else { cut_geometry(base, &cuts, &rest)? };
-            g.edits = surface["edits"].clone();
-            g.underground = surface["underground"].clone();
-            cache.near = Some(Arc::new(g));
+            // The ordinary unedited near surface is already immutable.
+            // Share it only when the edit and underground descriptors agree.
+            cache.near = Some(if cuts.is_empty() && base.edits == surface["edits"]
+                && base.underground == surface["underground"] {
+                Arc::clone(base)
+            } else {
+                let mut g = if cuts.is_empty() {base.as_ref().clone()} else {cut_geometry(base, &cuts, &rest)?};
+                g.edits = surface["edits"].clone();
+                g.underground = surface["underground"].clone();
+                Arc::new(g)
+            });
         }
 
     Ok(())
@@ -1557,7 +1816,12 @@ impl GeometryWorker{
    while let Ok(mut job)=rx.recv(){
     let _scope=crate::host::performance_telemetry::Scope::new(crate::host::performance_telemetry::Category::GameGraphics);
     let start=std::time::Instant::now();
-    let result=prepare_cache(&mut job.cache,&job.view,&job.surface,job.camera,job.altitude,job.lod,job.anchor,job.deep).map(|_|job.cache);
+    let result=prepare_cache(&mut job.cache,&job.view,&job.surface,job.camera,job.altitude,job.lod,job.anchor,job.deep).map(|_|{
+        if indexed_projection(vertex_light_cache(job.deep)) {
+            index_streamed_meshes(&job.cache);
+        }
+        job.cache
+    });
     STREAM_MAX_US.fetch_max(start.elapsed().as_micros().min(u64::MAX as u128)as u64,std::sync::atomic::Ordering::Relaxed);
     if done_tx.send(result).is_err(){break;}
    }
@@ -1582,7 +1846,7 @@ pub(super) fn close_workers(){
  fn start_workers_with_pending_projection(){
   GEOMETRY_WORKER.with(|slot|*slot.borrow_mut()=Some(GeometryWorker::new().unwrap()));
   let camera=[0.,terrain::RADIUS,0.];
-  let input=Arc::new(ProjectionInput{geometries:Vec::new(),view:json!({"position":camera,"yaw":0.,"pitch":0.,"aspect":1.6,"day_night":{"fraction":0.5}}),camera,deep:false,
+  let input=Arc::new(ProjectionInput{visible:None,geometries:Vec::new(),view:json!({"position":camera,"yaw":0.,"pitch":0.,"aspect":1.6,"day_night":{"fraction":0.5}}),camera,deep:false,
    canopy:Arc::new(crate::vegetation::canopy::Canopy::default())});
   PROJECTION_POOL.with(|slot|{
    let mut pool=slot.borrow_mut();
@@ -1679,7 +1943,7 @@ pub(super) fn streaming_report()->Value{
  #[test] fn roofed_cave_is_independent_of_daylight_and_night_vision_reveals_geometry() {
   let eye=terrain::underground::world([-51.,-44.,16.]);
   let mut view=json!({"position":eye,"yaw":0.,"pitch":0.,"aspect":1.6,"day_night":{"fraction":0.5}});
-  let surface=json!({"edits":[],"debris":[],"underground":serde_json::from_str::<Value>(include_str!("../../Procedures/caves.json")).unwrap()});
+  let surface=json!({"edits":[],"debris":[],"underground":serde_json::from_str::<Value>(include_str!("../../Terrain/Fixtures/caves.json")).unwrap()});
   let day=planet(&view,&surface,None).unwrap();
   view["day_night"]["fraction"]=json!(0.);
   let night=planet(&view,&surface,None).unwrap();

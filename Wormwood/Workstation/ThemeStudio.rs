@@ -100,6 +100,10 @@ fn primitive(index: usize) -> Sticker {
 pub(crate) struct Design {
     pub version: u32,
     pub palette: [[f32; 3]; 4],
+    // Keep undo history in the design, but save into the theme's existing
+    // indicator fields, so onboarding and the studio edit the same colors.
+    #[serde(skip)]
+    indicators: [Option<[u8;3]>;4],
     pub panels: [Panel; 4],
     pub lightbox: Vec<Value>,
     pub stage_enabled: bool,
@@ -113,6 +117,7 @@ impl Default for Design {
     fn default() -> Self {
         Self {
             version: 1,
+            indicators: [None;4],
             palette: [
                 [0.9, 0.7, 0.35],
                 [0.1, 0.8, 0.9],
@@ -252,6 +257,10 @@ pub(crate) fn activity(transport: &Value, bpm: f64, dt: f64) {
         state.activity[i] += (target as f32 - state.activity[i]) * a;
     }
 }
+pub(crate) fn preview_indicator(i:usize) -> Option<[f32;4]> {
+    let [r,g,b] = shared().lock().unwrap().design.as_ref()?.indicators[i]?;
+    Some([r as f32/255., g as f32/255., b as f32/255., 1.])
+}
 pub(crate) fn publish_bounds(bounds: [[f32; 4]; 4]) {
     shared().lock().unwrap().bounds = bounds;
 }
@@ -294,6 +303,7 @@ pub(crate) struct Editor {
     presets: Vec<(String, Design)>,
     preset_index: usize,
     color_channel: Option<usize>,
+    original_indicators: [[u8;3];4],
     color_picker: super::theme_picker::Picker,
     pub notice: Option<String>,
     pub save_requested: bool,
@@ -310,6 +320,13 @@ impl Editor {
     }
     pub fn begin(&mut self, theme: &Value) {
         self.design = Design::parse(&theme["visual_layers"]).unwrap_or_default();
+        self.color_channel = None;
+        self.original_indicators = std::array::from_fn(|i| {
+            theme[super::cardinal_theme::INDICATOR_KEYS[i]].as_str()
+                .and_then(|s| super::cardinal_theme::color_hex(s).ok())
+                .map(|c| std::array::from_fn(|j| (c[j]*255.).round() as u8))
+                .unwrap_or(super::cardinal_theme::INDICATOR_DEFAULTS[i])
+        });
         self.saved = self.design.clone();
         self.open = true;
         self.light_page=false;self.light_selected=0;self.stage=stage_lights::State::default();self.reload_light_presets();
@@ -326,6 +343,15 @@ impl Editor {
         self.drag = None;
         self.picker.close();
         shared().lock().unwrap().design = None;
+    }
+    pub fn write_theme(&self, document: &mut Value) {
+        document["visual_layers"] = self.document();
+        for (i, edit) in self.design.indicators.iter().enumerate() {
+            if let Some([r,g,b]) = edit {
+                document[super::cardinal_theme::INDICATOR_KEYS[i]] =
+                    json!(format!("{r:02X}{g:02X}{b:02X}FF"));
+            }
+        }
     }
     pub fn document(&self) -> Value {
         serde_json::to_value(&self.design).unwrap()
@@ -461,6 +487,8 @@ impl Editor {
             (format!("Surface: {}", ["Original", "Rainbow", "Gem", "Liquid Ink", "Brushed aluminum", "Porcelain", "Amethyst Dye", "Velvet Plum", "Porcelain colored center", "Reserved", "Black Ink", "Classic Painted", "Ruby Dye"][self.design.panels[self.selected].surface as usize]), 61),
         ];
         rows.push(("Stage Light Studio".into(),70));
+        rows.push(("Playhead laser color".into(),71));
+        rows.push(("Clip overview color".into(),74));
         if let Some(i) = self.sticker {
             let s = &self.design.stickers[i];
             rows.extend([
@@ -590,11 +618,13 @@ impl Editor {
         let Some(p) = input.pointer else { return true };
         if let Some(channel) = self.color_channel {
             let r = [(view.width - 630.).max(8.), 100., 260., 150.];
-            if pressed {
-                self.checkpoint();
-            }
             if let Some(c) = self.color_picker.input(p, input.left, pressed, r) {
-                self.design.palette[channel] = c.map(|v| v as f32 / 255.);
+                if pressed {self.checkpoint();}
+                if channel < 4 {
+                    self.design.palette[channel] = c.map(|v| v as f32 / 255.);
+                } else {
+                    self.design.indicators[channel-4] = Some(c);
+                }
                 self.publish();
             }
             if pressed && !contains([r[0], r[1], r[2], r[3] + 30.], p) {
@@ -613,11 +643,16 @@ impl Editor {
                 } else {
                     1.
                 };
-                if !matches!(action, 0..=6 | 32 | 33) {
+                if !matches!(action, 0..=6 | 30 | 32 | 33 | 71..=74) {
                     self.checkpoint();
                 }
                 match action {
                     70=>{self.light_page=!self.light_page;self.light_selected=0;self.stage.popup=!self.design.lightbox.is_empty();self.reload_light_presets();},
+                    71..=74 => {
+                        let i = action - 71;
+                        self.color_picker.set(self.design.indicators[i].unwrap_or(self.original_indicators[i]));
+                        self.color_channel = Some(4+i);
+                    }
                     0 => self.save_requested = true,
                     1 => self.close(),
                     2 => {
@@ -904,8 +939,13 @@ impl Editor {
         let mut labels = vec![
             json!({"rect":[x+12.,12.,316.,32.],"text":"Theme Studio","size":23.,"color":[235,240,242]}),
         ];
-        for (r, text, _) in self.buttons(view) {
+        for (r, text, action) in self.buttons(view) {
             faces.push(json!({"rect":r,"color":[44,63,73],"alpha":0.95,"radius":4.}));
+            if (71..=74).contains(&action) {
+                let i = action - 71;
+                let rgb = self.design.indicators[i].unwrap_or(self.original_indicators[i]);
+                faces.push(json!({"rect":[r[0]+8.,r[1]+3.,20.,r[3]-6.],"color":rgb,"radius":2.,"alpha":1.}));
+            }
             labels
                 .push(json!({"rect":r,"text":text,"size":12.,"center":true,"color":[225,235,240]}));
         }
@@ -1266,6 +1306,18 @@ mod theme_studio_tests {
 #[cfg(test)]
 mod theme_studio_surface_tests {
     use super::*;
+    #[test]
+    fn indicator_edits_save_to_the_original_theme_color_fields() {
+        let mut editor=Editor::default();
+        let mut doc=json!({"playhead_chevron":"123456FF","playhead_laser":"000000FF"});
+        editor.design.indicators[0]=Some([240,31,102]);
+        editor.design.indicators[3]=Some([18,52,86]);
+        editor.write_theme(&mut doc);
+        assert_eq!(doc["playhead_laser"],"F01F66FF");
+        assert_eq!(doc["clip_overview_hologram"],"123456FF");
+        assert_eq!(doc["playhead_chevron"],"123456FF");
+        assert!(doc["visual_layers"].get("indicators").is_none());
+    }
     #[test]
     fn theme_studio_inspector_is_a_valid_shared_surface() {
         for (width, height) in [(1280., 720.), (1920., 1080.), (640., 360.)] {

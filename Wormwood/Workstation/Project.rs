@@ -18,6 +18,8 @@ mod merge;
 #[serde(deny_unknown_fields)]
 struct Project {
     version: u32,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    audio_encoding: Option<String>,
     tracks: BTreeMap<String, Track>,
     track_order: Vec<String>,
     clips: BTreeMap<String, Clip>,
@@ -28,6 +30,8 @@ struct Project {
     summer: Value,
     playlists: super::audio_playlists::State,
     timing: super::musical_time::Timing,
+    #[serde(default)]
+    markers:Vec<f64>,
     zero: f64,
     treatments: BTreeMap<String, super::clip_treatment::Treatment>,
     warp: BTreeMap<String, super::warp_treatment::Entry>,
@@ -75,6 +79,8 @@ fn capture(s: &State) -> Result<Project, String> {
     let plugins = capture_plugins(s)?;
     Ok(Project {
         version: 1,
+        audio_encoding:s.sources.values().any(|src|src.samples.len()>=super::pcm::PACKED_VALUES)
+            .then(||"f32le_base64".to_string()),
         tracks: s.tracks.clone(),
         track_order: s.track_order.clone(),
         clips: s.clips.clone(),
@@ -84,6 +90,7 @@ fn capture(s: &State) -> Result<Project, String> {
         summer:s.timeline_summer.borrow().snapshot(),
         playlists: s.audio_playlists.clone(),
         timing: s.musical_time.clone(),
+        markers:s.markers.clone(),
         zero: s.timeline_zero_seconds,
         treatments: s.clip_treatments.clone(),
         warp: s.warp.entries.clone(),
@@ -105,6 +112,13 @@ fn capture_plugins(s: &State) -> Result<Vec<Value>, String> {
         .into_iter()
         .flatten()
     {
+        if row["offline_placeholder"]==true {
+            // The display row is redacted. Keep the complete original row,
+            // including opaque vendor extensions, in the saved project.
+            plugins.push(row["id"].as_u64().and_then(|id|s.plugins.missing_row(id))
+                .ok_or("Missing plug-in state unavailable")?);
+            continue;
+        }
         #[cfg(target_os="ios")]
         if row["remote"]==true && let Some(original)=s.plugins.mobile.borrow().rows.iter().find(|r|r.meta["id"]==row["id"]).map(|r|r.meta.clone()){
             plugins.push(original);continue;
@@ -116,6 +130,43 @@ fn capture_plugins(s: &State) -> Result<Vec<Value>, String> {
         plugins.push(row);
     }
     Ok(plugins)
+}
+// The first upgrade to packed audio keeps the previous session beside it.
+// Atomic replacement leaves the hard link pointing at the original inode.
+// On media without hard links, copy without ever overwriting another backup.
+fn preserve_before_upgrade(path:&Path) -> std::io::Result<()> {
+    use std::io::{Read, Seek};
+    let mut from=match std::fs::File::open(path) {
+        Ok(f)=>f,
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(()),
+        Err(e)=>return Err(e),
+    };
+    if !std::fs::symlink_metadata(path)?.is_file() {return Err(std::io::Error::other("Choose a regular project file"));}
+    const PACKED_HEADER:&[u8]=br#"{"version":1,"audio_encoding":"f32le_base64""#;
+    if from.metadata()?.len()==0 { return Ok(()); }
+    let mut header=[0u8;PACKED_HEADER.len()];
+    // The built-in writer puts encoding first. An external reformat can cause
+    // one extra backup, but cannot prevent opening or change the saved audio.
+    if from.metadata()?.len()>=header.len() as u64 {
+        from.read_exact(&mut header)?;
+        if header==PACKED_HEADER {return Ok(());}
+    }
+    let mut name=path.as_os_str().to_owned();
+    name.push(".before-packed.bak");
+    let backup=PathBuf::from(name);
+    match std::fs::hard_link(path,&backup) {
+        Ok(())=>return Ok(()),
+        Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists => {
+            if std::fs::symlink_metadata(&backup)?.is_file() {return Ok(());}
+            return Err(e);
+        },
+        Err(_)=>{}
+    }
+    from.rewind()?;
+    let mut out=std::fs::File::create_new(&backup)?;
+    let result=std::io::copy(&mut from,&mut out).and_then(|_|out.sync_all());
+    if result.is_err() {drop(out);let _=std::fs::remove_file(backup);}
+    result
 }
 fn atomic_write(path: &Path, p: &Project) -> Result<(), String> {
     let parent = path.parent().ok_or("Project needs a parent folder")?;
@@ -133,10 +184,17 @@ fn atomic_write(path: &Path, p: &Project) -> Result<(), String> {
             .create_new(true)
             .open(&temp)
             .map_err(|e| e.to_string())?;
-        serde_json::to_writer(&mut f, p).map_err(|e| e.to_string())?;
+        {
+            let mut stream = std::io::BufWriter::with_capacity(256 * 1024, &mut f);
+            serde_json::to_writer(&mut stream, p).map_err(|e| e.to_string())?;
+            stream.flush().map_err(|e| e.to_string())?;
+        }
         f.flush()
             .and_then(|_| f.sync_all())
             .map_err(|e| e.to_string())?;
+        if p.audio_encoding.is_some() {
+            preserve_before_upgrade(path).map_err(|e|format!("Could not preserve previous session. Save As a new project. {e}"))?;
+        }
         std::fs::rename(&temp, path).map_err(|e| e.to_string())?;
         crate::platform_runtime::sync_parent_directory(parent).map_err(|e| e.to_string())
     })();
@@ -147,11 +205,11 @@ fn atomic_write(path: &Path, p: &Project) -> Result<(), String> {
 }
 // Validate identities and opaque state without loading a plug-in or following
 // any filesystem path. The offline and browser copies retain the JSON rows.
-#[cfg(any(target_os="ios",target_os="wasi",test))]
-fn validate_plugin_rows(rows:&[Value],s:&State)->Result<(),String>{
+fn validate_plugin_rows(rows:&[Value],s:&State,remote:bool)->Result<(),String>{
     const SAFE_ID:u64=9_007_199_254_740_991;
-    if rows.len()>256{return Err("Project exceeds 256 plug-in inserts".into());}
+    if remote && rows.len()>256{return Err("Project exceeds 256 plug-in inserts".into());}
     let mut ids=std::collections::BTreeSet::new();let mut total=0usize;
+    let mut instruments=std::collections::BTreeSet::new();
     for row in rows {
         let id=row["id"].as_u64().filter(|id|*id>0&&*id<=SAFE_ID).ok_or("Invalid plug-in identity")?;
         if !row.is_object()||!ids.insert(id){return Err("Duplicate or invalid plug-in identity".into());}
@@ -162,19 +220,24 @@ fn validate_plugin_rows(rows:&[Value],s:&State)->Result<(),String>{
         if !matches!(format,"Stock"|"VST3"|"VST2"|"CLAP"|"Audio Unit"){return Err("Unsupported plug-in format".into());}
         let stock=row["stock"].as_bool().ok_or("Invalid stock plug-in flag")?;
         if stock!=(format=="Stock")||row["instrument"].as_bool().is_none()||row["bypassed"].as_bool().is_none(){return Err("Invalid plug-in metadata".into());}
+        if !remote && row["instrument"]==true && !instruments.insert(track){return Err("A lane cannot own two instruments".into());}
         if !stock&&row["plugin_id"].as_str().is_none_or(|v|v.is_empty()||v.len()>1024||v.chars().any(char::is_control)){return Err("Invalid plug-in identifier".into());}
         if row["name"].as_str().is_none_or(|v|v.is_empty()||v.len()>1024||v.chars().any(char::is_control)){return Err("Invalid plug-in name".into());}
         let bytes=row["saved_state"].as_array().ok_or("Missing saved plug-in state")?;
         if bytes.len()>16*1024*1024||bytes.iter().any(|v|v.as_u64().is_none_or(|n|n>255)){return Err("Invalid saved plug-in state".into());}
-        total=total.checked_add(serde_json::to_vec(row).map_err(|e|e.to_string())?.len()).ok_or("Plug-in state size overflow")?;
-        if total>64*1024*1024{return Err("Project plug-in state exceeds 64 MiB".into());}
+        // Remote payloads have a wire-size cap. Desktop sessions can contain
+        // multiple independent 16 MiB processors and have no remote transfer.
+        if remote {
+            total=total.checked_add(serde_json::to_vec(row).map_err(|e|e.to_string())?.len()).ok_or("Plug-in state size overflow")?;
+            if total>64*1024*1024{return Err("Project plug-in state exceeds 64 MiB".into());}
+        }
     }
     Ok(())
 }
 fn restore(p: Project, root: &str) -> Result<State, String> {
-    let preserve = if cfg!(target_os="ios") {
+    let preserve = if crate::platform_profile::CURRENT.touch() {
         Some(PreservedPluginMode::OfflineDesktop)
-    } else if cfg!(target_os="wasi") {
+    } else if crate::platform_profile::CURRENT.browser_host() {
         Some(PreservedPluginMode::Browser)
     } else {
         None
@@ -271,6 +334,7 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
         || !p.timing.map.sample_rate.is_finite()
         || !(8000. ..=192000.).contains(&p.timing.map.sample_rate)
         || p.timing.map.regions.iter().any(|r| !r.valid())
+        || !p.buses.valid_outputs()
         || p.buses
             .rows
             .iter()
@@ -297,8 +361,8 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
         return Err("Invalid project timing, routing or drum data".into());
     }
     if p.tracks.len() > 256
-        || p.clips.len() > 512
-        || p.sources.len() > 256
+        || p.clips.len() > super::limits::CLIPS
+        || p.sources.len() > super::limits::SOURCES
         || p.track_order.len() != p.tracks.len()
         || p.clip_order.len() != p.clips.len()
     {
@@ -314,6 +378,8 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
     s.timeline_summer=crate::timeline_summer::Summer::from_state(p.summer).into();
     s.audio_playlists = p.playlists;
     s.musical_time = p.timing;
+    if p.markers.len()>256||p.markers.iter().any(|t|!(0.0..=86400.).contains(t))||p.markers.windows(2).any(|p|p[0]>=p[1]){return Err("Invalid arrangement markers".into())}
+    s.markers=p.markers;
     s.timeline_zero_seconds = p.zero;
     s.clip_treatments = p.treatments;
     s.warp.entries = p.warp;
@@ -357,9 +423,18 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
         }
     }
     for clip in s.clips.values_mut() {
+        if clip.style.curve > 4 || clip.style.out_curve.is_some_and(|v|v>4) || clip.style.color.is_some_and(|c| c > 0xffffff) {
+            return Err("Invalid clip color or fade curve".into());
+        }
         if let Some(w)=&clip.window{if !w.offset.is_finite()||!w.duration.is_finite()||w.offset<0.||w.duration<=0.||w.duration>86400.{return Err("Invalid project clip window".into())}}
         if let Some([a,b])=clip.loop_range{if !a.is_finite()||!b.is_finite()||a<0.||b<=a{return Err("Invalid project clip loop".into())}}
 
+        if let super::document::Content::Midi{modulation,quarters,..}=&clip.content {
+            if modulation.len()>65536 || modulation.windows(2).any(|p|p[0].0>p[1].0)
+                || modulation.iter().any(|&(q,v)|!q.is_finite()||q<0.||q>*quarters||v>127) {
+                return Err("Invalid MIDI modulation sequence".into());
+            }
+        }
         if let super::document::Content::Meter{frames,rate,numerator,denominator}=&clip.content {
             if *frames==0 || !(8000..=192000).contains(rate) || !(1..=32).contains(numerator) || ![1,2,4,8,16,32].contains(denominator)
                 || !s.tracks.get(&clip.track).is_some_and(|t|t.kind=="meter"){return Err("Invalid project meter ruler".into());}
@@ -393,7 +468,7 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
     super::warp_treatment::validate_project(&s)?;
     #[cfg(any(target_os="ios",target_os="wasi",test))]
     if let Some(mode)=preserve_plugins {
-        validate_plugin_rows(&p.plugins,&s)?;
+        validate_plugin_rows(&p.plugins,&s,true)?;
         #[cfg(target_os="ios")]
         if mode==PreservedPluginMode::OfflineDesktop{
             s.plugins.mobile.borrow_mut().load_project(p.plugins,s.musical_time.map.sample_rate as u32)?;
@@ -403,46 +478,83 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
         return Ok(s);
     }
     #[cfg(not(any(target_os="ios",target_os="wasi",test)))]let _=preserve_plugins;
+    // Keep invalid project data an error. A missing catalog entry is a
+    // different case: the lane remains editable and can be reopened on its
+    // original machine without having lost even a byte of plug-in state.
+    validate_plugin_rows(&p.plugins,&s,false)?;
     let catalog = if p.plugins.iter().any(|r| r["stock"] != true) {
-        s.plugins.command(&json!({"op":"scan","root":root,"user_root":super::audio_library::user_root(Path::new(root))}))?
+        s.plugins.command(&json!({"op":"scan","root":root,"user_root":super::audio_library::user_root(Path::new(root))}))
+            .unwrap_or_else(|_|s.plugins.status())
     } else {
         s.plugins.status()
     };
-    for row in p.plugins {
-        let track = row["track"].as_str().ok_or("Invalid plugin track")?;
-        let kind = plugin_owner_kind(&s, track, &row);
-        let mut q = json!({"op":"add","track":track,"track_kind":kind,"chain":row["chain"].as_str().unwrap_or("playback"),"sample_rate":s.musical_time.map.sample_rate as u32});
-        if row["stock"] == true {
-            q["stock"] = json!(row["plugin_id"].as_str().unwrap_or("LShaping"))
-        } else {
-            let found = catalog["catalog"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|r| r["plugin_id"] == row["plugin_id"] && r["format"] == row["format"])
-                .ok_or("Project plugin unavailable; current session has been kept")?;
-            q["index"] = found["index"].clone();
-        }
-        if let Some(id)=row["id"].as_u64(){q["restore_id"]=json!(id);}
-        let added = s.plugins.command(&q)?;
-        let id = added["inserts"]
-            .as_array()
-            .and_then(|a| if q["restore_id"].is_number(){a.iter().find(|r|r["id"]==q["restore_id"])}else{a.last()})
-            .ok_or("Project plugin creation failed")?["id"]
-            .clone();
-        s.plugins
-            .command(&json!({"op":"restore","id":id,"state":row["saved_state"]}))?;
-        if row["stock"] != true {
-            s.plugins
-                .command(&json!({"op":"bypass","id":id,"value":row["bypassed"]}))?;
-        }
-    }
+    restore_inserts(&s, p.plugins, &catalog)?;
     Ok(s)
+}
+
+fn restore_inserts(s:&State, rows:Vec<Value>, catalog:&Value)->Result<(),String> {
+    let mut ordinals=BTreeMap::new();
+    for row in rows {
+        let track=row["track"].as_str().ok_or("Invalid plug-in owner")?;
+        let chain=row["chain"].as_str().unwrap_or("playback");
+        let order=ordinals.entry((track.to_owned(),chain.to_owned())).or_insert(0);
+        let metronome=row["plugin_id"]=="Metronome";
+        if let Err(error)=restore_insert(s,&row,catalog){
+            // Do not silently turn malformed state into an offline placeholder
+            // if the host already changed its graph and could not unwind it.
+            if s.plugins.status()["inserts"].as_array().into_iter().flatten().any(|i|i["id"]==row["id"]){return Err(error);}
+            s.plugins.keep_missing(*order,row,error)?;
+        }
+        if !metronome {*order+=1;}
+    }
+    Ok(())
+}
+
+/// Recreate just one insert, using its persistent identity rather than the
+/// catalog index from the day the session was saved. Also used by Undo.
+pub(super) fn restore_insert(s:&State,row:&Value,catalog:&Value)->Result<(),String>{
+    let track=row["track"].as_str().ok_or("Invalid plug-in owner")?;
+    let id=row["id"].as_u64().ok_or("Invalid plug-in identity")?;
+    let mut q=json!({"op":"add","track":track,"track_kind":plugin_owner_kind(s,track,row),
+        "chain":row["chain"].as_str().unwrap_or("playback"),"restore_id":id,
+        "sample_rate":s.musical_time.map.sample_rate as u32});
+    if row["stock"]==true {
+        let key=row["plugin_id"].as_str().ok_or("Missing stock device identity")?;
+        let found=catalog["catalog"].as_array().into_iter().flatten().find(|p|p["stock"]==key)
+            .ok_or("Stock device or mod unavailable")?;
+        if found["instrument"].is_boolean() && found["instrument"]!=row["instrument"]{return Err("Stock device type has changed".into());}
+        q["stock"]=json!(key);
+    }else{
+        let found=catalog["catalog"].as_array().into_iter().flatten()
+            .find(|r|r["plugin_id"]==row["plugin_id"] && r["format"]==row["format"])
+            .ok_or("Plug-in is not in the enabled catalog")?;
+        if found["instrument"].is_boolean() && found["instrument"]!=row["instrument"]{return Err("Plug-in type has changed".into());}
+        q["index"]=found["index"].clone();
+    }
+    let added=s.plugins.command(&q)?;
+    let result=(|| {
+        let installed=added["inserts"].as_array().into_iter().flatten().find(|r|r["id"]==id)
+            .ok_or("Plug-in creation failed")?;
+        if installed["instrument"]!=row["instrument"]{return Err("Plug-in type has changed".to_string());}
+        s.plugins.command(&json!({"op":"restore","id":id,"state":row["saved_state"]}))?;
+        // Stock snapshots contain authored bypass. Their visible status
+        // may temporarily reflect a CC automation value during playback.
+        if row["stock"]!=true {
+            s.plugins.command(&json!({"op":"bypass","id":id,"value":row["bypassed"]}))?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        s.plugins.command(&json!({"op":"remove","id":id}))?;
+    }
+    result
 }
 fn read_session(path: &Path, root: &str) -> Result<State, String> {
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    if f.metadata().map_err(|e| e.to_string())?.len() > 2_147_483_648 {
-        return Err("Project exceeds 2 GiB file limit".into());
+    // The PCM visitor streams large sources to private disk rather than
+    // allocating the full session. Preserve the bounded browser fallback.
+    if !crate::platform_runtime::pcm_file::AVAILABLE && f.metadata().map_err(|e| e.to_string())?.len() > 2_147_483_648 {
+        return Err("Project exceeds this host’s 2 GiB file limit".into());
     }
     let p: Project = serde_json::from_reader(std::io::BufReader::new(f))
         .map_err(|e| format!("Invalid project: {e}"))?;
@@ -496,28 +608,8 @@ pub(crate) fn install_shared(
     })
 }
 
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn ww_project_choose(save: i32) -> *const std::ffi::c_char;
-}
-pub(crate) fn choose(save: bool) -> Result<Option<PathBuf>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let p = unsafe { ww_project_choose(i32::from(save)) };
-        if p.is_null() {
-            return Ok(None);
-        }
-        return Ok(Some(PathBuf::from(
-            unsafe { std::ffi::CStr::from_ptr(p) }
-                .to_string_lossy()
-                .into_owned(),
-        )));
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        crate::native_services::choose_project(save)
-    }
-}
+pub(crate) use crate::native_services::choose_project as choose;
+
 pub(crate) struct Runtime {
     checked: bool,
     session_path: Option<PathBuf>,
@@ -599,6 +691,11 @@ impl Runtime {
     // Parse and instantiate the entire incoming project before changing either
     // the world manifest or the live audio document. Lock a sidecar because a
     // successful save atomically replaces the project inode itself.
+    // This is deliberately independent of device, native dialogs and session
+    // hosting. Detaching a new world removes the lock, not its world identity.
+    fn uses_recovery_file(&self, in_world: bool) -> bool {
+        !in_world && self.session_lock.is_none()
+    }
     pub(crate) fn detach_unsaved(&mut self){self.session_lock=None;self.session_path=None;}
     pub(crate) fn selected_path(&self)->Option<&Path>{self.session_path.as_deref()}
     pub(crate) fn open_world_session(&mut self, host: &crate::host::Host, world: &crate::worlds::WorldLaunch, path: &Path) -> Result<(), String> {
@@ -631,7 +728,8 @@ impl Runtime {
 
     pub(crate) fn confirm_quit(&mut self,host:&mut crate::host::Host)->Result<bool,String> {
         if !self.enabled {return Ok(true);}
-        #[cfg(target_os = "macos")]
+        // A named world owns a locked file. Always flush that file, including
+        // native plugin state, before releasing the lease on any host.
         if self.session_lock.is_some() {
             let recording = host.workstation.with(|s|Ok(s.recording.status()["recording"]==true))?;
             if recording && host.system_enabled("EnvironmentAudioSystem") {
@@ -643,9 +741,6 @@ impl Runtime {
         }
         let revision=host.workstation.with(|s|Ok(s.revision))?;
         if self.saved_revision==Some(revision) {return Ok(true);}
-        #[cfg(target_os="macos")]
-        let decision={unsafe extern "C" {fn ww_project_confirm_quit()->i32;} unsafe {ww_project_confirm_quit()}};
-        #[cfg(not(target_os="macos"))]
         let decision=crate::native_services::confirm_close()?;
         {
             match decision {
@@ -672,8 +767,6 @@ impl Runtime {
     fn restore_once(&mut self,s:&mut State,root:&Path,engine:&Path)->Result<(),String> {
         if self.checked {return Ok(());}
         self.checked=true;
-        #[cfg(target_os="macos")]
-        { self.saved_revision=Some(s.revision); return Ok(()); }
         if let Some(path)=previous_path(root) {
             let result=dispatch(s,"ProjectOpen",&json!({"path":path,"document_revision":s.revision,"root":engine}));
             if let Err(error)=result {self.load_failed=true;return Err(format!("Could not reopen workstation: {error}"));}
@@ -687,13 +780,12 @@ impl Runtime {
         Ok(())
     }
     pub(crate) fn action(&mut self,host:&mut crate::host::Host,save:bool)->Result<(),String> {
-        #[cfg(target_os = "macos")]
-        if host.world.is_some() {
+        if let Some(world)=host.world.clone() {
             if save {
                 let path=match self.session_path.clone(){Some(path)=>path,None=>match choose(true)?{Some(path)=>path,None=>return Ok(())}};
                 let lease=if self.session_lock.is_none(){let mut name=std::ffi::OsString::from(".");name.push(path.file_name().ok_or("Invalid session path")?);name.push(".mirror.lock");Some(lock_file(&path.with_file_name(name),"Session")?)}else{None};
                 let revision=host.workstation.with(|s|{idle(s)?;atomic_write(&path,&capture(s)?)?;Ok(s.revision)})?;
-                host.world.as_ref().unwrap().remember_project(&path)?;
+                world.remember_project(&path)?;
                 if let Some(lease)=lease{self.session_lock=Some(lease);}
                 self.session_path=Some(path);self.saved_revision=Some(revision);return Ok(());
             }
@@ -702,7 +794,7 @@ impl Runtime {
             if host.system_enabled("EnvironmentAudioSystem") {
                 host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"stop"}))?;
             }
-            return self.open_world_session(host, host.world.as_ref().unwrap(), &path);
+            return self.open_world_session(host, &world, &path);
         }
         let Some(path)=choose(save)? else{return Ok(());};
         if !save && host.system_enabled("EnvironmentAudioSystem") {
@@ -715,8 +807,7 @@ impl Runtime {
         self.saved_revision=Some(host.workstation.with(|s|Ok(s.revision))?);
         if !save {
             self.load_failed=false;
-            #[cfg(target_os="macos")]
-            {self.opened=self.opened.wrapping_add(1);}
+            self.opened=self.opened.wrapping_add(1);
         }
         Ok(())
     }
@@ -725,12 +816,13 @@ impl Runtime {
         if self.worker.as_ref().is_some_and(|w|w.is_finished()) {
             if let Err(error)=self.join_writer() {self.error=Some(error);}
         }
+        // Named and unsaved worlds both entered through open_world_session.
+        // Never replace them with Current, or leak their edits into Current.
+        if !self.uses_recovery_file(host.world.is_some()) {return;}
         let root=persistence_root(host);
         let engine=host.root().to_owned();
         let result=host.workstation.with(|s|self.restore_once(s,&root,&engine));
         if let Err(error)=result {self.error=Some(error);return;}
-        #[cfg(target_os="macos")]
-        { return; }
         if self.worker.is_some() || self.load_failed {return;}
         let captured=host.workstation.with(|s| {
             if self.saved_revision==Some(s.revision) {return Ok(None);}
@@ -755,8 +847,7 @@ impl Runtime {
         }
     }
     pub(crate) fn flush(&mut self,host:&mut crate::host::Host)->Result<(),String> {
-        #[cfg(target_os="macos")]
-        {
+        if !self.uses_recovery_file(host.world.is_some()) {
             if self.enabled && self.checked && !self.load_failed && self.session_lock.is_some() {
                 let path = self.session_path.as_ref().ok_or("World has no active session")?;
                 // Native editor controls can change without a document revision.
@@ -873,6 +964,16 @@ pub(crate) fn apply_browser_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn project_world_never_uses_standalone_recovery() {
+        let mut runtime = Runtime::default();
+        assert!(runtime.uses_recovery_file(false));
+        assert!(!runtime.uses_recovery_file(true));
+        runtime.session_lock = Some(std::fs::File::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap());
+        assert!(!runtime.uses_recovery_file(false));
+        runtime.detach_unsaved();
+        assert!(!runtime.uses_recovery_file(true));
+    }
     #[test] fn fresh_session_is_detached_from_temporary_world_storage(){
         let mut runtime=Runtime::default();runtime.checked=true;runtime.session_path=Some(std::env::temp_dir().join("scratch-session.wormwood"));runtime.saved_revision=Some(8);
         runtime.detach_unsaved();assert!(runtime.selected_path().is_none());assert!(runtime.session_lock.is_none());assert_eq!(runtime.saved_revision,Some(8));assert!(runtime.checked);
@@ -899,6 +1000,60 @@ mod tests {
             json!({"id":"clip","track":"audio","kind":"audio","source":"pcm","start_seconds":0.,"source_offset_seconds":0.,"duration_seconds":0.00025}),
         );
         s
+    }
+    #[test]
+    fn packed_upgrade_keeps_original_session_once_and_reopens_exact_pcm() {
+        let dir=std::env::temp_dir().join(format!("mirror-pack-{}",std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path=dir.join("take.wormwood");
+        let bak=dir.join("take.wormwood.before-packed.bak");
+        let mut s=fixture();
+        let old=capture(&s).unwrap();
+        atomic_write(&path,&old).unwrap();
+        let bytes=std::fs::read(&path).unwrap();
+        s.sources.get_mut("pcm").unwrap().samples=vec![0.23456789;20000].into();
+        let p=capture(&s).unwrap();
+        atomic_write(&path,&p).unwrap();
+        atomic_write(&path,&p).unwrap();
+        assert_eq!(std::fs::read(&bak).unwrap(),bytes);
+        let loaded=restore(serde_json::from_reader(std::fs::File::open(&path).unwrap()).unwrap(),".").unwrap();
+        assert_eq!(loaded.sources["pcm"].samples,s.sources["pcm"].samples);
+        std::fs::remove_file(&bak).unwrap();
+        atomic_write(&path,&p).unwrap();
+        assert!(!bak.exists());
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn before_zero_project_round_trip_preserves_the_first_sample_and_marker() {
+        let mut s=fixture();
+        edit(&mut s,"MoveClip",json!({"id":"clip","start_seconds":-1.125}));
+        let marker_time=-0.5-s.timeline_zero_seconds;
+        edit(&mut s,"EditClip",json!({"action":"marker","seconds":-0.5}));
+        let data=serde_json::to_vec(&capture(&s).unwrap()).unwrap();
+        let t=restore(serde_json::from_slice(&data).unwrap(),".").unwrap();
+        assert_eq!(t.clips["clip"].start-t.timeline_zero_seconds,-1.125);
+        assert_eq!(t.markers[0]-t.timeline_zero_seconds,marker_time);
+        let render=json!({"sample_rate":8000,"start_frame":(t.clips["clip"].start*8000.).round() as u64,"frames":2});
+        let main=super::super::playback::render(&t,&render).unwrap()["master_stereo"].clone();
+        assert_eq!(main,super::super::playback::render(&s,&render).unwrap()["master_stereo"]);
+        assert_ne!(main[0],json!([0.,0.]));
+    }
+    #[test]
+    fn matrix_routes_survive_save_and_reject_dangling_mix_destinations() {
+        let mut s = fixture();
+        edit(&mut s,"SetTrackMix",json!({"id":"audio","output_bus_l":"L","output_bus_r":"R"}));
+        super::super::buses::patch_test_mix(&mut s,"listen",&["matrix-L"]);
+        edit(&mut s,"SetBus",json!({"id":"listen","gain":0.5}));
+        let bytes=serde_json::to_vec(&capture(&s).unwrap()).unwrap();
+        let restored=restore(serde_json::from_slice(&bytes).unwrap(),".").unwrap();
+        assert_eq!(s.buses.snapshot(),restored.buses.snapshot());
+        let output=super::super::playback::render(&restored,&json!({"sample_rate":8000,"start_frame":0,"frames":2})).unwrap();
+        assert_eq!(output["matrix_pcm"][0],json!([0.,0.,0.,-0.5]));
+        assert_eq!(output["master_stereo"][0],json!([0.125,-0.5]));
+        let mut missing:Project=serde_json::from_slice(&bytes).unwrap();
+        missing.buses.rows.pop();
+        assert!(restore(missing,".").is_err());
     }
     #[test]
     fn project_round_trip_preserves_pcm_mix_and_edits() {
@@ -1201,6 +1356,24 @@ mod tests {
 mod extra_tests {
     use super::*;
     #[test]
+    fn project_metronome_keeps_local_bpm_and_manual_count_in() {
+        let mut s=State::default();
+        super::super::document::dispatch(&mut s,"PutTrack",
+            &json!({"document_revision":0,"id":"a","name":"Click","kind":"audio"})).unwrap();
+        let added=s.plugins.command(&json!({"op":"add","stock":"Metronome","track":"a","track_kind":"audio"})).unwrap();
+        let id=&added["inserts"][0]["id"];
+        for (parameter,value) in [("bpm",103),("count",3)] {
+            s.plugins.command(&json!({"op":"stock_parameter","id":id,"parameter":parameter,"value":value})).unwrap();
+        }
+        let bytes=serde_json::to_vec(&capture(&s).unwrap()).unwrap();
+        let restored=restore(serde_json::from_slice(&bytes).unwrap(),".").unwrap();
+        let row=&restored.plugins.status()["inserts"][0];
+        assert_eq!(row["id"],*id);
+        assert_eq!(row["state"]["bpm"],103.);
+        assert_eq!(row["state"]["count"],3);
+    }
+
+    #[test]
     fn project_stock_plugin_state_round_trip() {
         #[cfg(target_os = "macos")]
         {
@@ -1244,6 +1417,77 @@ mod remote_preservation_tests {
         let mut state=State::default();
         super::super::document::dispatch(&mut state,"PutTrack",&json!({"document_revision":0,"id":"audio","name":"Audio","kind":"audio"})).unwrap();
         let mut project=capture(&state).unwrap();project.plugins.push(row());project
+    }
+    #[test]
+    fn missing_insert_desktop_round_trip_keeps_state_unavailable_without_muting_other_lanes() {
+        let mut p=project();
+        p.plugins[0]["instrument"]=json!(false);
+        // The desktop catalog contains no such mod. This exercises the real
+        // load path without a native scan, touching neither USER nor devices.
+        p.plugins[0]["stock"]=json!(true);
+        p.plugins[0]["format"]=json!("Stock");
+        let original=p.plugins.clone();
+        let mut s=restore_mode(p,".",None).unwrap();
+        assert_eq!(capture(&s).unwrap().plugins,original);
+        assert!(s.plugins.has_track("audio",false));
+        assert!(s.plugins.has_unavailable_desktop_inserts("audio","playback"));
+        assert!(!s.plugins.has_unavailable_desktop_inserts("elsewhere","playback"));
+        assert_eq!(s.plugins.status()["inserts"][0]["available"],false);
+        assert!(s.plugins.status()["inserts"][0].get("saved_state").is_none());
+        assert!(s.plugins.status()["inserts"][0].get("vendor_extension").is_none());
+        let catalog=s.plugins.automation_catalog_cached().unwrap();
+        assert_eq!(catalog["devices"][0]["parameters"][0]["writable"],false);
+        let status=s.plugins.status();
+        s.plugin_edit(&json!({"op":"remove","id":9}),&status).unwrap();
+        assert!(s.plugins.status()["inserts"].as_array().unwrap().is_empty());
+        let revision=s.revision;
+        super::super::document::dispatch(&mut s,"Undo",&json!({"document_revision":revision})).unwrap();
+        assert_eq!(capture(&s).unwrap().plugins,original);
+    }
+
+    #[test]
+    fn missing_insert_stays_between_neighboring_effects_across_undo_and_reorder(){
+        let mut s=State::default();
+        if !s.plugins.status()["catalog"].as_array().unwrap().iter().any(|p|p["stock"]=="BalancePan"){return;}
+        for key in ["BalancePan","LShaping"] {
+            s.plugins.command(&json!({"op":"add","track":"audio","track_kind":"audio","stock":key,"sample_rate":48000})).unwrap();
+        }
+        let mut missing=row();
+        missing["instrument"]=json!(false);
+        s.plugins.keep_missing(1,missing.clone(),"Not installed".into()).unwrap();
+        let names=|s:&State|capture_plugins(s).unwrap().into_iter().map(|p|p["plugin_id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let order=names(&s);
+        assert_eq!(order,["BalancePan","test.synth","LShaping"]);
+        let status=s.plugins.status();
+        let id=status["inserts"][0]["id"].clone();
+        s.plugin_edit(&json!({"op":"remove","id":id}),&status).unwrap();
+        assert_eq!(names(&s),["test.synth","LShaping"]);
+        let revision=s.revision;
+        super::super::document::dispatch(&mut s,"Undo",&json!({"document_revision":revision})).unwrap();
+        assert_eq!(names(&s),order);
+        let status=s.plugins.status();
+        s.plugin_edit(&json!({"op":"transfer","id":id,"chain":"playback","index":2}),&status).unwrap();
+        assert_eq!(names(&s),["test.synth","LShaping","BalancePan"]);
+        let revision=s.revision;
+        super::super::document::dispatch(&mut s,"Undo",&json!({"document_revision":revision})).unwrap();
+        assert_eq!(names(&s),order);
+        assert_eq!(capture_plugins(&s).unwrap()[1],missing);
+    }
+    #[test]
+    fn missing_insert_mixed_host_restores_real_chain_and_blocks_unsafe_render(){
+        let s=State::default();
+        let mut missing=row();
+        missing["instrument"]=json!(false);
+        let available=json!({"op":"add","stock":"Metronome","track":"audio","track_kind":"audio"});
+        s.plugins.command(&available).unwrap();
+        restore_inserts(&s,vec![missing.clone()],&s.plugins.status()).unwrap();
+        assert_eq!(s.plugins.status()["inserts"][0]["plugin_id"],"Metronome");
+        assert_eq!(s.plugins.status()["inserts"][1]["available"],false);
+        assert!(s.plugins.clone_track("audio","audio",48000,".").is_err());
+        s.plugins.command(&json!({"op":"bypass","id":9,"value":true})).unwrap();
+        assert!(!s.plugins.has_unavailable_desktop_inserts("audio","playback"));
+        missing["bypassed"]=json!(true);
+        assert_eq!(s.plugins.missing_row(9).unwrap(),missing);
     }
     #[test]
     fn project_remote_plugin_round_trip_preserves_exact_rows_without_native_loading(){

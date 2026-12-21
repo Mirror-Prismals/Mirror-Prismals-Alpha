@@ -23,7 +23,8 @@ impl Face {
     }
 }
 fn layout(track:&Value,lane_height:f64,is_square:bool)->Face {
-    let side=side(track);
+    // Ordinary lane zoom keeps handles fixed. Shift scales the entire canvas.
+    let side=side(track)*track["overview_scale"].as_f64().unwrap_or(1.);
     Face{left:LEFT_INSET,top:if is_square{(lane_height-side)*0.5}else{0.},
         width:if is_square{side}else{super::arrangement::HANDLE_FACE_WIDTH},
         height:if is_square{side}else{lane_height},pick_padding:if is_square{3.}else{6.}}

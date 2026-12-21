@@ -254,6 +254,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         let mut host=Host::load_paths(&root,&output)?;host.startup()?;
         let scratch=if flag=="--new-session"{Some(crate::worlds::TemporaryWorld::new()?)}else{None};
         let world=if let Some(scratch)=&scratch {scratch.launch()}else{let Some(world)=host.choose_title_world(backend)? else{return Ok(());};world};
+        let _loading=crate::world_loading::start();
         let _lease=if world.daw_only{None}else{Some(crate::workstation::project::lock_file(&world.world_dir.join(".world.lock"),"World")?)};
         let daw_only=world.daw_only;
         crate::base_system::layer_five::audio_workstation_system::enter_world(&mut host,world)?;

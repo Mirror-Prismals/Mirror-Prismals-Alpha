@@ -460,6 +460,7 @@ bool ProcessInstrument(Vst3Context& ctx, AudioUnitPlugin& plugin,
             tunedNotes = &mpeNotes;
         }
     AudioUnit unit = asUnit(plugin);
+    if(ctx.processModulation>=0) MusicDeviceMIDIEvent(unit,0xb0,1,ctx.processModulation,0);
     if (ctx.processPitchBend >= 0.) {
         const int bend=std::clamp(int(std::lround(ctx.processPitchBend*16384.)),0,16383);
         MusicDeviceMIDIEvent(unit,0xe0,bend&127,bend>>7,0);

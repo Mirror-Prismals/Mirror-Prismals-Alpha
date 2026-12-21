@@ -126,7 +126,7 @@ pub(crate) fn append(
         .ok_or("bottom controls required")?
         .iter()
         .filter(|c| !super::bottom_overlay::editor_button(c))
-        .filter(|c| !c["id"].as_str().is_some_and(|id| id.starts_with("Mute(") || id.starts_with("Fader(") || id.starts_with("SelectBus(") || id.starts_with("SelectTrack(")))
+        .filter(|c| !c["id"].as_str().is_some_and(|id| id.starts_with("SelectPluginTrack(") || id.starts_with("Mute(") || id.starts_with("Fader(") || id.starts_with("SelectBus(") || id.starts_with("SelectTrack(")))
         .collect();
     if controls.len() > CONTROLS {
         return Err("bottom control packet exceeds 13 authored instances".into());

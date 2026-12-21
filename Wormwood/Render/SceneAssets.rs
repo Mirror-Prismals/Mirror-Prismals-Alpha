@@ -7,7 +7,23 @@ pub(crate) const PLAYER_BYTES: usize = 16_777_224;
 pub(crate) const CLOUD_NOISE_OFFSET: usize = PLAYER_BYTES + WOODLAND.len();
 pub(crate) const CLOUD_FRAME_OFFSET: usize = (CLOUD_NOISE_OFFSET + CLOUD_NOISE.len() + 15) & !15;
 pub(crate) const FINISHES: &[u8; 5 * 128 * 128 * 4] = include_bytes!("../Procedures/Assets/Theatre/finishes.rgba");
-pub(crate) const SCREEN_OFFSET: usize = CLOUD_FRAME_OFFSET + 12 * 16;
+// The dynamic lamp follows the twelve cloud rows. All material storage
+// reads after this block are relative to the end of the allocation.
+pub(crate) const LAMP_OFFSET: usize = CLOUD_FRAME_OFFSET + 12 * 16;
+pub(crate) const SCREEN_OFFSET: usize = LAMP_OFFSET + crate::phone::flashlight::ROWS * 16;
+
+/// Both storage backends update the camera in one write. Off views only
+/// upload two zero header rows. The shader exits before reading old planes.
+pub(crate) fn camera_light_bytes(view:&serde_json::Value) -> Result<Vec<u8>,String> {
+    let clouds = crate::base_system::layer_four::cloud_system::read_frame(view)?;
+    let lamp = crate::phone::flashlight::read_frame(view)?;
+    let count = if lamp[0][3]>0. { lamp.len() } else { 2 };
+    let mut bytes = Vec::with_capacity((clouds.len()+count)*16);
+    for v in clouds.iter().chain(&lamp[..count]).flatten() {
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    Ok(bytes)
+}
 pub(crate) const SCREEN_WIDTH: usize = 512;
 pub(crate) const SCREEN_HEIGHT: usize = 288;
 pub(crate) const SCREEN_BYTES: usize = SCREEN_WIDTH * SCREEN_HEIGHT * 4;
@@ -152,7 +168,12 @@ mod tests {
             CLOUD_NOISE
         );
         assert_eq!(CLOUD_FRAME_OFFSET % 16, 0);
-        assert_eq!(SCREEN_OFFSET - CLOUD_FRAME_OFFSET, 192);
+        assert_eq!(LAMP_OFFSET - CLOUD_FRAME_OFFSET, 192);
+        assert_eq!((LAMP_OFFSET-8)/4,4603750); // pixels[] starts after width and height
+        assert_eq!(SCREEN_OFFSET-LAMP_OFFSET,219*16);
+        let off=camera_light_bytes(&serde_json::json!({})).unwrap();
+        assert_eq!(off.len(),192+32);
+        assert!(off[192..].iter().all(|v|*v==0));
         assert!(scene_bytes(&vec![0; PLAYER_BYTES + 1]).is_err());
     }
 }

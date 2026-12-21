@@ -86,15 +86,35 @@ pub(crate) fn benchmark_planet(view:&Value,surface:&Value,material:&[[f64;6]])->
     environment_geometry::planet(view,surface,Some(material))
 }
 
+fn loading_card(view: &Value) -> bool {
+    view["nightworld_loading"].as_f64().is_some_and(|t| t > 0.)
+}
+
+fn queued_game_view(host: &Host, view: &Value) -> bool {
+    !loading_card(view) && crate::platform_profile::CURRENT.scene_workers() && !cfg!(test)
+        && host.backend() == "WebGPU" && view["security_camera"] != true
+        && std::env::var("WORMWOOD_GAME_SCENE_SYNC").as_deref() != Ok("1")
+}
+
+// Only Pump removes completed jobs from the host's pending count between
+// ordinary views. Workers finishing during simulation can't open another
+// slot until then. Capture requests drain the queue themselves.
+fn queue_full(pending: usize, view: &Value) -> bool {
+    pending >= 2 && view["capture"] != true
+}
+
+pub(crate) fn will_skip_game_view(host: &Host, view: &Value) -> bool {
+    host.scene_preparation.as_ref().is_some_and(|w| queue_full(w.pending, view))
+        && queued_game_view(host, view)
+}
+
 pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Value, String> {
     match hook {
         "View" => {
-            let portal_loading=input["nightworld_loading"].as_f64().is_some_and(|t|t>0.);
-            if portal_loading {
+            if loading_card(input) {
                 if let Some(mut worker)=host.scene_preparation.take(){let result=worker.poll(host,true);host.scene_preparation=Some(worker);result?;}
             }
-            if !portal_loading && cfg!(target_os="macos") && !cfg!(test) && host.backend()=="WebGPU" && input["security_camera"]!=true
-                && std::env::var("WORMWOOD_GAME_SCENE_SYNC").as_deref()!=Ok("1") {
+            if queued_game_view(host, input) {
                 return submit_game_scene(host,input);
             }
             let scene = scene(host,input)?;
@@ -237,7 +257,9 @@ impl Prepared {
             // immutable accepted data and is joined for this exact camera View.
             let mut terrain_view=input.clone();
             terrain_view["detailed_vegetation"]=serde_json::json!(shader=="planet_surface" && !deep_cave && prepared.system_enabled("VegetationSystem"));
-            terrain_view["scene_sky_first"]=serde_json::json!(!(input["phone"]["equipped"]==true && input["phone"]["flashlight_on"]==true));
+            // The shader lights surfaces in place. Keep the normal sky-first
+            // batch even with the phone on, avoiding a full terrain copy.
+            terrain_view["scene_sky_first"]=serde_json::json!(true);
             let terrain_job=if shader=="planet_surface" && terrain_worker::enabled(){
                 let recycle=SCENE_BUFFER.with(|buffer|std::mem::take(&mut *buffer.borrow_mut()));
                 Some(terrain_worker::begin(terrain_view,procedural.as_ref().clone(),material.clone(),prepared.canopy.clone(),recycle)?)
@@ -269,11 +291,10 @@ impl Prepared {
                 }
                 _ => projection::project(&vertices, input),
             };
-            let sky_first=shader=="planet_surface" && !(input["phone"]["equipped"]==true && input["phone"]["flashlight_on"]==true);
             let mut triangles=if terrain_job.is_some(){EXTRA_SCENE_BUFFER.with(|buffer|std::mem::take(&mut *buffer.borrow_mut()))}else{SCENE_BUFFER.with(|buffer|std::mem::take(&mut *buffer.borrow_mut()))};
             triangles.clear();
             triangles.reserve(if terrain_job.is_some(){4096}else if shader=="planet_surface" {crate::scene_limits::MAX_SCENE_TRIANGLES} else {terrain_batch.len()});
-            if sky_first && terrain_job.is_none(){triangles.extend(lighting.sky(input));}
+            if shader=="planet_surface" && terrain_job.is_none(){triangles.extend(lighting.sky(input));}
             triangles.extend(terrain_batch);
             let mut material_view=input.clone();
             if shader == "planet_surface" && prepared.system_enabled("TheatreSystem") {
@@ -512,16 +533,13 @@ impl Prepared {
             }
             if shader == "planet_surface" {
                 if prepared.system_enabled("PhoneRenderSystem") {
-                    crate::phone::flashlight::illuminate(&mut triangles,input,
+                    crate::phone::flashlight::prepare(&mut material_view,triangles.len(),
                         prepared.geometry.as_deref().map(|s|s as &dyn crate::audio::geometry::Geometry))?;
                 }
                 triangles.extend(prepared.phone.clone());
                 if prepared.system_enabled("AudioRayVisualizerSystem") {
                     triangles.extend(prepared.rays.clone());
                 }
-                // Sky-first remains production: opaque-first was pixel-exact
-                // but slower on the measured Metal renderer (see benchmark evidence).
-                if !sky_first {let mut sky=lighting.sky(input);sky.append(&mut triangles);triangles=sky;}
             }
             if shader=="planet_surface" {
                 if let Some(site)=&prepared.nightworld {
@@ -683,7 +701,7 @@ fn submit_game_scene(host:&mut Host,input:&Value)->Result<Value,String>{
   // Present only at Pump. Polling here as well could upload two scenes
   // in one game iteration and none in the next, creating avoidable spikes.
   if input["capture"]==true{worker.poll(host,true)?;}
-  if worker.pending>=2{worker.skipped+=1;return Ok(Value::Null);}
+  if queue_full(worker.pending, input){worker.skipped+=1;return Ok(Value::Null);}
   let mut prepared=prepare(host,input)?;
   // Return the previously presented allocation to the builder, rather than
   // allocate/free/copy a full terrain triangle batch every frame.
@@ -708,14 +726,21 @@ fn poll_game_scene(host:&mut Host,entity:Option<u64>)->Result<(),String>{
 
 #[cfg(test)]mod scene_pipeline_tests {
  use super::*;
+ #[test]fn only_ordinary_views_can_be_dropped_at_capacity(){
+  let normal=serde_json::json!({"capture":false});
+  assert!(!queue_full(0,&normal));
+  assert!(!queue_full(1,&normal));
+  assert!(queue_full(2,&normal));
+  assert!(!queue_full(2,&serde_json::json!({"capture":true})));
+ }
  #[test]fn nightworld_scene_and_loading_card_use_complete_scene_pipeline(){
-  let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+  let root=crate::theatre::nightworld::test_assets();
   for elevation in [-92.,-40.,60.] {
    let mut p=snapshot(0.);let c=crate::terrain::nightworld::shaft();
-   let entity=crate::base_entity::Entity::from_spec(1,&serde_json::json!({"kind":"visual","shader":"planet_surface","vertices":[[-1.,-1.,0.,1.,1.,1.],[1.,-1.,0.,1.,1.,1.],[0.,1.,0.,1.,1.,1.]],"procedural":{"edits":[],"debris":[],"underground":serde_json::from_str::<Value>(include_str!("../../Procedures/caves.json")).unwrap()}})).unwrap();
+   let entity=crate::base_entity::Entity::from_spec(1,&serde_json::json!({"kind":"visual","shader":"planet_surface","vertices":[[-1.,-1.,0.,1.,1.,1.],[1.,-1.,0.,1.,1.,1.],[0.,1.,0.,1.,1.,1.]],"procedural":{"edits":[],"debris":[],"underground":serde_json::from_str::<Value>(include_str!("../../Terrain/Fixtures/caves.json")).unwrap()}})).unwrap();
    p.entities.insert(1,std::sync::Arc::new(entity));
    p.view=serde_json::json!({"entity":1,"position":crate::terrain::nightworld::world([c[0],elevation,c[2]]),"forward":[0.,0.,-1.],"up":[0.,-1.,0.],"right":[-1.,0.,0.],"yaw":0.,"pitch":0.,"aspect":1.6,"day_night":{"fraction":0.5}});
-   p.nightworld=Some(std::sync::Arc::new(crate::theatre::nightworld::Site::load(root).unwrap()));
+   p.nightworld=Some(std::sync::Arc::new(crate::theatre::nightworld::Site::load(&root).unwrap()));
    let scene=p.build().unwrap();assert!(scene.triangles.len()>100);crate::scene_limits::validate(&scene.triangles,false).unwrap();assert!(scene.vegetation.is_none());
   }
   let mut p=snapshot(0.);p.view["nightworld_loading"]=serde_json::json!(0.4);
@@ -798,6 +823,7 @@ fn nightworld_loading(view:&Value)->Vec<[f32;24]>{
 /// It deliberately excludes input, audio-device ownership and a traversal claim.
 pub(crate) fn nightworld_review_scene(root:&std::path::Path,view:Value)->Result<Scene,String>{
  let caves:Value=serde_json::from_slice(&std::fs::read(root.join("Procedures/caves.json")).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+ let caves=crate::modding::patch_document(root,"Procedures/caves.json",caves)?;
  let entity=crate::base_entity::Entity::from_spec(1,&serde_json::json!({"kind":"visual","shader":"planet_surface","vertices":[[-1.,-1.,0.,1.,1.,1.],[1.,-1.,0.,1.,1.,1.],[0.,1.,0.,1.,1.,1.]],"procedural":{"edits":[],"debris":[],"underground":caves}}))?;
  Prepared{view,entities:std::collections::HashMap::from([(1,std::sync::Arc::new(entity))]),enabled:Default::default(),plants:None,canopy:None,venue:None,nightworld:Some(std::sync::Arc::new(crate::theatre::nightworld::Site::load(root)?)),monitor:false,phone:Vec::new(),rays:Vec::new(),geometry:None,security:None,reflections:false,recycle:None}.build()
 }
@@ -805,6 +831,7 @@ pub(crate) fn nightworld_review_scene(root:&std::path::Path,view:Value)->Result<
 /// Finite review of the same terrain, forest and regional venue composition.
 pub(crate) fn regional_review_scene(root:&std::path::Path,view:Value)->Result<Scene,String>{
  let caves:Value=serde_json::from_slice(&std::fs::read(root.join("Procedures/caves.json")).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+ let caves=crate::modding::patch_document(root,"Procedures/caves.json",caves)?;
  let entity=crate::base_entity::Entity::from_spec(1,&serde_json::json!({"kind":"visual","shader":"planet_surface","vertices":[[-1.,-1.,0.,1.,1.,1.],[1.,-1.,0.,1.,1.,1.],[0.,1.,0.,1.,1.,1.]],"procedural":{"edits":[],"debris":[],"underground":caves}}))?;
  let state=crate::base_system::layer_two::theatre_system::State::default();
  let venue=crate::base_system::layer_two::theatre_system::mesh(&state,&view)?;

@@ -225,13 +225,18 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                     r.age += delta;
                 }
                 s.ripples.retain(|r| r.age <= 4.5);
-                let ripples: Vec<_> = s
-                    .ripples
-                    .iter()
-                    .map(|r| json!({"position":r.position,"age":r.age,"strength":r.strength}))
-                    .collect();
-                let render=host.invoke("WaterRenderSystem.Update",json!({"position":input["position"],"forward":input["forward"],"view":input["view"],"time":s.time,"ripples":ripples}))?;
-                s.view = json!({"instances":render["instances"],"active":true,"continuous_animation":true,"coverage_needed":parcels["coverage_needed"]==true||gates["coverage_needed"]==true,"coverage_points":{"parcels":parcels["coverage_points"],"gates":gates["coverage_points"]},"parcel_count":parcels["parcel_count"],"conserved":parcels["conserved"],"whitewater":parcels["whitewater"],"gates":gates,"consumed_dt":delta.min(0.05),"time":s.time});
+                // Preserve the last published entity handles for Frame and
+                // pause. The next accepted camera samples the current state
+                // once, including ripples aged during skipped presentations.
+                let instances = if input["defer_mesh"] == true {
+                    s.view["instances"].take()
+                } else {
+                    let ripples: Vec<_> = s.ripples.iter()
+                        .map(|r| json!({"position":r.position,"age":r.age,"strength":r.strength}))
+                        .collect();
+                    host.invoke("WaterRenderSystem.Update",json!({"position":input["position"],"forward":input["forward"],"view":input["view"],"time":s.time,"ripples":ripples}))?["instances"].take()
+                };
+                s.view = json!({"instances":instances,"active":true,"continuous_animation":true,"coverage_needed":parcels["coverage_needed"]==true||gates["coverage_needed"]==true,"coverage_points":{"parcels":parcels["coverage_points"],"gates":gates["coverage_points"]},"parcel_count":parcels["parcel_count"],"conserved":parcels["conserved"],"whitewater":parcels["whitewater"],"gates":gates,"consumed_dt":delta.min(0.05),"time":s.time});
                 Ok(s.view.clone())
             }
             "Frame" => {

@@ -78,19 +78,16 @@ pub(crate) struct Label {
 pub(crate) const MARGIN_PX: f64 = 9.6;
 // Cardinal Vst3BrowserSystem.cpp:2072 and componentLabel:1392-1394.
 // This is the supported component subset, not the full file/plugin library.
-pub(crate) const LABELS: [Label; 12] = [
+pub(crate) const LABELS: [Label; 9] = [
     Label { text: "DAW COMPONENTS", font_size_px: 14.4, baseline_px: [0.,14.4], action: None },
-    Label { text: "Audio Track", font_size_px: 16.8, baseline_px: [0.,55.2], action: Some(Action::NewTrack("audio")) },
-    Label { text: "Midi Track", font_size_px: 16.8, baseline_px: [0.,98.4], action: Some(Action::NewTrack("midi")) },
+    Label { text: "Audio Lane", font_size_px: 16.8, baseline_px: [0.,55.2], action: Some(Action::NewTrack("audio")) },
+    Label { text: "MIDI Lane", font_size_px: 16.8, baseline_px: [0.,98.4], action: Some(Action::NewTrack("midi")) },
     Label { text: "CC Track", font_size_px: 16.8, baseline_px: [0.,141.6], action: Some(Action::NewTrack("cc")) },
-    Label { text: "3D CC Track", font_size_px: 16.8, baseline_px: [0.,184.8], action: Some(Action::NewTrack("cc3d")) },
-    Label { text: "Comp Lane", font_size_px: 16.8, baseline_px: [0.,228.], action: Some(Action::NewTrack("comp")) },
-    Label { text: "Matrix Bus", font_size_px: 16.8, baseline_px: [0.,271.2], action: Some(Action::NewTrack("matrix")) },
-    Label { text: "Mix Bus", font_size_px: 16.8, baseline_px: [0.,314.4], action: Some(Action::NewTrack("mix")) },
-    Label { text: "Channel Bus", font_size_px: 16.8, baseline_px: [0.,357.6], action: Some(Action::NewTrack("channel")) },
-    Label { text: "Varispeed Track", font_size_px: 16.8, baseline_px: [0.,400.8], action: Some(Action::NewTrack("varispeed")) },
-    Label { text: "Mida Track", font_size_px: 16.8, baseline_px: [0.,444.], action: Some(Action::NewTrack("mida")) },
-    Label { text: "Meter Track", font_size_px: 16.8, baseline_px: [0.,487.2], action: Some(Action::NewTrack("meter")) },
+    Label { text: "Comp Lane", font_size_px: 16.8, baseline_px: [0.,184.8], action: Some(Action::NewTrack("comp")) },
+    Label { text: "Matrix Bus", font_size_px: 16.8, baseline_px: [0.,228.], action: Some(Action::NewTrack("matrix")) },
+    Label { text: "Mix Bus", font_size_px: 16.8, baseline_px: [0.,271.2], action: Some(Action::NewTrack("mix")) },
+    Label { text: "Channel Bus", font_size_px: 16.8, baseline_px: [0.,314.4], action: Some(Action::NewTrack("channel")) },
+    Label { text: "Meter Track", font_size_px: 16.8, baseline_px: [0.,357.6], action: Some(Action::NewTrack("meter")) },
 ];
 
 pub(crate) fn component_name(kind:&str)->Option<&'static str>{
@@ -259,7 +256,7 @@ mod tests {
 
     #[test]
     fn cardinal_component_rows_exclude_clip_commands() {
-        assert_eq!(LABELS.map(|l|l.text), ["DAW COMPONENTS","Audio Track","Midi Track","CC Track","3D CC Track","Comp Lane","Matrix Bus","Mix Bus","Channel Bus","Varispeed Track","Mida Track","Meter Track"]);
+        assert_eq!(LABELS.map(|l|l.text), ["DAW COMPONENTS","Audio Lane","MIDI Lane","CC Track","Comp Lane","Matrix Bus","Mix Bus","Channel Bus","Meter Track"]);
         assert!(LABELS[0].action.is_none());
         assert_eq!(LABELS[2].baseline_px[1]-LABELS[1].baseline_px[1],43.2);
     }
@@ -378,7 +375,7 @@ mod tests {
 #[cfg(test)]mod ghost_tests {
  use super::*;use crate::workstation::piano_roll::{Input,Rect};
  #[test]fn ghost_tracks_pointer_and_disappears_when_actionable_drag_ends(){
-  for (kind,text) in [("audio","Audio Track"),("midi","Midi Track"),("cc","CC Track")]{
+  for (kind,text) in [("audio","Audio Lane"),("midi","MIDI Lane"),("cc","CC Track")]{
    let mut s=Selection::default();let rect=Rect{left:0.,top:0.,width:500.,height:400.};let mut i=Input{pointer:Some([12.5,30.25]),left:true,..Default::default()};
    assert!(s.ghost(i.pointer).is_null());s.update(&i,Some(Action::NewTrack(kind)),None,0,rect,false);
    assert_eq!(s.ghost(i.pointer),serde_json::json!({"text":text,"position":[24.5,38.25],"preview":kind}));

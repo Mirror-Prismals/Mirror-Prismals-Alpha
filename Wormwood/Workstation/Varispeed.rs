@@ -1,9 +1,13 @@
 //! Song-position automation for tape-style speed and pitch. BPM stays untouched.
 use super::{document::State, render_clock::Clock, track_io::CcLane};
 
+// Existing sessions keep their curves but cannot change transport speed.
+pub(crate) const ENABLED: bool = false;
+
 /// Logarithmic scale: bottom 0.25x, centre 1x, top 4x.
 /// Gaps are neutral. Document order resolves overlapping transport curves.
 pub(super) fn rates(state:&State,clock:&Clock,rate:u32)->Vec<f64>{
+    if !ENABLED {return Vec::new();}
     let tracks:Vec<_>=state.track_order.iter().map(|id|&state.tracks[id])
         .filter(|t|t.cc_lane==CcLane::Varispeed)
         .map(|track|(track.cc_mod,state.clip_order.iter().map(|id|&state.clips[id]).filter(|c|c.track==track.id).collect::<Vec<_>>())).collect();

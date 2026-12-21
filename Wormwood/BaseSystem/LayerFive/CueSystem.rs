@@ -3,11 +3,7 @@ use crate::host::Host;
 use serde_json::{Value, json};
 
 pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
-    let audio_system = if cfg!(target_os = "ios") {
-        "IOSAudioConnectionSystem"
-    } else {
-        "JackConnectionSystem"
-    };
+    let audio_system = crate::platform_profile::CURRENT.audio_connection();
     let cue = host.invoke("AudicleSystem.Create", Value::Null)?;
     let mut entity = None;
     let mut sound = None;
@@ -226,4 +222,4 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
     result
 }
 
-fn audio_system()->&'static str {if cfg!(target_os="ios"){"IOSAudioConnectionSystem"}else{"JackConnectionSystem"}}
+fn audio_system()->&'static str {crate::platform_profile::CURRENT.audio_connection()}

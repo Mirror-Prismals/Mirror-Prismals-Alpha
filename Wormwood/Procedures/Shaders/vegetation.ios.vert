@@ -18,10 +18,12 @@ out vec4 material;
 flat out float barkRidges;
 out vec4 shadowPosition;
 flat out float materialKind;
+out vec4 lampClip;
 void main(){
  worldPosition=position;surfaceNormal=normal;leafUV=uv;baseColor=color;
  material=properties;materialKind=properties.x;barkRidges=ridgeScale;
  gl_Position=viewProjection*vec4(position,1.0);
+ lampClip=vec4(gl_Position.xyw,0.0);
  gl_Position.z=2.0*gl_Position.z-gl_Position.w;
  shadowPosition=sunViewProjection*vec4(position,1.0);
 }

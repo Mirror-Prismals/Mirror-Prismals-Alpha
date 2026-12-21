@@ -18,6 +18,12 @@ colors and other non-ruby artwork retain their existing appearance. July omits
 gem_color so its original colors pass through unchanged. No theme recalculates
 lighting, reflection or refraction during interaction.
 
+Settings > Themes offers Edison 2D and Edison 3D for plug-in sockets.
+July ships with edison_style set to "2d". Other presets and older theme
+files without the field keep the modeled "3d" look. The selector previews
+the choice, Apply remembers it per theme, and Theme Studio includes it in
+saved copies. The two looks share the same socket positions and controls.
+
 Settings > Workspace > Theme cycles the monthly themes and original Cardinal
 presets. Apply changes the appearance and saves the selection. Cancel leaves the
 selection unchanged. July is first. There is no automatic calendar switching.

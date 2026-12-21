@@ -1,42 +1,34 @@
 //! Control/worker-side streaming export, never an audio callback operation.
 //!
-//! Four mono IEEE-float WAV files preserve raw L/S/FF/R samples, including
-//! headroom. Each 58-byte little-endian header contains RIFF/WAVE, an 18-byte
-//! WAVEFORMATEX `fmt ` chunk (format 3, cbSize 0), `fact` frame count, and `data`.
+//! A bundle owns mono matrix stems, a stereo mix or stereo lane stems.
+//! Float WAV preserves headroom, integer PCM saturates at full scale.
 //! The complete length is checked before creating a new destination directory.
 //! Files are staged there, synced, then published using non-replacing hard links.
 //! A successful finish owns the output permanently; abort/Drop only clean up an
 //! unfinished bundle. File identity checks preserve externally replaced entries.
-use std::fs::{self, File, Metadata, OpenOptions};
-use std::io::{Write,Seek,SeekFrom};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
 const HEADER_BYTES: u64 = 58;
 const BLOCK_FRAMES: usize = 4096;
 
-#[cfg(unix)]
-type Identity = (u64, u64);
-#[cfg(not(unix))]
-type Identity = ();
-
-#[cfg(unix)]
-fn identity(metadata: &Metadata) -> Identity {
-    use std::os::unix::fs::MetadataExt;
-    (metadata.dev(), metadata.ino())
-}
-#[cfg(not(unix))]
-fn identity(_: &Metadata) -> Identity {}
+use crate::platform_runtime::export_identity::{Identity, SUPPORTED, file_identity, path_identity};
 
 #[derive(Debug)]
 pub(super) struct Bundle {
     stereo: bool,
+    depth: u16,
+    dither: bool,
+    random: Vec<u64>,
+    sample_rate: u32,
     destination: PathBuf,
     directory_identity: Identity,
     directory_owned: bool,
-    partial: [PathBuf; 4],
-    paths: [PathBuf; 4],
-    files: [Option<File>; 4],
-    published: [bool; 4],
+    partial: Vec<PathBuf>,
+    paths: Vec<PathBuf>,
+    files: Vec<Option<File>>,
+    published: Vec<bool>,
     variable_length: bool,
     total_frames: u64,
     written_frames: u64,
@@ -44,7 +36,7 @@ pub(super) struct Bundle {
     finished: bool,
 }
 
-fn validate_names(names: &[String; 4]) -> Result<(), String> {
+fn validate_names(names: &[String]) -> Result<(), String> {
     for (index, name) in names.iter().enumerate() {
         if name.is_empty()
             || name.len() > 200
@@ -69,41 +61,68 @@ fn validate_names(names: &[String; 4]) -> Result<(), String> {
     Ok(())
 }
 
-fn header(sample_rate: u32, total_frames: u64) -> Result<[u8; 58], String> {
+fn header_for(sample_rate: u32, frames: u64, channels: u16, depth: u16) -> Result<Vec<u8>, String> {
     if !(8000..=192000).contains(&sample_rate) {
         return Err("export sample rate must be within 8000..192000 Hz".into());
     }
-    if total_frames == 0 {
+    if frames == 0 {
         return Err("export must contain at least one frame".into());
     }
-    let data_bytes = total_frames
-        .checked_mul(4)
-        .ok_or("WAV data size overflow")?;
-    let riff_bytes = data_bytes
-        .checked_add(HEADER_BYTES - 8)
+    let float = depth == 32;
+    let header_size = if float { HEADER_BYTES } else { 44 };
+    let alignment = channels * (depth / 8);
+    let size = frames
+        .checked_mul(u64::from(alignment))
         .filter(|n| *n <= u32::MAX as u64)
-        .ok_or("export exceeds the RIFF32 WAV size limit")?;
-    let frame_count = u32::try_from(total_frames).map_err(|_| "WAV fact count overflow")?;
-    let byte_rate = sample_rate.checked_mul(4).ok_or("WAV byte rate overflow")?;
-    let mut result = [0; 58];
-    result[0..4].copy_from_slice(b"RIFF");
-    result[4..8].copy_from_slice(&(riff_bytes as u32).to_le_bytes());
-    result[8..12].copy_from_slice(b"WAVE");
-    result[12..16].copy_from_slice(b"fmt ");
-    result[16..20].copy_from_slice(&18u32.to_le_bytes());
-    result[20..22].copy_from_slice(&3u16.to_le_bytes());
-    result[22..24].copy_from_slice(&1u16.to_le_bytes());
-    result[24..28].copy_from_slice(&sample_rate.to_le_bytes());
-    result[28..32].copy_from_slice(&byte_rate.to_le_bytes());
-    result[32..34].copy_from_slice(&4u16.to_le_bytes());
-    result[34..36].copy_from_slice(&32u16.to_le_bytes());
-    // Bytes 36..38 are WAVEFORMATEX.cbSize = 0.
-    result[38..42].copy_from_slice(b"fact");
-    result[42..46].copy_from_slice(&4u32.to_le_bytes());
-    result[46..50].copy_from_slice(&frame_count.to_le_bytes());
-    result[50..54].copy_from_slice(b"data");
-    result[54..58].copy_from_slice(&(data_bytes as u32).to_le_bytes());
-    Ok(result)
+        .ok_or("WAV data size overflow")?;
+    // PCM24 mono with an odd number of frames needs a pad byte. The data
+    // chunk size excludes this byte but the outer RIFF length includes it.
+    let riff = u32::try_from(size + (size & 1) + header_size - 8)
+        .map_err(|_| "export exceeds the RIFF32 WAV size limit")?;
+    let mut h = Vec::with_capacity(header_size as usize);
+    h.extend(b"RIFF");
+    h.extend(riff.to_le_bytes());
+    h.extend(b"WAVEfmt ");
+    h.extend(if float { 18u32 } else { 16u32 }.to_le_bytes());
+    h.extend(if float { 3u16 } else { 1u16 }.to_le_bytes());
+    h.extend(channels.to_le_bytes());
+    h.extend(sample_rate.to_le_bytes());
+    h.extend((sample_rate * u32::from(alignment)).to_le_bytes());
+    h.extend(alignment.to_le_bytes());
+    h.extend(depth.to_le_bytes());
+    if float {
+        h.extend(b"\0\0fact");
+        h.extend(4u32.to_le_bytes());
+        h.extend((frames as u32).to_le_bytes());
+    }
+    h.extend(b"data");
+    h.extend((size as u32).to_le_bytes());
+    Ok(h)
+}
+
+// Persistent per-file streams make triangular dither independent of block
+// boundaries. Use distinct draws on each channel and never dither float.
+fn uniform(state: &mut u64) -> f64 {
+    *state ^= *state >> 12;
+    *state ^= *state << 25;
+    *state ^= *state >> 27;
+    (state.wrapping_mul(0x2545f4914f6cdd1d) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+fn encode(sample: f32, depth: u16, dither: bool, rng: &mut u64) -> [u8; 4] {
+    if depth == 32 {
+        return sample.to_le_bytes();
+    }
+    let scale = (1u32 << (depth - 1)) as f64;
+    let noise = if dither {
+        uniform(rng) - uniform(rng)
+    } else {
+        0.
+    };
+    ((f64::from(sample) * scale + noise)
+        .round()
+        .clamp(-scale, scale - 1.) as i32)
+        .to_le_bytes()
 }
 
 impl Bundle {
@@ -113,24 +132,38 @@ impl Bundle {
         sample_rate: u32,
         total_frames: u64,
     ) -> Result<Self, String> {
-        Self::create_mode(destination,names,sample_rate,total_frames,false)
+        Self::create_mode(
+            destination,
+            names,
+            sample_rate,
+            total_frames,
+            false,
+            32,
+            false,
+        )
     }
-    pub(super) fn create_mode(destination:&Path,names:&[String;4],sample_rate:u32,total_frames:u64,stereo:bool)->Result<Self,String> {
+    pub(super) fn create_mode(
+        destination: &Path,
+        names: &[String],
+        sample_rate: u32,
+        total_frames: u64,
+        stereo: bool,
+        depth: u16,
+        dither: bool,
+    ) -> Result<Self, String> {
         // Other platforms must supply equally reliable file identities before
         // enabling cleanup. Refuse before mutation instead of deleting by name.
-        if !cfg!(unix) {
+        if !SUPPORTED {
             return Err("safe export file ownership is not implemented on this platform".into());
         }
         validate_names(names)?;
-        let mut header = header(sample_rate, total_frames)?;
-        if stereo {
-            let bytes=total_frames.checked_mul(8).filter(|n|*n<=u32::MAX as u64-50).ok_or("Stereo WAV exceeds RIFF32 limit")? as u32;
-            header[4..8].copy_from_slice(&(bytes+50).to_le_bytes());
-            header[22..24].copy_from_slice(&2u16.to_le_bytes());
-            header[28..32].copy_from_slice(&(sample_rate*8).to_le_bytes());
-            header[32..34].copy_from_slice(&8u16.to_le_bytes());
-            header[54..58].copy_from_slice(&bytes.to_le_bytes());
+        if !matches!(depth, 16 | 24 | 32) || (dither && depth == 32) {
+            return Err("Select 16 or 24 bit PCM with optional dither, or 32 bit float".into());
         }
+        if !(1..=64).contains(&names.len()) || (!stereo && names.len() != 4) {
+            return Err("Invalid number of WAV outputs".into());
+        }
+        let header = header_for(sample_rate, total_frames, if stereo { 2 } else { 1 }, depth)?;
         if !matches!(
             destination.components().next_back(),
             Some(Component::Normal(_))
@@ -167,22 +200,32 @@ impl Bundle {
         }
         let mut bundle = Self {
             stereo,
-            directory_identity: identity(&directory_metadata),
+            depth,
+            dither,
+            sample_rate,
+            random: (1..=names.len())
+                .map(|i| (i as u64).wrapping_mul(0x9e3779b97f4a7c15))
+                .collect(),
+            directory_identity: path_identity(&destination)?,
             directory_owned: true,
-            partial: std::array::from_fn(|i| {
-                destination.join(format!(".{}.wav.partial", names[i]))
-            }),
-            paths: std::array::from_fn(|i| destination.join(format!("{}.wav", names[i]))),
+            partial: names
+                .iter()
+                .map(|name| destination.join(format!(".{name}.wav.partial")))
+                .collect(),
+            paths: names
+                .iter()
+                .map(|name| destination.join(format!("{name}.wav")))
+                .collect(),
             destination,
-            files: std::array::from_fn(|_| None),
-            published: [false; 4],
-            variable_length:false,
+            files: (0..names.len()).map(|_| None).collect(),
+            published: vec![false; names.len()],
+            variable_length: false,
             total_frames,
             written_frames: 0,
             active: true,
             finished: false,
         };
-        for index in 0..if stereo {1}else{4} {
+        for index in 0..names.len() {
             if let Err(error) = bundle.check_directory() {
                 return Err(bundle.fail(error));
             }
@@ -203,41 +246,72 @@ impl Bundle {
         Ok(bundle)
     }
 
-    pub(super) fn variable_length(&mut self){
-        self.variable_length=true;
-        self.total_frames=(u32::MAX as u64-50)/if self.stereo{8}else{4};
+    pub(super) fn variable_length(&mut self) {
+        self.variable_length = true;
+        self.total_frames = (u32::MAX as u64 - 51) / self.bytes_per_frame();
     }
-    pub(super) fn written_frames(&self)->u64{self.written_frames}
+    pub(super) fn written_frames(&self) -> u64 {
+        self.written_frames
+    }
+    fn bytes_per_frame(&self) -> u64 {
+        u64::from(self.depth / 8) * if self.stereo { 2 } else { 1 }
+    }
     pub(super) fn write(&mut self, frames: &[[f32; 4]]) -> Result<(), String> {
+        if frames.iter().flatten().any(|s| !s.is_finite()) {
+            return Err(self.fail("export samples must all be finite".into()));
+        }
+        self.write_block(frames.len(), |bus, i, ch| frames[i][bus + ch])
+    }
+    pub(super) fn write_lanes(&mut self, lanes: &[Vec<[f32; 2]>]) -> Result<(), String> {
+        let frames = lanes.first().map_or(0, Vec::len);
+        if !self.stereo
+            || lanes.len() != self.files.len()
+            || lanes.iter().any(|pcm| pcm.len() != frames)
+        {
+            return Err(self.fail("Lane stem block shape mismatch".into()));
+        }
+        self.write_block(frames, |bus, i, ch| lanes[bus][i][ch])
+    }
+    fn write_block(
+        &mut self,
+        frames: usize,
+        sample: impl Fn(usize, usize, usize) -> f32,
+    ) -> Result<(), String> {
         if !self.active {
             return Err("export bundle is no longer writable".into());
         }
-        if frames.len() > BLOCK_FRAMES {
+        if frames > BLOCK_FRAMES {
             return Err(self.fail("export write exceeds 4096 frames".into()));
         }
-        let next = self.written_frames.checked_add(frames.len() as u64);
+        let next = self.written_frames.checked_add(frames as u64);
         if next.is_none_or(|n| n > self.total_frames) {
             return Err(self.fail("export write exceeds declared frame count".into()));
-        }
-        if frames.iter().flatten().any(|sample| !sample.is_finite()) {
-            return Err(self.fail("export samples must all be finite".into()));
         }
         if let Err(error) = self.check_directory() {
             return Err(self.fail(error));
         }
+        let channels = if self.stereo { 2 } else { 1 };
+        let stride = usize::from(self.depth / 8);
         let mut bytes = [0u8; BLOCK_FRAMES * 8];
-        for bus in 0..if self.stereo {1}else{4} {
+        for bus in 0..self.files.len() {
             if let Err(error) = self.check_file(bus, &self.partial[bus]) {
                 return Err(self.fail(error));
             }
-            for (index, frame) in frames.iter().enumerate() {
-                let channels=if self.stereo {2}else{1};
-                for ch in 0..channels {let at=(index*channels+ch)*4;bytes[at..at+4].copy_from_slice(&frame[if self.stereo{ch}else{bus}].to_le_bytes());}
+            for i in 0..frames {
+                for ch in 0..channels {
+                    let s = sample(bus, i, ch);
+                    if !s.is_finite() {
+                        return Err(self.fail("export samples must all be finite".into()));
+                    }
+                    let at = (i * channels + ch) * stride;
+                    let word = encode(s, self.depth, self.dither, &mut self.random[bus]);
+                    bytes[at..at + stride].copy_from_slice(&word[..stride]);
+                }
             }
             if let Err(error) = self.files[bus]
                 .as_mut()
                 .unwrap()
-                .write_all(&bytes[..frames.len() * if self.stereo{8}else{4}])
+                .write_all(&bytes[..frames * channels * stride])
             {
                 return Err(self.fail(format!("write export bus {bus}: {error}")));
             }
@@ -246,7 +320,7 @@ impl Bundle {
         Ok(())
     }
 
-    pub(super) fn finish(&mut self) -> Result<[PathBuf; 4], String> {
+    pub(super) fn finish(&mut self) -> Result<Vec<PathBuf>, String> {
         if !self.active {
             return Err("export bundle is no longer active".into());
         }
@@ -256,20 +330,28 @@ impl Bundle {
         let result = (|| {
             self.check_directory()?;
             if self.variable_length {
-                self.total_frames=self.written_frames;
-                let bytes=self.total_frames*if self.stereo{8}else{4};
-                for bus in 0..if self.stereo{1}else{4}{
-                    self.check_file(bus,&self.partial[bus])?;
-                    let file=self.files[bus].as_mut().unwrap();
-                    for (offset,value) in [(4,bytes+50),(46,self.total_frames),(54,bytes)] {
-                        file.seek(SeekFrom::Start(offset)).and_then(|_|file.write_all(&(value as u32).to_le_bytes())).map_err(|e|format!("finalize varispeed WAV: {e}"))?;
-                    }
-                }
+                self.total_frames = self.written_frames;
             }
+            let header = header_for(
+                self.sample_rate,
+                self.total_frames,
+                if self.stereo { 2 } else { 1 },
+                self.depth,
+            )?;
+            let data = self.total_frames * self.bytes_per_frame();
+            let expected = header.len() as u64 + data + (data & 1);
             // Sync every complete stem before any final filename becomes visible.
-            for bus in 0..if self.stereo {1}else{4} {
+            for bus in 0..self.files.len() {
                 self.check_file(bus, &self.partial[bus])?;
                 let file = self.files[bus].as_mut().unwrap();
+                if data & 1 != 0 {
+                    file.write_all(&[0]).map_err(|e| e.to_string())?;
+                }
+                if self.variable_length {
+                    file.seek(SeekFrom::Start(0))
+                        .and_then(|_| file.write_all(&header))
+                        .map_err(|e| format!("finalize varispeed WAV: {e}"))?;
+                }
                 file.flush()
                     .and_then(|_| file.sync_all())
                     .map_err(|e| format!("flush/sync export bus {bus}: {e}"))?;
@@ -277,13 +359,13 @@ impl Bundle {
                     .metadata()
                     .map_err(|e| format!("inspect completed bus {bus}: {e}"))?
                     .len();
-                if size != HEADER_BYTES + self.total_frames * if self.stereo{8}else{4} {
+                if size != expected {
                     return Err(format!(
                         "export bus {bus} length changed before publication"
                     ));
                 }
             }
-            for bus in 0..if self.stereo {1}else{4} {
+            for bus in 0..self.files.len() {
                 self.check_directory()?;
                 self.check_file(bus, &self.partial[bus])?;
                 fs::hard_link(&self.partial[bus], &self.paths[bus]).map_err(|e| {
@@ -296,7 +378,7 @@ impl Bundle {
                 self.check_file(bus, &self.paths[bus])?;
             }
             self.sync_directory()?;
-            for bus in 0..if self.stereo {1}else{4} {
+            for bus in 0..self.files.len() {
                 self.check_directory()?;
                 self.remove_owned_file(bus, &self.partial[bus])?;
             }
@@ -308,7 +390,7 @@ impl Bundle {
         }
         self.finished = true;
         self.active = false;
-        self.files = std::array::from_fn(|_| None);
+        self.files.clear();
         Ok(self.paths.clone())
     }
 
@@ -335,7 +417,7 @@ impl Bundle {
                 self.destination.display()
             )
         })?;
-        if !metadata.is_dir() || identity(&metadata) != self.directory_identity {
+        if !metadata.is_dir() || path_identity(&self.destination)? != self.directory_identity {
             return Err(format!(
                 "export directory identity changed; retained {}",
                 self.destination.display()
@@ -347,12 +429,10 @@ impl Bundle {
     fn check_file(&self, bus: usize, path: &Path) -> Result<(), String> {
         let owned = self.files[bus]
             .as_ref()
-            .ok_or("export file ownership missing")?
-            .metadata()
-            .map_err(|e| format!("inspect open export bus {bus}: {e}"))?;
+            .ok_or("export file ownership missing")?;
         let found = fs::symlink_metadata(path)
             .map_err(|e| format!("inspect export file {}: {e}", path.display()))?;
-        if !found.is_file() || identity(&found) != identity(&owned) {
+        if !found.is_file() || path_identity(path)? != file_identity(owned)? {
             return Err(format!(
                 "export file identity changed; retained {}",
                 path.display()
@@ -374,20 +454,15 @@ impl Bundle {
 
     fn sync_directory(&self) -> Result<(), String> {
         self.check_directory()?;
-        let directory = File::open(&self.destination)
-            .map_err(|e| format!("open export directory for sync: {e}"))?;
-        if identity(&directory.metadata().map_err(|e| e.to_string())?) != self.directory_identity {
-            return Err("export directory changed before sync".into());
-        }
-        directory
-            .sync_all()
-            .map_err(|e| format!("sync export directory: {e}"))
+        crate::platform_runtime::sync_parent_directory(&self.destination)
+            .map_err(|e| format!("sync export directory: {e}"))?;
+        self.check_directory()
     }
 
     fn cleanup(&mut self) -> Result<(), String> {
         self.check_directory()?;
         let mut errors = Vec::new();
-        for bus in 0..if self.stereo {1}else{4} {
+        for bus in 0..self.files.len() {
             if self.files[bus].is_none() {
                 continue;
             }
@@ -400,6 +475,7 @@ impl Bundle {
                 errors.push(error);
             }
         }
+        self.files.clear(); // Release Windows delete-pending handles before removing the directory.
         // remove_dir deliberately leaves external files and nonempty folders.
         match self.check_directory().and_then(|_| {
             fs::remove_dir(&self.destination).map_err(|e| {
@@ -413,7 +489,7 @@ impl Bundle {
             Err(error) => errors.push(error),
         }
         if errors.is_empty() {
-            self.files = std::array::from_fn(|_| None);
+            self.files.clear();
             Ok(())
         } else {
             Err(errors.join("; "))
@@ -583,7 +659,7 @@ mod tests {
             assert!(Bundle::create(&destination, &names(), rate, 1).is_err());
         }
         let max = (u32::MAX as u64 - (HEADER_BYTES - 8)) / 4;
-        assert!(header(48000, max).is_ok());
+        assert!(header_for(48000, max, 1, 32).is_ok());
         for frames in [0, max + 1, u64::MAX] {
             assert!(Bundle::create(&destination, &names(), 48000, frames).is_err());
             assert!(!destination.exists());
@@ -723,5 +799,67 @@ mod tests {
         drop(bundle);
         assert_eq!(fs::read(destination.join("external")).unwrap(), b"keep");
         assert_eq!(fs::read_dir(moved).unwrap().count(), 4);
+    }
+}
+
+#[cfg(test)]
+mod pcm_tests {
+    use super::*;
+    #[test]
+    fn export_integer_wav_padding_saturation_and_dither_continuity() {
+        let mut rng = 987654321;
+        assert_eq!(&encode(-2., 24, false, &mut rng)[..3], &[0, 0, 128]);
+        assert_eq!(&encode(1., 24, false, &mut rng)[..3], &[255, 255, 127]);
+        assert_eq!(&encode(1.3, 16, false, &mut rng)[..2], &[255, 127]);
+        assert_eq!(encode(-2., 32, true, &mut rng), (-2f32).to_le_bytes());
+        if !SUPPORTED {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "mirror-pcm-test-{}-{}",
+            crate::platform_runtime::process_id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let names = ["L", "S", "FF", "R"].map(str::to_owned);
+        std::fs::create_dir(&root).unwrap();
+        let mut first = vec![];
+        for (index, blocks) in [vec![1001], vec![700, 301]].iter().enumerate() {
+            let mut writer = Bundle::create_mode(
+                &root.join(index.to_string()),
+                &names,
+                44100,
+                1001,
+                false,
+                24,
+                true,
+            )
+            .unwrap();
+            for &n in blocks {
+                writer.write(&vec![[0.; 4]; n]).unwrap();
+            }
+            let files = writer.finish().unwrap();
+            let bytes = std::fs::read(&files[0]).unwrap();
+            assert_ne!(bytes, std::fs::read(&files[1]).unwrap());
+            assert_eq!(bytes.len(), 44 + 3003 + 1);
+            assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 3040);
+            assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 3003);
+            assert_eq!(&bytes[20..24], &[1, 0, 1, 0]);
+            assert_eq!(&bytes[32..36], &[3, 0, 24, 0]);
+            assert_eq!(*bytes.last().unwrap(), 0);
+            assert!(
+                bytes[44..]
+                    .chunks_exact(3)
+                    .all(|x| matches!(x, [255, 255, 255] | [0, 0, 0] | [1, 0, 0]))
+            );
+            if index == 0 {
+                first = bytes;
+            } else {
+                assert_eq!(first, bytes);
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

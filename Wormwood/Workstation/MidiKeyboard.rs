@@ -120,6 +120,10 @@ pub(crate) struct Sender {
     desired: BTreeMap<Key, f64>,
     delivered: BTreeMap<Key, f64>,
     pub preview_enabled: bool,
+    pub sustain: bool,
+    pub modulation: u8,
+    controller_target: Option<String>,
+    controller_sent: BTreeMap<(String,u8),u8>,
     release_ms: BTreeMap<u8, f64>,
 }
 impl Default for Sender {
@@ -138,6 +142,10 @@ impl Default for Sender {
             desired: BTreeMap::new(),
             delivered: BTreeMap::new(),
             preview_enabled: true,
+            sustain: false,
+            modulation: 0,
+            controller_target: None,
+            controller_sent: BTreeMap::new(),
             release_ms: BTreeMap::new(),
         }
     }
@@ -179,12 +187,19 @@ impl Sender {
     pub fn set_enabled(&mut self, v: bool) {
         self.enabled = v;
         if !v {
+            self.reset_controllers();
             self.desired.retain(|(_, _, preview), _| *preview);
             self.attack = [0.; 22];
             self.full_attack=[0.;50];
         }
     }
+    pub fn reset_controllers(&mut self) {
+        self.sustain=false;
+        self.modulation=0;
+        self.controller_target=None;
+    }
     pub fn release_all(&mut self) {
+        self.reset_controllers();
         self.release_ms.clear();
         self.desired.clear();
         self.attack = [0.; 22];
@@ -228,6 +243,8 @@ impl Sender {
         self.release_ms.clear();
         let unavailable = blocked || !keys.focused || keys.cancelled;
         let keyboard_blocked = unavailable || !self.enabled || keys.modifier;
+        if keyboard_blocked { self.reset_controllers(); }
+        else { self.controller_target=target.map(str::to_owned); }
         if self.full_mode {
             for i in 0..FULL_KEYS.len(){
                 if keyboard_blocked || !keys.full[i]{self.full_attack[i]=0.;}
@@ -329,6 +346,26 @@ impl Sender {
             }
         }
     }
+    /// Release the previous lane's controller state before playing on another.
+    /// A failed host dispatch remains pending just like a pending note-off.
+    pub fn controller_events(&self) -> Vec<(String,u8,u8)> {
+        let mut out=vec![];
+        for (track,cc) in self.controller_sent.keys() {
+            if self.controller_target.as_ref()!=Some(track) { out.push((track.clone(),*cc,0)); }
+        }
+        if let Some(track)=&self.controller_target {
+            for (cc,v) in [(64,if self.sustain{127}else{0}),(1,self.modulation)] {
+                if self.controller_sent.get(&(track.clone(),cc)).copied().unwrap_or(0)!=v {
+                    out.push((track.clone(),cc,v));
+                }
+            }
+        }
+        out
+    }
+    pub fn acknowledge_controller(&mut self,track:String,cc:u8,value:u8) {
+        if value==0 { self.controller_sent.remove(&(track,cc)); }
+        else { self.controller_sent.insert((track,cc),value); }
+    }
     /// Offs precede ons. Only acknowledge a successfully queued native event;
     /// failure leaves it pending so a release cannot be silently forgotten.
     pub fn events(&self) -> Vec<Event> {
@@ -387,6 +424,19 @@ mod tests {
             s.acknowledge(v);
         }
         e
+    }
+    #[test]
+    fn lane_change_and_focus_loss_reset_expression_without_repeating_cc() {
+        let mut s=Sender::default();s.set_enabled(true);
+        s.sustain=true;s.modulation=87;
+        s.update(&keys(1),Some("a"),false,0.,None);
+        for (track,cc,value) in s.controller_events() {s.acknowledge_controller(track,cc,value);}
+        assert!(s.controller_events().is_empty());
+        s.update(&keys(1),Some("b"),false,0.,None);
+        assert_eq!(s.controller_events().len(),4);
+        for (track,cc,value) in s.controller_events() {s.acknowledge_controller(track,cc,value);}
+        s.update(&Keys::default(),Some("b"),false,0.,None);
+        assert_eq!(s.controller_events(),vec![("b".into(),1,0),("b".into(),64,0)]);
     }
     #[test]
     fn original_22_key_mapping_and_fallback_velocity() {

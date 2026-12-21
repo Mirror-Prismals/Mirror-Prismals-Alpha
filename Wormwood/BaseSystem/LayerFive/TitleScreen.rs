@@ -79,7 +79,9 @@ pub(crate) fn run(host:&mut Host,_input:&Value)->Result<Value,String>{
         host.invoke("AudicleSystem.Ready",cue.clone())?;host.invoke("AudicleSystem.Go",cue.clone())?;
         let view=camera(host,&config,&entity)?;
         host.invoke("AppearanceSystem.View",view.clone())?;
-        crate::native_services::title_music(&songs)?;
+        if let Err(e)=crate::native_services::title_music(&songs){
+            eprintln!("Title music failed: {e}");
+        }
         let mut scene=Scene{host,visual:entity,view,prismals,outline:config["scope_paths"].clone()};
         worlds::choose(&root,&instance,&backend,&mut scene).map(|world|json!({"world":world}))
     })();

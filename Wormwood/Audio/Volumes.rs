@@ -10,6 +10,7 @@ struct Plane {
 pub(crate) struct Volumes {
     origin: V,
     cells: Vec<Vec<Plane>>,
+    wood_start: usize,
 }
 impl Volumes {
     pub fn parse(value: &Value) -> Result<Self, String> {
@@ -41,6 +42,7 @@ impl Volumes {
                 cells.push(planes);
             }
         }
+        let wood_start = cells.len();
         if let Some(rows) = value["wood"].as_array() {
             // Same complete-tree bound as VegetationSystem.QueryWood. This is
             // control/worker-side geometry preparation, never callback work.
@@ -107,13 +109,23 @@ impl Volumes {
                 plane.offset /= size;
             }
         }
-        Ok(Self { origin, cells })
+        Ok(Self { origin, cells, wood_start })
     }
     pub fn intervals(&self, start: V, direction: V, limit: f64) -> Vec<[f64; 2]> {
+        self.crossings(start, direction, limit).map(|(_, span)| span).collect()
+    }
+    pub fn barriers(&self, start: V, direction: V, limit: f64, out: &mut geometry::Barriers) {
+        for (index, [a,b]) in self.crossings(start, direction, limit) {
+            let material = if index >= self.wood_start { reflections::Material::Wood }
+                else { reflections::Material::Hard };
+            out.solid(a,b,material);
+        }
+    }
+    fn crossings(&self, start: V, direction: V, limit: f64) -> impl Iterator<Item = (usize,[f64;2])> + '_ {
         let start = sub(start, self.origin);
         self.cells
-            .iter()
-            .filter_map(|planes| {
+            .iter().enumerate()
+            .filter_map(move |(i,planes)| {
                 let (mut lo, mut hi) = (0.0_f64, limit);
                 for plane in planes {
                     let denominator = dot(plane.normal, direction);
@@ -131,9 +143,8 @@ impl Volumes {
                         return None;
                     }
                 }
-                Some([lo, hi])
+                Some((i,[lo, hi]))
             })
-            .collect()
     }
     pub fn trace(&self, start: V, direction: V, limit: f64) -> Option<geometry::Hit> {
         let local = sub(start, self.origin);

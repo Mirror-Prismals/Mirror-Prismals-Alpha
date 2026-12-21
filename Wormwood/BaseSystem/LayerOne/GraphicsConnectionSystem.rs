@@ -96,8 +96,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 return Err("graphics suspend requires the active scene and no suspended scene".into());
             }
             let spec = host.invoke("EntitySystem.Get", json!({"entity":id}))?;
-            let retain_native=matches!(crate::platform_profile::CURRENT,
-                crate::platform_profile::Target::MacOS | crate::platform_profile::Target::Windows)
+            let retain_native=crate::platform_profile::CURRENT.resident_workstation()
                 && host.backend()=="WebGPU";
             if let Some(session)=&mut host.graphics.session {
                 #[cfg(not(target_os="ios"))]
@@ -356,12 +355,14 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 #[cfg(test)] if host.graphics.test_driver {return Ok(json!({"closed":false,"keys":[false,false,false],"drawn":true,"background":true,"window_state_observed":false}));}
                 let session=if host.graphics.entity==Some(id){host.graphics.session.as_mut()}else{host.graphics.resident.as_mut().filter(|r|r.0==id).and_then(|r|r.1.as_mut())}.ok_or("resident renderer missing")?;
                 #[cfg(not(target_os="ios"))]
-                let image=session.background_capture()?;
+                let image=session.background_capture(host.graphics.entity!=Some(id))?;
                 #[cfg(target_os="ios")]
-                let image:Vec<u8>=return Err("resident monitor is unavailable on iOS".into());
-                host.theatre.monitor_image=Some(image);
-                if host.graphics.entity!=Some(id) {
-                    if let (Some(game),Some(image))=(&mut host.graphics.session,&host.theatre.monitor_image){game.monitor_image(image)?;}
+                let image:Option<Vec<u8>>=return Err("resident monitor is unavailable on iOS".into());
+                if let Some(image)=image {
+                    if host.graphics.entity!=Some(id) {
+                        if let Some(game)=&mut host.graphics.session {game.monitor_image(&image)?;}
+                    }
+                    host.theatre.monitor_image=Some(image);
                 }
                 return Ok(json!({"closed":false,"keys":[false,false,false],"drawn":true,"background":true,"window_state_observed":false}));
             }
@@ -422,12 +423,18 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                     }
                 }
                 #[cfg(not(target_os = "ios"))]
-                let mut report = host
-                    .graphics
-                    .session
-                    .as_mut()
-                    .ok_or("native session missing")?
-                    .pump(input["force_draw"] == true, false)?;
+                let mut report = {
+                    let game=host.graphics.session.as_mut().ok_or("native session missing")?;
+                    // Poll every game frame, even between the 10 Hz workstation
+                    // refreshes. A pending transfer leaves the last screen intact.
+                    if let Some((_,Some(parked)))=&mut host.graphics.resident {
+                        if let Some(pixels)=parked.poll_background()? {
+                            game.monitor_image(&pixels)?;
+                            host.theatre.monitor_image=Some(pixels);
+                        }
+                    }
+                    game.pump(input["force_draw"] == true, false)?
+                };
                 #[cfg(target_os = "ios")]
                 let mut report = host
                     .graphics

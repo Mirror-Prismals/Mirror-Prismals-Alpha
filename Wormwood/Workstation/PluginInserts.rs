@@ -1,8 +1,7 @@
 //! Cardinal's selected-track Edison chain, adapted to real Blender models.
 //! Instrument first, effects in order. One layout drives drawing and picking.
 fn native_insert_controls() -> bool {
-    use crate::platform_profile::{CURRENT, Target};
-    matches!(CURRENT, Target::MacOS | Target::Ios | Target::Windows)
+    crate::platform_profile::CURRENT.insert_controls()
 }
 
 use super::{
@@ -62,6 +61,19 @@ pub(crate) fn hardware() -> Result<&'static Hardware, String> {
         .as_ref()
         .map_err(Clone::clone)
 }
+/// Both drag previews show a square around the socket and the cord boot.
+/// The 3D bake stores the entire tall cable assembly in a square texture.
+/// Crop in the model's physical coordinates so all hosts restore its aspect.
+pub(crate) fn style_drag(ghost: &mut Value, style: &str) {
+    if ghost["preview"] != "plugin" { return; }
+    ghost["edison_style"] = json!(style);
+    if style == "3d" && let Ok(model) = hardware() {
+        let [left,top,right,bottom] = model.footprint;
+        let side = (160.0_f64 / 112.).min(right-left).min(bottom-top);
+        ghost["edison_crop"] = json!([side/(right-left),side/(bottom-top)]);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Slot {
     pub rect: [f64; 4],
@@ -293,10 +305,12 @@ struct Press {
 }
 #[derive(Default)]
 pub(crate) struct Ui {
+    pub(crate) parameter_choices: Option<Vec<Value>>,
     pub selected: Option<String>,
     pub scroll: f64,
     status: Value,
     previous_left: bool,
+    gesture: u64,
     previous_right: bool,
     tick: f64,
     error: Option<String>,
@@ -417,7 +431,7 @@ impl Ui {
             owned = host.invoke("WorkstationDataSystem.Snapshot", Value::Null)?;
             &owned
         };
-        let rows:Vec<Value>=snapshot["tracks"].as_array().ok_or("missing workstation tracks")?.iter().chain(snapshot["buses"].as_array().into_iter().flatten().filter(|b|(b["kind"]=="mix"||b["kind"]=="channel"))).cloned().collect();
+        let rows:Vec<&Value>=snapshot["tracks"].as_array().ok_or("missing workstation tracks")?.iter().chain(snapshot["buses"].as_array().into_iter().flatten().filter(|b|(b["kind"]=="mix"||b["kind"]=="channel"))).collect();
         let tracks=&rows;
         self.sidechain_names=tracks.iter().filter_map(|row|Some((row["id"].as_str()?.to_owned(),row["name"].as_str().or(row["id"].as_str())?.to_owned()))).collect();
         let preferred =
@@ -455,6 +469,16 @@ impl Ui {
                 Ok(s) => self.status = s,
                 Err(e) => self.error = Some(e),
             }
+        } else if tracks.iter().any(|t| t["kind"] == "cc" && matches!(t["arm_mode"].as_u64(), Some(1 | 2))) {
+            // The regular editor service tick already samples the controllers.
+            // On intervening UI frames read just the armed controls, never the
+            // whole plug-in catalog or a controller on the audio worker.
+            host.workstation.with(|d| {
+                if d.automation_writing() {
+                    d.sample_automation(None);
+                }
+                Ok(())
+            })?;
         }
         let p = self.presentation();
         let inserts = p["inserts"].as_array().unwrap();
@@ -531,7 +555,7 @@ impl Ui {
             if let Target::Insert(id) = p.target {
                 inserts
                     .iter()
-                    .find(|p| p["id"] == id && p["instrument"] != true)
+                    .find(|p| p["id"] == id && p["instrument"] != true && p["plugin_id"]!="Metronome" && p["available"]!=false)
                     .and_then(|p| p["id"].as_u64())
             } else {
                 None
@@ -565,7 +589,7 @@ impl Ui {
             let index = others
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p["instrument"] != true)
+                .filter(|(_, p)| p["instrument"] != true && p["plugin_id"]!="Metronome")
                 .take_while(|(i, _)| {
                     let r = l.chain_slot(&others, *i, *scroll).rect;
                     let axis=if l.vertical{1}else{0};point[axis] >= r[axis] + r[axis+2] * 0.5
@@ -589,8 +613,7 @@ impl Ui {
                 .collect();
             if let (Some(id), Some((destination, index))) = (moving, self.destination) {
                 if destination == chain {
-                    let offset =
-                        usize::from(order.first().is_some_and(|p| p["instrument"] == true));
+                    let offset = order.iter().take_while(|p|p["instrument"]==true || p["plugin_id"]=="Metronome").count();
                     let at = (index + offset).min(order.len());
                     order.insert(at, inserts.iter().find(|p| p["id"] == id).unwrap().clone());
                 }
@@ -735,18 +758,34 @@ impl Ui {
                 } else if insert["plugin_id"]=="Sidechain" {
                     if left&&!self.previous_left {
                         if let Some((key,_))=super::stock_sidechain::controls(r,scale).into_iter().find(|(_,rect)|contains(*rect,point)){
-                            let choices=super::stock_sidechain::choices(key,insert,tracks);
-                            let items:Vec<Value>=choices.iter().enumerate().map(|(i,(label,value))|json!({"label":label,"value":i,"checked":insert["state"][key]==*value})).collect();
-                            let selected=host.invoke("PluginConnectionSystem.Menu",json!({"items":items}))?["selection"].as_u64();
-                            if let Some((_,value))=selected.and_then(|i|choices.get(i as usize)){
-                                action=Some(json!({"op":"stock_parameter","id":id,"parameter":key,"value":value}));
-                            }
+                            let rows:Vec<_>=tracks.iter().copied().cloned().collect();
+                            let choices=super::stock_sidechain::choices(key,insert,&rows);
+                            self.parameter_choices=Some(choices.iter().map(|(label,value)|{
+                                let caption=if insert["state"][key]==*value{format!("[x] {label}")}else{label.clone()};
+                                json!({"label":caption,"stock_change":{"op":"stock_parameter","id":id,"parameter":key,"value":value}})
+                            }).collect());
                             target=None;
+                        }
+                    }
+                } else if insert["plugin_id"]=="Metronome" {
+                    if (left&&!self.previous_left)||(right&&!self.previous_right) {
+                        if contains(controls.slopes[0],point) {
+                            action=Some(json!({"op":"stock_parameter","id":id,"parameter":"tap"}));target=None;
+                        } else if contains(controls.slopes[1],point) {
+                            let count=super::metronome::next_count(insert["state"]["count"].as_u64().unwrap_or(0),right);
+                            action=Some(json!({"op":"stock_parameter","id":id,"parameter":"count","value":count}));target=None;
+                        } else if let Some((_,_,step))=super::metronome::nudges(controls.plot,scale).into_iter().find(|(_,r,_)|contains(*r,point)) {
+                            let bpm=insert["state"]["bpm"].as_f64().unwrap_or(120.);
+                            action=Some(json!({"op":"stock_parameter","id":id,"parameter":"bpm","value":(bpm.round()+step).clamp(30.,300.)}));target=None;
+                        } else if left && contains(controls.plot,point) {
+                            self.balance_pan_drag=Some(id);target=None;
                         }
                     }
                 } else if insert["plugin_id"]=="BalancePan" {
                     if left&&!self.previous_left {
-                        if contains(controls.slopes[0],point){
+                        if let Some((key,_))=super::stock_balance_pan::switches(r,scale).into_iter().find(|(_,rect)|contains(*rect,point)){
+                            action=Some(json!({"op":"stock_parameter","id":id,"parameter":key,"value":insert["state"][key]!=true}));target=None;
+                        }else if contains(controls.slopes[0],point){
                             action=Some(json!({"op":"stock_parameter","id":id,"parameter":"mode","value":if insert["state"]["mode"]=="pan"{"balance"}else{"pan"}}));target=None;
                         }else if contains(controls.slopes[1],point){
                             action=Some(json!({"op":"stock_parameter","id":id,"parameter":"position","value":0.}));target=None;
@@ -755,7 +794,9 @@ impl Ui {
                         }
                     }
                 } else if insert["plugin_id"]=="VuMeter" {
-                    // Read-only meter; only the shared bypass/remove controls act.
+                    if left && !self.previous_left && contains(controls.rect,point) {
+                        action=Some(json!({"op":"stock_parameter","id":id,"parameter":"reset_meter","value":1.}));
+                    }
                     target=None;
                 } else if insert["plugin_id"]=="Tuner" {
                     if (left&&!self.previous_left)||(right&&!self.previous_right) {
@@ -835,7 +876,9 @@ impl Ui {
             if let Some(slot)=self.rendered.iter().find(|s|s["id"]==id){
                 let rect:[f64;4]=serde_json::from_value(slot["rect"].clone()).unwrap();
                 let scale=if slot["full"]==true{rect[2]/230.}else{view.ui_scale()};
-                action=Some(super::stock_balance_pan::command(id,rect,scale,point));
+                action=Some(if inserts.iter().any(|p|p["id"]==id && p["plugin_id"]=="Metronome"){
+                    super::metronome::tempo_request(id,rect,scale,point)
+                }else{super::stock_balance_pan::command(id,rect,scale,point)});
             }
         }
         if !left {self.color_drag=None;self.balance_pan_drag=None;}
@@ -913,7 +956,11 @@ impl Ui {
         if !delete {
             self.delete_consumed = false;
         }
-        if let Some(command) = action {
+        if left && !self.previous_left {self.gesture=self.gesture.wrapping_add(1);}
+        if let Some(mut command) = action {
+            if left && (self.stock_drag.is_some()||self.color_drag.is_some()||self.balance_pan_drag.is_some()){
+                command["gesture"]=json!(self.gesture);
+            }
             if self.last_stock_command.as_ref() != Some(&command) {
                 match host.invoke("PluginConnectionSystem.Command", command.clone()) {
                     Ok(status) => {
@@ -939,7 +986,15 @@ impl Ui {
         self.previous_right = right;
         self.previous_delete = delete;
         self.previous_z = z;
-        self.caption=self.error.clone().unwrap_or_else(||"Edison: click to select; click selected to open; Z switches preamp; drag selected to reorder or move between chains".into());
+        self.caption=self.error.clone().unwrap_or_else(||{
+            if let Some(p)=inserts.iter().find(|p|p["offline_placeholder"]==true &&
+                (p["instrument"]==true || p["bypassed"]!=true)) {
+                let effect=if p["chain"]=="preamp" {"Recording blocked"} else {"Lane muted"};
+                return format!("{effect}. {} is offline. Install it and reopen the session, or remove this insert.",
+                    p["name"].as_str().unwrap_or("Plug-in"));
+            }
+            "Edison: click to select; click selected to open; Z switches preamp; drag selected to reorder or move between chains".into()
+        });
         Ok(before != self.presentation() || color_changed)
     }
     fn clear_selection(&mut self) {
@@ -1001,7 +1056,23 @@ impl Ui {
                 }
             } else if inline_stock(insert) {
                 let scale=if slot["full"]==true{r[2]/230.}else{view.ui_scale()};
-                let mut graph = if insert["plugin_id"]=="VuMeter"{super::stock_vu_meter::presentation(insert,r,scale)}else if insert["plugin_id"]=="Sidechain"{super::stock_sidechain::presentation(insert,r,scale,&self.sidechain_names)}else if insert["plugin_id"]=="BalancePan"{super::stock_balance_pan::presentation(insert,r,scale)}else if insert["plugin_id"]=="Tuner"{super::stock_tuner::presentation(insert,r,scale)}else{super::stock_eq::presentation(insert,r,scale)};
+                let mut graph = if insert["plugin_id"]=="Metronome"{super::metronome::presentation(insert,r,scale)}else if insert["plugin_id"]=="VuMeter"{super::stock_vu_meter::presentation(insert,r,scale)}else if insert["plugin_id"]=="Sidechain"{super::stock_sidechain::presentation(insert,r,scale,&self.sidechain_names)}else if insert["plugin_id"]=="BalancePan"{super::stock_balance_pan::presentation(insert,r,scale)}else if insert["plugin_id"]=="Tuner"{super::stock_tuner::presentation(insert,r,scale)}else{super::stock_eq::presentation(insert,r,scale)};
+                if insert["plugin_id"]=="BalancePan" {
+                    for ((key,rect),label) in super::stock_balance_pan::switches(r,scale).into_iter().zip(["MONO","INV L","INV R"]){
+                        let active=insert["state"][key]==true;
+                        groups[index]["labels"].as_array_mut().unwrap().push(json!({"text":if active{format!("[{label}]")}else{label.to_string()},"rect":rect,"size":10.*scale,"center":true,"color":if active{[255,198,65]}else{[238,239,240]}}));
+                    }
+                }
+                if insert["plugin_id"]=="Metronome" {
+                    let controls=super::stock_eq::Controls::new(r,scale);
+                    for (text,rect,_) in super::metronome::nudges(controls.plot,scale){
+                        groups[index]["labels"].as_array_mut().unwrap().push(json!({"text":text,"rect":rect,"size":17.*scale,"center":true,"color":[238,239,240]}));
+                    }
+                }
+                if graph["vu_meter"]==true {
+                    groups[index]["labels"].as_array_mut().unwrap().extend(
+                        super::stock_vu_meter::readouts(insert,&graph,r,scale));
+                }
                 graph["selected"] = json!(insert["id"].as_u64() == self.selected_insert);
                 groups[index]["graphs"].as_array_mut().unwrap().push(graph);
             } else {
@@ -1162,7 +1233,7 @@ fn preamp_transfer_preserves_instance_order_and_prints_only_capture() {
         // stored verbatim and must never pass through the capture chain.
         let rev=d.revision;
         crate::workstation::document::dispatch(d,"PutSource",&json!({"document_revision":rev,"id":"imported","sample_rate":8000,"channels":1,"samples":samples}))?;
-        assert_eq!(&*d.sources["imported"].samples,samples.as_slice());
+        assert_eq!(&d.sources["imported"].samples[..],samples.as_slice());
         Ok(())
     }).unwrap();
     let rev = h.workstation.with(|d| Ok(d.revision)).unwrap();
@@ -1236,7 +1307,18 @@ mod preamp_motion_tests {
         assert!((pre.y - rects[1].y).abs() < 0.01);
         assert!((pre.height - rects[1].height).abs() < 0.01);
         let playback = layout(view, &snapshot, Options::default()).unwrap();
-        assert!((playback.panel[0] - pre.x - pre.width).abs() < 0.01);
+        if super::super::panel_pages::enabled() {
+            // The current page system gives the insert page its own full
+            // content area. A legacy preamp split must not shift its sockets.
+            let mapped = super::super::panel_pages::rect(2, view, &snapshot, Options::default()).unwrap();
+            assert_eq!(playback.panel, [mapped.x, mapped.y, mapped.width, mapped.height]);
+            motion.set_preamp(false);
+            for _ in 0..90 { motion.advance(0.016); }
+            let closed = layout(view, &motion.snapshot(), Options::default()).unwrap();
+            assert_eq!(playback.panel, closed.panel);
+        } else {
+            assert!((playback.panel[0] - pre.x - pre.width).abs() < 0.01);
+        }
         assert!(playback.panel[2] >= 160.);
     }
     #[test]

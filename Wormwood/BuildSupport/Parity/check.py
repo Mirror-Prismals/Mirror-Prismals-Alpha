@@ -18,6 +18,19 @@ with tempfile.TemporaryDirectory(prefix="mirror-parity-") as folder:
     subprocess.run([str(binary)],check=True)
 if menu:
     subprocess.run([sys.executable,"-m","unittest","discover","-s",str(HERE.parent/"macOS"),"-p","test_pause_input.py"],check=True)
-    subprocess.run(["cargo","test","--offline","--locked","--lib","pause_menu::tests"],cwd=HERE.parents[1],check=True)
-    subprocess.run(["cargo","test","--offline","--locked","--lib","title_camera_prepares_complete_weather"],cwd=HERE.parents[1],check=True)
-    subprocess.run(["cargo","test","--offline","--locked","--lib","instance_launcher::tests"],cwd=HERE.parents[1],check=True)
+    # Exercise the same production workflows in the Mac, Windows and Linux
+    # build paths. Host fixtures need more stack than libtest's small default.
+    # This environment is scoped to cargo test and never changes the player.
+    cases = [
+        "pause_menu::tests", "title_camera_prepares_complete_weather", "instance_launcher::tests",
+        "desktop_overlay::", "computer_tests::", "startup_reset_faces_the_monitor",
+        "source_inventory_uses_contract_paths", "remote_preservation_tests::", "remote_metadata_tests::",
+        "project_world_never_uses_standalone_recovery", "project_invalid_current_is_preserved",
+        "workstation_project_hooks_save_and_open_through_host", "project_round_trip_preserves_pcm",
+        "gear_opens_settings_on_click", "audio_settings::privacy_tests", "jack_inventory_requires",
+        "workstation_decorative_controls_follow_panel_tables", "live_browser_uses_embedded_glyphs",
+        "sparse_tile_matches_eager_cover", "parallel_material_matches_serial",
+    ]
+    test_env = dict(os.environ, RUST_MIN_STACK="33554432")
+    subprocess.run(["cargo","test","--offline","--locked","--lib","--",*cases,"--test-threads=2"],
+                   cwd=HERE.parents[1],env=test_env,check=True)

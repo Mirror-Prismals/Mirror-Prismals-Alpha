@@ -3,8 +3,8 @@ struct Scene {viewProjection:mat4x4<f32>,sunViewProjection:mat4x4<f32>,sunDirect
 @group(0) @binding(0) var<uniform> scene:Scene;
 @group(0) @binding(1) var shadowDepth:texture_depth_2d;
 struct Input {@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,@location(3) color:vec3<f32>,@location(4) properties:vec4<f32>,@location(5) ridges:f32};
-struct Output {@builtin(position) position:vec4<f32>,@location(0) worldPosition:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,@location(3) color:vec3<f32>,@location(4) properties:vec4<f32>,@location(5) @interpolate(flat) ridges:f32,@location(6) shadowPosition:vec4<f32>,@location(7) @interpolate(flat) materialKind:f32};
-fn vegetationVertex(i:Input)->Output {var o:Output;o.position=scene.viewProjection*vec4<f32>(i.position,1.0);o.worldPosition=i.position;o.normal=i.normal;o.uv=i.uv;o.color=i.color;o.properties=i.properties;o.materialKind=i.properties.x;o.ridges=i.ridges;o.shadowPosition=scene.sunViewProjection*vec4<f32>(i.position,1.0);return o;}
+struct Output {@location(8) lampClip:vec4<f32>,@builtin(position) position:vec4<f32>,@location(0) worldPosition:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,@location(3) color:vec3<f32>,@location(4) properties:vec4<f32>,@location(5) @interpolate(flat) ridges:f32,@location(6) shadowPosition:vec4<f32>,@location(7) @interpolate(flat) materialKind:f32};
+fn vegetationVertex(i:Input)->Output {var o:Output;o.position=scene.viewProjection*vec4<f32>(i.position,1.0);o.lampClip=vec4<f32>(o.position.xyw,0.0);o.worldPosition=i.position;o.normal=i.normal;o.uv=i.uv;o.color=i.color;o.properties=i.properties;o.materialKind=i.properties.x;o.ridges=i.ridges;o.shadowPosition=scene.sunViewProjection*vec4<f32>(i.position,1.0);return o;}
 @vertex fn vs_main(i:Input)->Output {return vegetationVertex(i);}
 @vertex fn vs_shadow(i:Input)->Output {var o=vegetationVertex(i);o.position=o.shadowPosition;return o;}
 // BEGIN TREE IMPOSTORS
@@ -222,6 +222,37 @@ fn woodlandSample(tile:i32,uv:vec2<f32>,footprint:f32)->vec3<f32>{
  return mix(color,woodlandAverage(tile),smoothstep(1.0,8.0,footprint*24.0));
 }
 // END GENERATED WOODLAND MATERIALS
+// BEGIN PHONE SPOTLIGHT
+fn lampRow(row:u32)->vec4<f32> {
+    let i=4603750u+row*4u;
+    return bitcast<vec4<f32>>(vec4<u32>(woodlandStorage.pixels[i],woodlandStorage.pixels[i+1u],woodlandStorage.pixels[i+2u],woodlandStorage.pixels[i+3u]));
+}
+fn lampPlane(n:u32)->f32 {return lampRow(2u+n/4u)[n%4u];}
+fn lampOcclusion(cell:u32,point:vec3<f32>,bias:vec2<f32>)->f32 {
+    let n=3u*cell;
+    let plane=vec3<f32>(lampPlane(n),lampPlane(n+1u),lampPlane(n+2u));
+    return smoothstep(bias.x,bias.y,dot(plane,point));
+}
+fn lampBeam(point:vec3<f32>,facing:f32)->vec3<f32> {
+    let info=lampRow(0u);
+    if info.w<=0.0 || point.z<=0.0 || point.z>=info.z {return vec3<f32>(0.0);}
+    let d=length(point);
+    let cone=lampRow(1u);
+    let cosine=point.z/d;
+    if d>=info.z || cosine<=cone.x {return vec3<f32>(0.0);}
+    // Allow for small differences between soil and collision surfaces.
+    let bias=vec2<f32>(1.002,1.012)+vec2<f32>(0.018,0.085)/d;
+    let cell=clamp((point.xy/point.z*cone.x/sqrt(1.0-cone.x*cone.x)+1.0)*8.0,vec2<f32>(0.),vec2<f32>(16.));
+    let start=min(floor(cell),vec2<f32>(15.));
+    let t=cell-start;
+    let i=u32(start.y)*17u+u32(start.x);
+    let shadow=mix(mix(lampOcclusion(i,point,bias),lampOcclusion(i+1u,point,bias),t.x),
+                   mix(lampOcclusion(i+17u,point,bias),lampOcclusion(i+18u,point,bias),t.x),t.y);
+    let axis=0.5+0.5*cosine;
+    let energy=info.w*smoothstep(cone.x,cone.y,cosine)*axis*axis*(1.0-smoothstep(info.z*0.52,info.z,d));
+    return vec3<f32>(0.917647,0.949020,1.0)*(0.8*energy*clamp(facing,0.0,1.0)*(1.0-shadow));
+}
+// END PHONE SPOTLIGHT
 // BEGIN GENERATED PLANT LIGHTING
 fn plantLinear(c:vec3<f32>)->vec3<f32>{return pow(max(c,vec3<f32>(0.0)),vec3<f32>(2.2));}
 fn plantDisplay(c0:vec3<f32>)->vec3<f32>{
@@ -323,7 +354,15 @@ fn plantIllumination(albedo:vec3<f32>,n:vec3<f32>,view:vec3<f32>,light:vec3<f32>
  }
  let light=normalize(scene.sunDirection.xyz);let view=normalize(-i.worldPosition);
  let linear=plantIllumination(plantLinear(clamp(base,vec3<f32>(0.0),vec3<f32>(1.0))),n,view,light,roughness,transmission,occlusion,visibility(i.shadowPosition,n,light));
- let result=plantDisplay(linear);let haze=min(0.97,1.0-exp(-length(i.worldPosition)/max(scene.atmosphere.w,1.0)));
+ // Sun shadowing must never suppress the independent phone source.
+ var lit=linear;
+ if lampRow(0u).w>0.0 {
+  let p=vec3<f32>(i.lampClip.xy*lampRow(0u).xy,i.lampClip.z-lampRow(1u).z);
+  var face=abs(dot(n,view));
+  if i.materialKind>=8.0 && i.materialKind<=9.0 {face=0.55+0.45*face;}
+  lit+=plantLinear(clamp(base,vec3<f32>(0.0),vec3<f32>(1.0)))*lampBeam(p,0.28+0.72*face)*occlusion;
+ }
+ let result=plantDisplay(lit);let haze=min(0.97,1.0-exp(-length(i.worldPosition)/max(scene.atmosphere.w,1.0)));
  return vec4<f32>(mix(result,scene.atmosphere.rgb,haze),1.0);
 }
 @fragment fn fs_shadow(i:Output){

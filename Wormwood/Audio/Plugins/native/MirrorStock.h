@@ -6,6 +6,10 @@
 #include "json.hpp"
 #include "Host/Vst3Host.h"
 extern "C" bool ww_stock_editor_parent(void*, uintptr_t);
+// Share the native view handle and lifetime with the other formats, but give
+// an in-process stock editor the workstation's keyboard ownership policy.
+extern "C" bool ww_stock_performance_keyboard();
+Vst3UiWindow* MirrorStock_CreateWindow(const char*, int, int, bool (*)());
 
 extern "C" void* ww_stock_new(const char*,uint32_t);
 extern "C" void ww_stock_free(void*);
@@ -39,7 +43,8 @@ struct MirrorStock {
     void openEditor(){
         if(!hasEditor())return;
         if(!window){
-            window=Vst3UI_CreateWindow(title.c_str(), editorSize.at(0).get<int>(), editorSize.at(1).get<int>());
+            window=MirrorStock_CreateWindow(title.c_str(), editorSize.at(0).get<int>(),
+                editorSize.at(1).get<int>(), ww_stock_performance_keyboard);
             if(!window)throw std::runtime_error("Could not create the stock editor window");
             auto* parent=Vst3UI_GetContentView(window);
             if(!parent || !ww_stock_editor_parent(device,reinterpret_cast<uintptr_t>(parent))){

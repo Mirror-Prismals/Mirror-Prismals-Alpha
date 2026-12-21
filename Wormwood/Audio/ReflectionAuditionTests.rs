@@ -2,7 +2,8 @@
 //! reflected-sound DSP. These are offline renders, not a native-device capture.
 use super::{
     V, acoustic::{self, Listener, Source}, dsp,
-    geometry::Snapshot, reflection_dsp::{self, Late, Route},
+    geometry::Snapshot, reflection_dsp::{self, Route},
+    reflection_routing::{self, Emitter},
     reflections::Prepared,
 };
 use serde_json::json;
@@ -32,12 +33,9 @@ fn dry_route(geometry:&Snapshot,source:V,listener:V)->dsp::Route {
 }
 fn wet_route(geometry:&Snapshot,source:V,listener:V)->Route {
     let prepared=Prepared::new(geometry);
-    let taps=prepared.solve(geometry,source,listener);
-    let mut route=Route{active:true,gain:1.,count:taps.len(),..Default::default()};
-    route.taps[..taps.len()].copy_from_slice(&taps);
-    if let (Some(rt60),Some(first))=(prepared.decay(geometry,listener),taps.first()) {
-        route.late=Late{predelay_seconds:first.delay_seconds,rt60,gain:[0.10;3]};
-    }
+    let receiver = Listener { position: listener, forward: [0.,0.,1.], up: [0.,1.,0.] };
+    let route = reflection_routing::prepare(&prepared, geometry, receiver,
+        &[Emitter::omni(source, 0, 1.)], false).routes[0];
     assert!(reflection_dsp::valid(&route));route
 }
 fn synthetic_claps()->Vec<f32> {
@@ -96,6 +94,36 @@ fn additive_reflection_arrives_after_direct_and_disabled_wet_preserves_dry() {
     }
 }
 #[test]
+fn enclosed_room_impulse_ends_after_the_last_path_for_player_and_microphone() {
+    let room = enclosure([-5., -3., -6.], [5., 3., 6.], "stone");
+    let prepared = Prepared::new(&room);
+    let listener = Listener { position: [1., 0., 0.], forward: [-1., 0., 0.], up: [0., 1., 0.] };
+    let sources = [Emitter::omni([-1., 0., 0.], 0, 1.)];
+    for mono in [false, true] {
+        let snapshot = reflection_routing::prepare(&prepared, &room, listener, &sources, mono);
+        let route = &snapshot.routes[0];
+        assert!(route.active && route.count > 1);
+        let last = route.taps[..route.count].iter()
+            .map(|tap| (tap.delay_seconds * RATE as f32).ceil() as usize).max().unwrap();
+        let mut mixer = reflection_dsp::Mixer::new(RATE, 1).unwrap();
+        let impulse = RATE as usize / 10;
+        // Allow the 120 Hz crossover to settle below the DSP zero threshold.
+        // A recirculating room response would still be audible in this enclosure.
+        let end = impulse + last + RATE as usize / 12;
+        let mut heard = false;
+        for frame in 0..end + RATE as usize / 2 {
+            let x = if frame == impulse { 0.5 } else { 0. };
+            let y = mixer.frame(&[x], &snapshot.routes[..1], snapshot.right, mono);
+            heard |= y.iter().any(|v| v.abs() > 1e-5);
+            if frame >= end {
+                assert_eq!(y, [0.; 2], "unexpected room tail at frame {frame}, mono={mono}");
+            }
+        }
+        assert!(heard);
+    }
+}
+
+#[test]
 fn surface_material_changes_reflected_high_frequencies_without_changing_dry() {
     let stone=enclosure([-4.,-3.,-5.],[4.,3.,5.],"stone");
     let cloth=enclosure([-4.,-3.,-5.],[4.,3.,5.],"cloth");
@@ -121,7 +149,7 @@ fn render_material_reflection_auditions() {
     let stone_route=wet_route(&stone,source,listener);let cloth_route=wet_route(&cloth,source,listener);
     write_wav(&directory.join("room_stone.wav"),&render(&input,dry,stone_route));
     write_wav(&directory.join("room_cloth.wav"),&render(&input,dry,cloth_route));
-    let metadata=json!({"source":"deterministic synthetic noise clap, not a real recording","sample_rate":RATE,"seconds":6,"fixed_output_gain":0.45,"normalization":"none; identical source, dry route and final gain in each comparison","geometry":"closed six-plane tunnel and room; finite triangle reflection patches","reflection_orders":[1,2],"tunnel_taps":wet.count,"tunnel_rt60":wet.late.rt60,"room_stone_taps":stone_route.count,"room_stone_rt60":stone_route.late.rt60,"room_cloth_taps":cloth_route.count,"room_cloth_rt60":cloth_route.late.rt60,"limits":["Offline production solver/DSP exercise, not native-device capture or full-game performance evidence.","Acoustic material coefficients are approximate presets.","Only represented planar surfaces have image-source reflections.","Diffuse late field is a statistical feedback network, not individually traced late paths."]});
+    let metadata=json!({"source":"deterministic synthetic noise clap, not a real recording","sample_rate":RATE,"seconds":6,"fixed_output_gain":0.45,"normalization":"none; identical source, dry route and final gain in each comparison","geometry":"closed six-plane tunnel and room; finite triangle reflection patches","reflection_orders":[1,2],"tunnel_taps":wet.count,"room_stone_taps":stone_route.count,"room_cloth_taps":cloth_route.count,"limits":["Offline production solver/DSP exercise, not native-device capture or full-game performance evidence.","Acoustic material coefficients are approximate presets.","Only represented planar surfaces have image-source reflections.","Only first- and second-order material reflections are rendered."]});
     std::fs::write(directory.join("manifest.json"),serde_json::to_vec_pretty(&metadata).unwrap()).unwrap();
     println!("Auditions: {}",directory.display());
 }

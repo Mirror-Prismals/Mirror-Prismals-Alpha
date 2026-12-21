@@ -74,7 +74,9 @@ for backend, retina in [('WebGPU', '0'), ('WebGPU', '1'), ('Vulkan', '0'), ('Ope
     frame = json.loads((dest / 'workstation-optical-frame.json').read_text())
     rows = frame['rows']
     assert rows[244][1] == manifest['density_rows'], 'Engraving density header missing'
-    assert all(rows[192 + index * 2][3] > 0 for index in range(10)), 'Transport or mixer controls are hidden'
+    controls = diagnostic['mixer_control_rows']
+    assert all(rows[192 + i * 2][3] > 0 for i in range(4)), 'Transport controls are hidden'
+    assert len(set(controls)) == 6 and all(rows[i][3] > 0 for i in controls), 'Lane fader or meter hidden'
     capture = dest / ('triangle-' + backend + '.ppm')
     assert capture.is_file() and capture.stat().st_size > 32, 'Native capture missing'
     run('png-' + name, ['sips', '-s', 'format', 'png', capture, '--out', capture.with_suffix('.png')], 20)

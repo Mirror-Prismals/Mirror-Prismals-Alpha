@@ -34,7 +34,7 @@ enum Drag {
     Playhead { offset: f64 },
 }
 #[derive(Clone, Copy, Debug)]
-enum OverviewDrag { Pan {offset:f64, span:f64, origin_y:f64} }
+enum OverviewDrag { Pan {offset:f64, span:f64, origin_y:f64, free:bool} }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Geometry {
     pub zoom: Rect,
@@ -53,6 +53,10 @@ pub(crate) struct Bars {
     pub rebase_quantum_seconds:f64,
     pub range: LoopRange,
     overview_range:Option<[f64;2]>,
+    arrangement: bool,
+    // Time visible before navigating, independent of both the document and
+    // the current viewport. Owned by this editor, never saved into the song.
+    overview_context: Option<[f64; 2]>,
     drag: Option<Drag>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +67,7 @@ pub(crate) struct Rebase {
 }
 /// Cardinal DawLaneShortcutSystem.cpp computeRebaseShiftSamples, free/multi-
 /// clock branch: whole sample-rate seconds, plus two quanta before rounding up.
-fn rebase_shift(negative:f64,rate:f64,seconds:f64)->f64 {
+pub(super) fn rebase_shift(negative:f64,rate:f64,seconds:f64)->f64 {
     let quantum=(rate*if seconds>0.{seconds}else{1.}).round().max(1.);
     ((-negative*rate+2.*quantum)/quantum).ceil()*quantum/rate
 }
@@ -78,13 +82,19 @@ pub(crate) struct Update {
 fn contains(r: Rect, p: [f64; 2]) -> bool {
     p[0] >= r.left && p[0] <= r.left + r.width && p[1] >= r.top && p[1] <= r.top + r.height
 }
+fn clamp_overview_start(start: f64, span: f64, [lo, hi]: [f64; 2]) -> f64 {
+    // At full width, subtracting the span can round a fraction below lo.
+    start.clamp(lo, (hi - span).max(lo))
+}
 impl Bars {
     pub fn rebased(&mut self,shift:f64,range:LoopRange){
         self.range=range;
-        if let Some(domain)=&mut self.overview_range {domain[0]+=shift;domain[1]+=shift;}
-        if let Some(Drag::Overview{domain,mode})=&mut self.drag {
+        for domain in [&mut self.overview_range, &mut self.overview_context].into_iter().flatten() {
+            domain[0] += shift;
+            domain[1] += shift;
+        }
+        if let Some(Drag::Overview{domain,..})=&mut self.drag {
             domain[0]+=shift;domain[1]+=shift;
-            let _ = mode;
         }
     }
     /// Set the entire clip/project time extent, in seconds, before both layout
@@ -94,11 +104,38 @@ impl Bars {
         let a=start.clamp(-DAY,DAY);let b=end.clamp(-DAY,DAY);
         self.overview_range=(start.is_finite()&&end.is_finite()&&b>a).then_some([a,b]);
     }
+    pub fn set_arrangement_overview_range(&mut self, start: f64, end: f64) {
+        self.arrangement = true;
+        self.set_overview_range(start, end);
+    }
+    /// The piano room follows a single clip. Never take an expanded view of
+    /// one clip into a different part of the arrangement.
+    pub fn set_clip_overview_range(&mut self, start: f64, end: f64) {
+        self.arrangement = false;
+        let previous = self.overview_range;
+        self.set_overview_range(start, end);
+        if previous != self.overview_range {
+            self.overview_context = None;
+        }
+    }
+    /// Keep the map steady when the visible interval shrinks. Only user
+    /// navigation contributes extra room, so transport follow and temporary
+    /// camera changes cannot permanently enlarge the map on their own.
+    pub fn remember_view(&mut self, start: f64, seconds: f64) {
+        let end = start + seconds;
+        let [lo, hi] = self.overview_context.unwrap_or([start, end]);
+        self.overview_context = Some([lo.min(start), hi.max(end)]);
+    }
     fn overview_domain(&self,start:f64,seconds:f64)->[f64;2] {
-        if let Some(Drag::Overview{domain,..})=self.drag{return domain;}
+        if let Some(Drag::Overview{domain,mode:OverviewDrag::Pan{free,..}})=self.drag {
+            // Drag deltas stay in the captured scale. Keep the viewport
+            // visible on the map as it travels past either end of the song.
+            return if free { [domain[0].min(start),domain[1].max(start+seconds)] } else { domain };
+        }
         let extent=self.overview_range.unwrap_or([0.,0.]);
-        let lo=extent[0].min(start);
-        let hi=extent[1].max(start+seconds).max(lo+MIN_SECONDS);
+        let [left, right] = self.overview_context.unwrap_or(extent);
+        let lo=extent[0].min(left).min(start);
+        let hi=extent[1].max(right).max(start+seconds).max(lo+MIN_SECONDS);
         [lo,hi]
     }
     pub fn cancel(&mut self) { self.drag = None; }
@@ -107,7 +144,10 @@ impl Bars {
         playhead: Option<f64>) -> Geometry {
         let min = canvas.top;
         let max = (canvas.top + canvas.height - ZOOM_HEIGHT - OVERVIEW_HEIGHT - 2.*GAP - LOOP_HEIGHT).max(min);
-        let zoom_top = (min + self.offset_y).clamp(min, max);
+        // Drawing and hit testing share these three rows. Only the zoom row
+        // carries the visible-time ruler. The entire overview is project time.
+        let overview_top = (min + self.offset_y).clamp(min, max);
+        let zoom_top = overview_top + OVERVIEW_HEIGHT + GAP;
         // Headers span the canvas even when lane controls occupy an edge.
         let left = canvas.left;
         let right = canvas.left + canvas.width;
@@ -119,10 +159,10 @@ impl Bars {
         let overview_left=overview_x(start);let overview_right=overview_x(start+seconds);
         Geometry {
             zoom: Rect { left, top: zoom_top, width: right-left, height: ZOOM_HEIGHT },
-            overview:Rect{left,top:zoom_top+ZOOM_HEIGHT+GAP,width:right-left,height:OVERVIEW_HEIGHT},
-            overview_window:Rect{left:overview_left,top:zoom_top+ZOOM_HEIGHT+GAP,width:(overview_right-overview_left).max(1.).min(right-overview_left),height:OVERVIEW_HEIGHT},
+            overview:Rect{left,top:overview_top,width:right-left,height:OVERVIEW_HEIGHT},
+            overview_window:Rect{left:overview_left,top:overview_top,width:(overview_right-overview_left).max(1.).min(right-overview_left),height:OVERVIEW_HEIGHT},
             overview_start:domain[0],overview_end:domain[1],
-            loop_face: Rect { left: loop_left, top: zoom_top+ZOOM_HEIGHT+OVERVIEW_HEIGHT+2.*GAP,
+            loop_face: Rect { left: loop_left, top: zoom_top+ZOOM_HEIGHT+GAP,
                 width: (loop_right-loop_left).max(1.), height: LOOP_HEIGHT },
             playhead: playhead.map(|time| Rect { left: x(time).clamp(body.left, body.left+body.width)-6.,
                 top: body.top-20., width: 12., height: 12. }),
@@ -150,7 +190,13 @@ impl Bars {
         }
         let g=self.geometry(canvas,body,*start,*seconds,playhead);
         let fraction=|x:f64|((x-body.left)/body.width).clamp(0.,1.);
-        let mut ruler_pressed=false;
+        let wheel = input.wheel[1].is_finite() && input.wheel[1] != 0.;
+        if self.drag.is_none() && (contains(g.overview, p) || contains(g.zoom, p))
+            && ((pressed && !input.shift) || wheel)
+        {
+            // Capture before an outside click recenters or a wheel tick zooms.
+            self.remember_view(*start, *seconds);
+        }
         if pressed && self.drag.is_none() {
             self.drag=if g.playhead.is_some_and(|r|contains(r,p)) {
                 Some(Drag::Playhead {offset:g.playhead.unwrap().left+6.-p[0]})
@@ -159,13 +205,15 @@ impl Bars {
                 else{let f=fraction(p[0]);Some(Drag::Zoom{last:p,initial_seconds:*seconds,dy:0.,direction:0.,anchor_fraction:f,anchor_seconds:*start+f**seconds})}
             } else if contains(g.overview,p) {
                 if input.shift { Some(Drag::Move {origin_y:p[1],offset:self.offset_y}) }
-                else if p[1]<g.overview.top+14. { ruler_pressed=true;Some(Drag::Playhead{offset:0.}) }
                 else {
                     let domain=[g.overview_start,g.overview_end];
                     let time=domain[0]+((p[0]-g.overview.left)/g.overview.width).clamp(0.,1.)*(domain[1]-domain[0]);
                     let window=g.overview_window;
-                    if !contains(window,p) {*start=(time-*seconds*0.5).clamp(domain[0],domain[1]-*seconds);}
-                    let mode=OverviewDrag::Pan{offset:time-*start,span:*seconds,origin_y:p[1]};
+                    if !contains(window,p) {
+                        *start = clamp_overview_start(time - *seconds * 0.5, *seconds, domain);
+                    }
+                    let free = self.arrangement && contains(window,p);
+                    let mode=OverviewDrag::Pan{offset:time-*start,span:*seconds,origin_y:p[1],free};
                     Some(Drag::Overview{domain,mode})
                 }
             } else if p[1]>=g.loop_face.top && p[1]<=g.loop_face.top+g.loop_face.height
@@ -178,7 +226,7 @@ impl Bars {
                     length:self.range.end-self.range.start})}
                 else {None}
             } else {None};
-            if self.active(){out.consumed=true;if !ruler_pressed{return out;}}
+            if self.active(){out.consumed=true;return out;}
         }
         if let Some(mut drag)=self.drag {
             out.consumed=true;
@@ -204,12 +252,14 @@ impl Bars {
                     let time=domain[0]+((p[0]-g.overview.left)/g.overview.width).clamp(0.,1.)*(domain[1]-domain[0]);
                     let limit=MAX_SECONDS.min(domain[1]-domain[0]).max(MIN_SECONDS);
                     match mode {
-                        OverviewDrag::Pan{offset,span,origin_y}=>{
+                        OverviewDrag::Pan{offset,span,origin_y,free}=>{
                             // Down zooms in; horizontal movement pans. Preserve the
                             // grabbed time's relative position while scaling the view.
                             let fraction=(*offset / *span).clamp(0.,1.);
                             *seconds=(*span*((-*origin_y+p[1])/-120.).exp()).clamp(MIN_SECONDS,limit);
-                            *start=(time-fraction**seconds).clamp(domain[0],domain[1]-*seconds);
+                            let next = time - fraction * *seconds;
+                            *start = if *free { next.clamp(-DAY, DAY - *seconds) }
+                                else { clamp_overview_start(next, *seconds, *domain) };
                         },
                     }
                 }
@@ -257,19 +307,28 @@ impl Bars {
             }
             self.drag=Some(drag);return out;
         }
-        if contains(g.zoom,p) && input.wheel[1].is_finite() && input.wheel[1]!=0. {
+        if self.arrangement && (contains(g.overview,p) || contains(g.zoom,p))
+            && input.wheel[0].is_finite() && input.wheel[0] != 0. {
+            self.remember_view(*start, *seconds);
+            *start = (*start + input.wheel[0].clamp(-100.,100.) * 40. / body.width * *seconds)
+                .clamp(-DAY, DAY - *seconds);
+            out.consumed = true;
+            return out;
+        }
+        if contains(g.zoom,p) && wheel {
             let f=fraction(p[0]);let anchor=*start+f**seconds;
             // Original uses sign only, not event magnitude, with no modifier.
             *seconds=(*seconds*if input.wheel[1]>0. {1.18}else{1./1.18}).clamp(MIN_SECONDS,MAX_SECONDS);
             *start=(anchor-f**seconds).clamp(-DAY,DAY-*seconds);out.consumed=true;
         }
-        if contains(g.overview,p) && input.wheel[1].is_finite() && input.wheel[1]!=0. {
+        if contains(g.overview,p) && wheel {
             let domain=[g.overview_start,g.overview_end];
             let anchor=domain[0]+((p[0]-g.overview.left)/g.overview.width).clamp(0.,1.)*(domain[1]-domain[0]);
             let f=((anchor-*start)/ *seconds).clamp(0.,1.);
             *seconds=(*seconds*if input.wheel[1]>0. {1.18}else{1./1.18})
                 .clamp(MIN_SECONDS,MAX_SECONDS).min(domain[1]-domain[0]);
-            *start=(anchor-f**seconds).clamp(domain[0],domain[1]-*seconds);out.consumed=true;
+            *start = clamp_overview_start(anchor - f * *seconds, *seconds, domain);
+            out.consumed = true;
         }
         out
     }
@@ -288,29 +347,29 @@ mod tests {
     #[test] fn restored_zoom_drag_is_anchored_and_can_exceed_project_extent() {
         let mut b=Bars::default();b.set_overview_range(0.,16.);let(mut a,mut span)=(0.,16.);
         let g=b.geometry(canvas(),body(),a,span,None);
-        assert!(g.zoom.top+g.zoom.height<g.overview.top);
-        assert!(g.overview.top+g.overview.height<g.loop_face.top);
+        assert!(g.overview.top+g.overview.height<g.zoom.top);
+        assert!(g.zoom.top+g.zoom.height<g.loop_face.top);
         let initial=b.range;
-        step(&mut b,input(500.,13.,true),true,&mut a,&mut span);
-        step(&mut b,input(500.,3.,true),false,&mut a,&mut span);
+        step(&mut b,input(500.,49.,true),true,&mut a,&mut span);
+        step(&mut b,input(500.,39.,true),false,&mut a,&mut span);
         assert!(span>16.);close(a+span*0.5,8.);assert_eq!(b.range,initial);
-        step(&mut b,input(500.,13.,true),false,&mut a,&mut span);close(a,0.);close(span,16.);
-        step(&mut b,input(500.,13.,false),false,&mut a,&mut span);assert!(!b.active());
-        let mut wheel=input(500.,13.,false);wheel.wheel=[0.,1.];step(&mut b,wheel,false,&mut a,&mut span);
+        step(&mut b,input(500.,49.,true),false,&mut a,&mut span);close(a,0.);close(span,16.);
+        step(&mut b,input(500.,49.,false),false,&mut a,&mut span);assert!(!b.active());
+        let mut wheel=input(500.,49.,false);wheel.wheel=[0.,1.];step(&mut b,wheel,false,&mut a,&mut span);
         close(span,16.*1.18);assert_eq!(b.range,initial);
     }
-    #[test] fn seconds_ruler_scrubs_visible_time_without_changing_zoom() {
+    #[test] fn overview_top_is_part_of_the_project_gesture() {
         let mut b=Bars::default();b.set_overview_range(-100.,100.);let(mut a,mut span)=(10.,20.);
-        let u=step(&mut b,input(500.,41.,true),true,&mut a,&mut span);
-        close(u.seek.unwrap(),20.);close(a,10.);close(span,20.);
-        let u=step(&mut b,input(700.,41.,true),false,&mut a,&mut span);
-        close(u.seek.unwrap(),25.);
+        let u=step(&mut b,input(600.,5.,true),true,&mut a,&mut span);
+        assert!(u.consumed && u.seek.is_none());
+        let u=step(&mut b,input(700.,5.,true),false,&mut a,&mut span);
+        assert!(u.seek.is_none() && a > 10.);close(span,20.);
     }
     #[test] fn zoom_is_above_loop_with_shared_render_and_pointer_geometry() {
         let g=Bars::default().geometry(canvas(),body(),0.,16.,None);
-        close(g.zoom.top,canvas().top);
-        close(g.loop_face.top,g.overview.top+OVERVIEW_HEIGHT+GAP);
-        close(g.overview.top,g.zoom.top+ZOOM_HEIGHT+GAP);
+        close(g.overview.top,canvas().top);
+        close(g.zoom.top,g.overview.top+OVERVIEW_HEIGHT+GAP);
+        close(g.loop_face.top,g.zoom.top+ZOOM_HEIGHT+GAP);
         assert!(g.loop_face.top+LOOP_HEIGHT<body().top);
         let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut start,mut seconds)=(0.,16.);
         let mut wheel=input(500.,g.zoom.top+ZOOM_HEIGHT*0.5,false);wheel.wheel=[0.,1.];
@@ -320,7 +379,7 @@ mod tests {
     #[test] fn stationary_grab_release_never_seeks_or_changes_viewport() {
         let mut b=Bars::default();let(mut a,mut s)=(5.,16.);
         for (held,pressed) in [(true,true),(true,false),(false,false)] {
-            let u=step(&mut b,input(500.,20.,held),pressed,&mut a,&mut s);
+            let u=step(&mut b,input(500.,56.,held),pressed,&mut a,&mut s);
             assert!(u.consumed);assert!(u.seek.is_none());assert!(!u.loop_changed);close(a,5.);close(s,16.);
         }
         assert!(!b.active());
@@ -328,32 +387,112 @@ mod tests {
     #[test] fn overview_pan_uses_full_extent() {
         let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut a,mut s)=(16.,16.);
         let g=b.geometry(canvas(),body(),a,s,None);let center=g.overview_window.left+g.overview_window.width*0.5;
-        step(&mut b,input(center,56.,true),true,&mut a,&mut s);
-        step(&mut b,input(center+g.zoom.width/8.,56.,true),false,&mut a,&mut s);close(a,24.);close(s,16.);
+        step(&mut b,input(center,20.,true),true,&mut a,&mut s);
+        step(&mut b,input(center+g.zoom.width/8.,20.,true),false,&mut a,&mut s);close(a,24.);close(s,16.);
         // Moving the document bounds during capture must not rescale the drag.
         b.set_overview_range(0.,128.);
-        step(&mut b,input(center+g.zoom.width/4.,56.,true),false,&mut a,&mut s);close(a,32.);close(s,16.);
+        step(&mut b,input(center+g.zoom.width/4.,20.,true),false,&mut a,&mut s);close(a,32.);close(s,16.);
     }
     #[test] fn overview_vertical_drag_zooms_at_grabbed_time() {
         let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut a,mut s)=(16.,16.);
         let g=b.geometry(canvas(),body(),a,s,None);
         let x=g.overview_window.left+g.overview_window.width*0.5;
-        step(&mut b,input(x,56.,true),true,&mut a,&mut s);
-        step(&mut b,input(x,176.,true),false,&mut a,&mut s);
+        step(&mut b,input(x,20.,true),true,&mut a,&mut s);
+        step(&mut b,input(x,140.,true),false,&mut a,&mut s);
         close(s,16./std::f64::consts::E);close(a+s/2.,24.);
-        step(&mut b,input(x,56.,true),false,&mut a,&mut s);close(a,16.);close(s,16.);
+        step(&mut b,input(x,20.,true),false,&mut a,&mut s);close(a,16.);close(s,16.);
     }
+    #[test]
+    fn overview_release_keeps_half_width_even_with_the_whole_clip_visible() {
+        for (left, right) in [(-8., 8.), (-16., 0.), (0., 16.)] {
+            let mut b = Bars::default();
+            let (mut a, mut s) = (left, right - left);
+            let clip = [left + 6., left + 10.];
+            b.set_overview_range(clip[0], clip[1]);
+            let y = 12. + 120. * 2_f64.ln();
+            for (py, down, pressed) in [(12., true, true), (y, true, false), (y, false, false)] {
+                let update = step(&mut b, input(500., py, down), pressed, &mut a, &mut s);
+                assert!(update.consumed && update.seek.is_none() && update.rebase.is_none());
+            }
+            assert!(!b.active());
+            b.set_overview_range(clip[0], clip[1]);
+            let g = b.geometry(canvas(), body(), a, s, None);
+            close(g.overview_start, left);
+            close(g.overview_end, right);
+            close(g.overview_window.left, 250.);
+            close(g.overview_window.width, 500.);
+            close(a, left + 4.);
+            close(s, 8.);
+            // Click outside the outline, then pan back to the opposite edge.
+            step(&mut b, input(0., 12., true), true, &mut a, &mut s);
+            close(a, left);
+            step(&mut b, input(1000., 12., true), false, &mut a, &mut s);
+            close(a, right - s);
+            step(&mut b, input(1000., 12., false), false, &mut a, &mut s);
+            close(b.geometry(canvas(), body(), a, s, None).overview_window.width, 500.);
+        }
+    }
+
+    #[test]
+    fn wheel_zoom_keeps_context_through_rebase_and_allows_new_material() {
+        for y in [12., 49.] {
+            let mut b = Bars::default();
+            let (mut a, mut s) = (-8., 16.);
+            b.set_overview_range(0., 2.);
+            let mut wheel = input(500., y, false);
+            wheel.wheel = [0., -1.];
+            for _ in 0..3 {
+                assert!(step(&mut b, wheel.clone(), false, &mut a, &mut s).consumed);
+                b.set_overview_range(0., 2.);
+                let g = b.geometry(canvas(), body(), a, s, None);
+                close(g.overview_window.width, 1000. * s / 16.);
+                close(a + s / 2., 0.);
+            }
+            b.rebased(8., b.range);
+            a += 8.;
+            let g = b.geometry(canvas(), body(), a, s, None);
+            close(g.overview_start, 0.);
+            close(g.overview_end, 16.);
+            b.set_overview_range(0., 48.);
+            close(b.geometry(canvas(), body(), a, s, None).overview_end, 48.);
+        }
+    }
+
+    #[test]
+    fn overview_full_width_can_start_at_a_fractional_time() {
+        let mut b = Bars::default();
+        b.set_clip_overview_range(0.1, 0.9);
+        let (mut a, mut s) = (0.1, 0.8);
+        step(&mut b, input(500., 12., true), true, &mut a, &mut s);
+        step(&mut b, input(510., 12., true), false, &mut a, &mut s);
+        close(a, 0.1);
+        close(s, 0.8);
+    }
+
+    #[test]
+    fn piano_overview_does_not_inherit_a_previous_clips_navigation() {
+        let mut b = Bars::default();
+        b.set_clip_overview_range(10., 14.);
+        b.remember_view(6., 12.);
+        b.set_clip_overview_range(10., 14.);
+        close(b.geometry(canvas(), body(), 10., 3., None).overview_start, 6.);
+        b.set_clip_overview_range(30., 34.);
+        let g = b.geometry(canvas(), body(), 31., 2., None);
+        close(g.overview_start, 30.);
+        close(g.overview_end, 34.);
+    }
+
     #[test] fn wheel_is_unmodified_sign_only_and_pointer_anchored() {
         for magnitude in [1.,9.] {let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut a,mut s)=(24.,16.);
-            let mut i=input(500.,20.,false);i.wheel=[0.,magnitude];
+            let mut i=input(500.,56.,false);i.wheel=[0.,magnitude];
             assert!(step(&mut b,i,false,&mut a,&mut s).consumed);close(s,16.*1.18);close(a+s/2.,32.);
         }
     }
     #[test] fn shift_moves_both_faces_and_clamps_complete_assembly_inside_canvas() {
-        let mut b=Bars::default();let(mut a,mut s)=(0.,16.);let mut i=input(500.,20.,true);i.shift=true;
+        let mut b=Bars::default();let(mut a,mut s)=(0.,16.);let mut i=input(500.,56.,true);i.shift=true;
         step(&mut b,i.clone(),true,&mut a,&mut s);i.pointer=Some([500.,2000.]);step(&mut b,i.clone(),false,&mut a,&mut s);
-        let g=b.geometry(canvas(),body(),a,s,None);close(g.loop_face.top+g.loop_face.height,600.);close(g.loop_face.top-(g.overview.top+g.overview.height),10.);
-        i.pointer=Some([500.,-2000.]);step(&mut b,i,false,&mut a,&mut s);close(b.geometry(canvas(),body(),a,s,None).zoom.top,0.);
+        let g=b.geometry(canvas(),body(),a,s,None);close(g.loop_face.top+g.loop_face.height,600.);close(g.loop_face.top-(g.zoom.top+g.zoom.height),10.);
+        i.pointer=Some([500.,-2000.]);step(&mut b,i,false,&mut a,&mut s);close(b.geometry(canvas(),body(),a,s,None).overview.top,0.);
         close(a,0.);close(s,16.);
     }
     #[test] fn overview_geometry_tracks_visible_interval_and_keeps_loop_unchanged() {
@@ -385,14 +524,14 @@ mod tests {
     #[test] fn pointer_loss_and_escape_cancel_capture() {
         for escape in [false,true] {
             let mut b=Bars::default();let(mut a,mut s)=(0.,16.);
-            step(&mut b,input(500.,20.,true),true,&mut a,&mut s);
+            step(&mut b,input(500.,56.,true),true,&mut a,&mut s);
             let mut i=input(600.,40.,true);i.escape=escape;
             if !escape {i.pointer=None;}
             step(&mut b,i,false,&mut a,&mut s);assert!(!b.active());close(a,0.);close(s,16.);
         }
     }
     #[test] fn panel_resize_preserves_zoom_and_loop_capture() {
-        for y in [20.,78.] {
+        for y in [56.,78.] {
             let mut b=Bars::default();b.set_overview_range(0.,64.);let(mut a,mut s)=(0.,16.);
             step(&mut b,input(500.,y,true),true,&mut a,&mut s);
             let mut c=canvas();c.width-=100.;

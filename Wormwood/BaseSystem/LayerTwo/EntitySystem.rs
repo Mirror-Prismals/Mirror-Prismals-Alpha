@@ -96,11 +96,18 @@ impl State {
         Ok(())
     }
     pub(crate) fn publish_water(&mut self,existing:Option<u64>,packet:std::sync::Arc<crate::water::presentation::Packet>,owner:String)->Result<u64,String>{
-        if packet.rows.is_empty()||packet.rows.len()>24576||packet.rows.len()%3!=0{return Err("water Entity vertex budget".into());}
+        // The ordinary Entity envelope remains a triangle list. The numeric
+        // packet can share vertices, so the per-draw budget counts indices.
+        if packet.rows.is_empty() || packet.rows.len()>24576 || packet.indices.is_empty() || packet.indices.len()>24576 {
+            return Err("water Entity vertex budget".into());
+        }
         crate::water_render_data::validate_numeric(&packet)?;
         let id=existing.unwrap_or(self.next+1);
         if let Some(id)=existing{if self.entities.get(&id).and_then(|e|e.shader())!=Some("water_surface"){return Err("updating water requires existing water Entity".into());}}
-        let vertices=packet.rows.iter().map(|r|[r[0][0]as f32,r[0][1]as f32,r[0][2]as f32,1.,1.,1.]).collect();
+        let vertices=packet.indices.iter().map(|&i|{
+            let p=packet.rows[i as usize][0];
+            [p[0] as f32,p[1] as f32,p[2] as f32,1.,1.,1.]
+        }).collect();
         let entity=Entity{id,appearance:crate::base_entity::Appearance::Visual{vertices,shader:"water_surface".into(),procedural:Value::Null},material_vertices:None,object_surfaces:None,shared_procedural:None,water_packet:Some(packet)};
         if existing.is_none(){self.next=id;self.owners.insert(id,owner);}
         self.entities.insert(id,Arc::new(entity));Ok(id)

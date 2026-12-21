@@ -74,6 +74,103 @@ static void Vst3UI_EnsureApp() {
     }
 }
 
+// GLFW releases every held key as soon as its window resigns key status.
+// Let the stock panel take the mouse without ever interrupting that stream.
+// No event monitor, second MIDI sender or synthetic press/release is needed.
+@interface MirrorStockPanel : NSPanel
+@property(nonatomic, weak) NSWindow *workstation;
+@property(nonatomic) bool (*performanceKeyboard)();
+@property(nonatomic) BOOL reportsTextInput;
+@property(nonatomic) BOOL editingText;
+@property(nonatomic) NSUInteger focusRequest;
+- (void)mirrorStockEditor:(NSView *)view wantsTextInput:(BOOL)typing;
+@end
+
+@implementation MirrorStockPanel
+- (BOOL)canBecomeMainWindow { return NO; }
+- (BOOL)canBecomeKeyWindow {
+    // A legacy stock view has no text signal. It gets ordinary typing
+    // when Input is off. Modern views must explicitly request a field.
+    return self.editingText || (!self.reportsTextInput && self.performanceKeyboard && !self.performanceKeyboard());
+}
+- (void)finishTyping {
+    ++_focusRequest;
+    self.editingText = NO;
+    NSWindow *owner = self.workstation;
+    if (self.keyWindow && NSApp.active && !NSApp.modalWindow &&
+        owner.visible && !owner.miniaturized && !owner.attachedSheet) {
+        [owner makeKeyWindow];
+    }
+}
+- (void)mirrorStockEditor:(NSView *)view wantsTextInput:(BOOL)typing {
+    if (!view || view.window != self) return;
+    self.reportsTextInput = YES;
+    if (!typing && !self.editingText && !self.keyWindow) { ++_focusRequest; return; }
+    // AppKit delivers focus notifications synchronously. Never re-enter
+    // a stock view while it is still drawing. Only the latest request for
+    // this attached, visible view may run after its frame returns.
+    const NSUInteger request = ++_focusRequest;
+    __weak MirrorStockPanel *panel = self;
+    __weak NSView *field = view;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        MirrorStockPanel *target = panel;
+        NSView *source = field;
+        if (target && target.focusRequest == request && source.window == target) {
+            [target applyTextInput:typing from:source];
+        }
+    });
+}
+- (void)applyTextInput:(BOOL)typing from:(NSView *)view {
+    if (!typing) {
+        [self finishTyping];
+        return;
+    }
+    // Never let a hidden editor or a background redraw reclaim the keys.
+    if (!self.visible || !NSApp.active || NSApp.modalWindow || self.attachedSheet ||
+        (NSApp.keyWindow && NSApp.keyWindow != self && NSApp.keyWindow != self.workstation)) return;
+    self.editingText = YES;
+    if (![self makeFirstResponder:view]) { self.editingText = NO; return; }
+    [self makeKeyWindow];
+}
+- (void)resignKeyWindow {
+    ++_focusRequest;
+    self.editingText = NO;
+    [super resignKeyWindow];
+}
+- (void)sendEvent:(NSEvent *)event {
+    // Moving directly between two stock panels must also exit a text
+    // field in the first one, even though the second never becomes key.
+    if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown) {
+        NSWindow *other = NSApp.keyWindow;
+        if (other != self && [other isKindOfClass:MirrorStockPanel.class]) {
+            [(MirrorStockPanel *)other finishTyping];
+        }
+    }
+    [super sendEvent:event];
+}
+- (void)orderOut:(id)sender {
+    [self finishTyping];
+    [super orderOut:sender];
+}
+@end
+
+Vst3UiWindow* MirrorStock_CreateWindow(const char* title, int width, int height, bool (*playing)()) {
+    Vst3UI_EnsureApp();
+    NSRect rect = NSMakeRect(0, 0, width > 0 ? width : 640, height > 0 ? height : 480);
+    MirrorStockPanel *panel = [[MirrorStockPanel alloc] initWithContentRect:rect
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.performanceKeyboard = playing;
+    panel.title = title ? [NSString stringWithUTF8String:title] : @"Stock";
+    panel.releasedWhenClosed = NO;
+    panel.hidesOnDeactivate = NO;
+    panel.collectionBehavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;
+    [panel center];
+    NSView *content = [[NSView alloc] initWithFrame:rect];
+    panel.contentView = content;
+    return new Vst3UiWindow{panel, content};
+}
+
 Vst3UiWindow* Vst3UI_CreateWindow(const char* title, int width, int height) {
     Vst3UI_EnsureApp();
     NSString* nsTitle = title ? [NSString stringWithUTF8String:title] : @"VST3";
@@ -198,6 +295,12 @@ void Vst3UI_ShowWindow(Vst3UiWindow* window) {
     if (browserPreviewMode) return;
     if (!window || !window->window) return;
     if ([window->window isMiniaturized]) [window->window deminiaturize:nil];
+    if ([window->window isKindOfClass:MirrorStockPanel.class]) {
+        MirrorStockPanel *panel = (MirrorStockPanel *)window->window;
+        panel.workstation = NSApp.mainWindow;
+        [panel orderFront:nil];
+        return;
+    }
     [window->window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }

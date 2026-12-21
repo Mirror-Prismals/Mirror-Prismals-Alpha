@@ -7,6 +7,7 @@
   "gem_name": "Ruby",
   "description": "Original red gem artwork with classic minimal track handles; the default theme.",
   "presentation": "3d",
+  "edison_style": "2d",
   "element_dimensions": {
     "surface:track:*": "2d"
   },

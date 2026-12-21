@@ -37,6 +37,7 @@ pub(super) struct World {
     opaque_pipeline:WGPURenderPipeline,
     opaque_group:WGPUBindGroup,
     pub image:Option<super::world_image::Image>,
+    audio_pipeline:WGPURenderPipeline,
     overlay:WGPUBuffer,overlay_group:WGPUBindGroup,pub overlay_count:u32,
     shader: WGPUShaderModule,
     pub texture: WGPUBuffer,
@@ -149,7 +150,7 @@ impl World {
         }else{(self.api.wgpuRenderPassEncoderDraw)(pass,count,1,0,0);}
         deferred
     }
-    pub unsafe fn draw_audio(&self,pass:WGPURenderPassEncoder){if self.overlay_count>0{(self.api.wgpuRenderPassEncoderSetPipeline)(pass,self.pipeline);(self.api.wgpuRenderPassEncoderSetBindGroup)(pass,0,self.overlay_group,0,ptr::null());(self.api.wgpuRenderPassEncoderDraw)(pass,self.overlay_count,1,0,0);}}
+    pub unsafe fn draw_audio(&self,pass:WGPURenderPassEncoder){if self.overlay_count>0{(self.api.wgpuRenderPassEncoderSetPipeline)(pass,self.audio_pipeline);(self.api.wgpuRenderPassEncoderSetBindGroup)(pass,0,self.overlay_group,0,ptr::null());(self.api.wgpuRenderPassEncoderDraw)(pass,self.overlay_count,1,0,0);}}
     unsafe fn new(c: &Client, _root: &Path) -> Result<Self, String> {
         let api = c.api;
         let mut out = Self {
@@ -157,7 +158,7 @@ impl World {
             pipeline: ptr::null_mut(),
             sky_pipeline:ptr::null_mut(),sky_group:ptr::null_mut(),
             opaque_pipeline:ptr::null_mut(),opaque_group:ptr::null_mut(),
-            image:None,overlay:ptr::null_mut(),overlay_group:ptr::null_mut(),overlay_count:0,
+            audio_pipeline:ptr::null_mut(),image:None,overlay:ptr::null_mut(),overlay_group:ptr::null_mut(),overlay_count:0,
             shader: ptr::null_mut(),
             texture: ptr::null_mut(),
             group: ptr::null_mut(),
@@ -233,6 +234,9 @@ impl World {
                 ..Default::default()
             };
         out.pipeline=(api.wgpuDeviceCreateRenderPipeline)(c.device,&descriptor);
+        depth.depthWriteEnabled=WGPUOptionalBool_False;
+        out.audio_pipeline=(api.wgpuDeviceCreateRenderPipeline)(c.device,&descriptor);
+        depth.depthWriteEnabled=WGPUOptionalBool_True;
         depth.depthCompare=WGPUCompareFunction_LessEqual;
         let sky_fragment=WGPUFragmentState{module:out.shader,entryPoint:view("fs_deferred_sky"),
             targetCount:1,targets:&target,..Default::default()};
@@ -253,7 +257,7 @@ impl World {
                 ..Default::default()
             },
         );
-        if out.shader.is_null() || out.pipeline.is_null() || out.sky_pipeline.is_null() || out.opaque_pipeline.is_null() || out.texture.is_null() {
+        if out.audio_pipeline.is_null() || out.shader.is_null() || out.pipeline.is_null() || out.sky_pipeline.is_null() || out.opaque_pipeline.is_null() || out.texture.is_null() {
             return Err("live world camera resources failed".into());
         }
         (api.wgpuQueueWriteBuffer)(c.queue, out.texture, 0, bytes.as_ptr().cast(), bytes.len());
@@ -282,9 +286,11 @@ impl World {
             },
         );
         out.overlay=(api.wgpuDeviceCreateBuffer)(c.device,&WGPUBufferDescriptor{size:crate::scene_limits::SCENE_BUFFER_BYTES,usage:WGPUBufferUsage_Storage|WGPUBufferUsage_CopyDst,..Default::default()});
+        let audio_layout=(api.wgpuRenderPipelineGetBindGroupLayout)(out.audio_pipeline,0);
         let mut overlay_entries=entries;overlay_entries[0].buffer=out.overlay;
-        out.overlay_group=(api.wgpuDeviceCreateBindGroup)(c.device,&WGPUBindGroupDescriptor{layout,entryCount:2,entries:overlay_entries.as_ptr(),..Default::default()});
+        out.overlay_group=(api.wgpuDeviceCreateBindGroup)(c.device,&WGPUBindGroupDescriptor{layout:audio_layout,entryCount:2,entries:overlay_entries.as_ptr(),..Default::default()});
         (api.wgpuBindGroupLayoutRelease)(layout);
+        (api.wgpuBindGroupLayoutRelease)(audio_layout);
         let sky_layout=(api.wgpuRenderPipelineGetBindGroupLayout)(out.sky_pipeline,0);
         out.sky_group=(api.wgpuDeviceCreateBindGroup)(c.device,&WGPUBindGroupDescriptor{layout:sky_layout,
             entryCount:2,entries:entries.as_ptr(),..Default::default()});
@@ -293,7 +299,7 @@ impl World {
         out.opaque_group=(api.wgpuDeviceCreateBindGroup)(c.device,&WGPUBindGroupDescriptor{layout:opaque_layout,
             entryCount:2,entries:entries.as_ptr(),..Default::default()});
         (api.wgpuBindGroupLayoutRelease)(opaque_layout);
-        if out.group.is_null() || out.sky_group.is_null() || out.opaque_group.is_null() {
+        if out.overlay_group.is_null() || out.group.is_null() || out.sky_group.is_null() || out.opaque_group.is_null() {
             return Err("live world camera bindings failed".into());
         }
         check_errors()?;
@@ -307,6 +313,7 @@ impl Drop for World {
             if !self.opaque_pipeline.is_null(){(self.api.wgpuRenderPipelineRelease)(self.opaque_pipeline);}
             if !self.sky_group.is_null(){(self.api.wgpuBindGroupRelease)(self.sky_group);}
             if !self.sky_pipeline.is_null(){(self.api.wgpuRenderPipelineRelease)(self.sky_pipeline);}
+            if !self.audio_pipeline.is_null(){(self.api.wgpuRenderPipelineRelease)(self.audio_pipeline);}
             if !self.overlay_group.is_null(){(self.api.wgpuBindGroupRelease)(self.overlay_group);}
             if !self.overlay.is_null(){(self.api.wgpuBufferRelease)(self.overlay);}
             if !self.group.is_null() {
@@ -375,6 +382,35 @@ fn audio_vertices(triangles:&[[f32;24]])->Vec<f32>{
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).unwrap();
         assert!(super::SKY_FRAGMENT.contains("cloudComposite(i.data.xyz,expanseSky(i.data.xyz,i.material))"));
         assert!(!super::SKY_FRAGMENT.contains("discard"));
+    }
+    #[test]
+    fn flat_theatre_tags_survive_world_and_camera_dispatch() {
+        // A one-ULP loss in an interpolated inner wall ID selects the outer
+        // wall and turns an unencoded brightness into a work-light flag.
+        let interpolated = f32::from_bits(113.0_f32.to_bits() - 1);
+        assert_eq!(interpolated.floor(), 112.);
+        assert!(interpolated.fract() > 0.49);
+
+        let world = include_str!("../Procedures/Shaders/triangle.wgsl");
+        let opaque = super::opaque_entry(world).unwrap();
+        for source in [world, &opaque] {
+            assert!(source.contains("theatreData=vec4<f32>(i.data.xyz,i.material)"));
+        }
+        for source in [world, &opaque, include_str!("../Procedures/Shaders/triangle.frag"),
+                       include_str!("../Procedures/Shaders/triangle.gl.frag")] {
+            for name in ["exteriorSurface", "carpetSurface", "tableSurface", "theatreSample"] {
+                assert!(source.contains(&format!("return {name}(theatreData")));
+            }
+        }
+        let camera = include_str!("../Procedures/Shaders/workstation.wgsl");
+        assert!(camera.contains("@interpolate(flat) cameraMaterial:f32"));
+        assert!(camera.contains("let tag=input.cameraMaterial;"));
+        assert!(camera.contains("surface=vec4<f32>(input.cameraData.xyz,tag)"));
+        for source in [camera, include_str!("WorkstationCameraColor.wgsl"),
+                       include_str!("WorkstationPrerender.wgsl"), include_str!("WorkstationPrerenderDepth.wgsl")] {
+            assert!(source.contains("return theatreCameraColor(input);"));
+            assert!(!source.contains("input.cameraData.w"));
+        }
     }
     #[test] fn opaque_world_entry_excludes_only_transparent_branches() {
         let original=include_str!("../Procedures/Shaders/triangle.wgsl");

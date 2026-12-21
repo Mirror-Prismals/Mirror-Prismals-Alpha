@@ -346,9 +346,9 @@
       },
       {
         "id": "bounded_scene_preparation_pipeline",
-        "description": "On macOS WebGPU, collect immutable accepted scene inputs through the existing registered routes. Prepare one running scene and at most one queued scene on a CPU worker, and publish the latest complete coherent camera/scene at Pump. Keep current-camera projection independent of expensive view-conditioned terrain rebuilds by publishing complete near/distant mesh replacements together. Geometry refinement may use the previous complete mesh until a replacement is ready; world edits invalidate immediately and stale world builds are discarded. Native graphics remains on its owning thread. Initial scene loading waits before gameplay; explicit diagnostic captures wait for their requested scene. Deferred scenes retain their requesting Audicle identity; results whose event has finished are discarded, retaining the displayed image during pause. Publication under a live requesting event restores the caller context afterward.",
+        "description": "On macOS and Windows WebGPU, collect immutable accepted scene inputs through the existing registered routes. Prepare one running scene and at most one queued scene on a CPU worker, and publish the latest complete coherent camera/scene at Pump. Keep current-camera projection independent of expensive view-conditioned terrain rebuilds by publishing complete near/distant mesh replacements together. Geometry refinement may use the previous complete mesh until a replacement is ready; world edits invalidate immediately and stale world builds are discarded. Native graphics remains on its owning thread. Initial scene loading waits before gameplay; explicit diagnostic captures wait for their requested scene. Deferred scenes retain their requesting Audicle identity; results whose event has finished are discarded, retaining the displayed image during pause. Publication under a live requesting event restores the caller context afterward.",
         "retention": "supported",
-        "selection": "Default macOS WebGPU gameplay. WORMWOOD_GAME_SCENE_SYNC=1 and WORMWOOD_GAME_GEOMETRY_SYNC=1 retain synchronous research comparisons. Camera-only and other-backend paths remain synchronous.",
+        "selection": "Default macOS and Windows WebGPU gameplay. WORMWOOD_GAME_SCENE_SYNC=1, WORMWOOD_GAME_TERRAIN_SYNC=1, WORMWOOD_GAME_GEOMETRY_SYNC=1 and WORMWOOD_GAME_MATERIAL_SYNC=1 retain serial comparisons for the respective stages. Camera-only and other-backend paths remain synchronous.",
         "implements": [
           "View",
           "Pump",
@@ -358,6 +358,8 @@
           "BaseSystem/LayerFour/AppearanceSystem.rs",
           "BaseSystem/LayerFour/EnvironmentGeometry.rs",
           "BaseSystem/LayerFour/TerrainProjectionWorker.rs",
+          "Terrain/SurfaceCover.rs",
+          "Platform/Profile.rs",
           "Host/Host.rs"
         ],
         "checks": [
@@ -365,7 +367,7 @@
             "id": "coherent_scene_pipeline_review",
             "kind": "behavior",
             "expectation": "Bound pending work, preserve immutable camera/geometry ownership and exact settled output, propagate errors and join workers at close. Count fresh scenes separately from repeated draws.",
-            "procedure": "Run scene_pipeline_tests, parallel_spans, fused terrain and venue regressions; compare fixed native captures. Measure complete frame timing, fresh-scene intervals and background rebuild times during stationary, continuous-turn and walk workloads, plus real embedded DAW transitions."
+            "procedure": "Run scene_pipeline_tests, parallel_spans, parallel_material_matches_serial_at_shared_and_filtered_points, sparse_tile_matches_eager_cover, fused terrain and venue regressions; compare fixed native captures. Measure complete frame timing, fresh-scene intervals and background rebuild times during stationary, continuous-turn and walk workloads, plus real embedded DAW transitions."
           }
         ]
       },

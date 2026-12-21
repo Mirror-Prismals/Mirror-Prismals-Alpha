@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-const MAX_POINTS: usize = 2048;
+pub(super) const MAX_POINTS: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Point {
@@ -45,6 +45,14 @@ pub(super) fn parse(input: &Value, duration: f64) -> Result<Vec<Point>, String> 
     Ok(parsed)
 }
 
+// A recording routinely fills a curve. Seek the first point on or after the
+// requested time so playback remains logarithmic, even near the end of a
+// long take. Use a strict comparison to keep the original coincident-point
+// ordering, and leave the endpoint holds to the callers.
+fn segment(points: &[Point], time: f64) -> usize {
+    points.partition_point(|p| p.offset_seconds < time).saturating_sub(1)
+}
+
 /// Evaluate points ordered by `parse`, holding values at both endpoints.
 /// Coincident points retain Cardinal's ordered interval/endpoint precedence.
 pub(super) fn evaluate(points: &[Point], time: f64) -> f64 {
@@ -58,19 +66,14 @@ pub(super) fn evaluate(points: &[Point], time: f64) -> f64 {
     if time >= last.offset_seconds {
         return last.value.clamp(0.0, 1.0);
     }
-    for pair in points.windows(2) {
-        let a = pair[0];
-        let b = pair[1];
-        if time < a.offset_seconds || time > b.offset_seconds {
-            continue;
-        }
-        if b.offset_seconds <= a.offset_seconds {
-            return a.value.clamp(0.0, 1.0);
-        }
-        let fraction = (time - a.offset_seconds) / (b.offset_seconds - a.offset_seconds);
-        return (a.value + (b.value - a.value) * fraction).clamp(0.0, 1.0);
+    let index = segment(points, time);
+    let a = points[index];
+    let b = points[index + 1];
+    if b.offset_seconds <= a.offset_seconds {
+        return a.value.clamp(0.0, 1.0);
     }
-    last.value.clamp(0.0, 1.0)
+    let fraction = (time - a.offset_seconds) / (b.offset_seconds - a.offset_seconds);
+    (a.value + (b.value - a.value) * fraction).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -229,21 +232,18 @@ pub(super) fn evaluate_mode(points: &[Point], time: f64, modulation: bool) -> f6
         let duration=b.offset_seconds-a.offset_seconds;
         if duration>0. {(b.value-a.value)/duration}else{0.}
     };
-    for (i,pair) in points.windows(2).enumerate() {
-        let a=pair[0];let b=pair[1];
-        if time<a.offset_seconds || time>b.offset_seconds {continue;}
-        let span=b.offset_seconds-a.offset_seconds;
-        if span<=0. {return a.value.clamp(0.,1.);}
-        let rate=slope(a,b);
-        // Display pads the clip with flat endpoint holds, giving zero endpoint
-        // tangents even when the first/last point is on the clip boundary.
-        let left=if i>0 {rounded_tangent(slope(points[i-1],a),rate)}else{0.};
-        let right=if i+2<points.len(){rounded_tangent(rate,slope(b,points[i+2]))}else{0.};
-        let t=((time-a.offset_seconds)/span).clamp(0.,1.);let u=1.-t;
-        let c1=a.value+left*span/3.;let c2=b.value-right*span/3.;
-        return (u*u*u*a.value+3.*u*u*t*c1+3.*u*t*t*c2+t*t*t*b.value).clamp(0.,1.);
-    }
-    last.value.clamp(0.,1.)
+    let i=segment(points,time);
+    let a=points[i];let b=points[i+1];
+    let span=b.offset_seconds-a.offset_seconds;
+    if span<=0. || a.value==b.value {return a.value.clamp(0.,1.);}
+    let rate=slope(a,b);
+    // Display pads the clip with flat endpoint holds, giving zero endpoint
+    // tangents even when the first/last point is on the clip boundary.
+    let left=if i>0 {rounded_tangent(slope(points[i-1],a),rate)}else{0.};
+    let right=if i+2<points.len(){rounded_tangent(rate,slope(b,points[i+2]))}else{0.};
+    let t=((time-a.offset_seconds)/span).clamp(0.,1.);let u=1.-t;
+    let c1=a.value+left*span/3.;let c2=b.value-right*span/3.;
+    (u*u*u*a.value+3.*u*u*t*c1+3.*u*t*t*c2+t*t*t*b.value).clamp(0.,1.)
 }
 
 #[cfg(test)]

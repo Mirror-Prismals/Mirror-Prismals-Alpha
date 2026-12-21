@@ -30,7 +30,11 @@ fn trash_in(user: &Path, operation: &str, source: Option<&Path>) -> Result<Vec<S
     if operation == "move" {
         let source = source.ok_or("Missing sample path")?;
         // Only actual catalog files are eligible, including legacy shallow USER WAVs.
-        if !scan(user)?.iter().any(|e| e["path"].as_str() == source.to_str()) { return Err("Sample is no longer in the user library".into()); }
+        // The picker and the scanner can use different separators on Windows.
+        // Compare path components and still require the exact catalog entry.
+        if !scan(user)?.iter().any(|e| e["path"].as_str().map(Path::new) == Some(source)) {
+            return Err("Sample is no longer in the user library".into());
+        }
         let canonical_user = user.mirror_canonicalize().map_err(|e|e.to_string())?;
         let canonical_source = source.mirror_canonicalize().map_err(|e|e.to_string())?;
         if !canonical_source.starts_with(&canonical_user) { return Err("Sample is outside the user directory".into()); }

@@ -1,5 +1,7 @@
 //! Mirror-owned acoustic propagation, ChucK transport and callback-only DSP.
 pub(crate) mod acoustic;
+#[path = "AirAbsorption.rs"]
+pub(crate) mod air;
 #[path = "Reflections.rs"]
 pub(crate) mod reflections;
 #[path = "ReflectionDsp.rs"]

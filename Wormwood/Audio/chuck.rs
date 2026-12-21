@@ -274,13 +274,14 @@ impl Output {
             self.wet_level += (wet_target-self.wet_level).clamp(-step,step);
             let (playback_position,playing)=self.workstation.capture_position();
             let playback_sequence=self.workstation.capture_sequence();
+            let counting_in=self.workstation.counting_in();
             let workstation = self.workstation.frame();
             let feedback=self.feedback.frame(&self.shared.feedback);
             *l += out[0] + workstation[0] + frame[17]+feedback[0];
             *r += out[1] + workstation[1] + frame[17]+feedback[1];
             if self.wet_level > 0. { *l += wet[0]*self.wet_level; *r += wet[1]*self.wet_level; }
             let mut captured=super::input_capture::Frame {
-                playback_position,playback_sequence,playing,recording:self.workstation.capture_recording(),generation:self.workstation.capture_generation(),
+                playback_position,playback_sequence,playing,counting_in,recording:self.workstation.capture_recording(),generation:self.workstation.capture_generation(),
                 physical_count:inputs.len().min(super::input_capture::MAX_INPUTS) as u8,
                 virtual_mic:microphone[0]+microphone[1]+self.workstation.microphone_sample()
                     + if self.wet_level>0. {(mic_wet[0]+mic_wet[1])*self.wet_level}else{0.},virtual_mic_available:mic_available,

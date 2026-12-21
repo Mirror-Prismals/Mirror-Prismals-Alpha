@@ -15,6 +15,11 @@ pub(super) struct Treatment {
     pub edits: Edits,
     pub processed: Source,
 }
+fn enabled(_state: &State) -> bool {
+    #[cfg(test)]
+    if _state.test_spectral_edits { return true; }
+    super::SPECTRAL_EDITING
+}
 impl Treatment {
     fn build(source_id: String, source: &Source, edits: Edits) -> Result<Self, String> {
         let channels: Vec<Vec<f32>> = (0..source.channels)
@@ -51,6 +56,7 @@ pub(super) fn render_source<'a>(
         .sources
         .get(source_id)
         .ok_or_else(|| format!("missing decoded audio source {source_id}"))?;
+    if !enabled(state) { return Ok(original); }
     if let Some(t) = state.clip_treatments.get(clip_id) {
         if t.source_id != source_id
             || t.original.sample_rate != original.sample_rate
@@ -86,6 +92,7 @@ fn audio_source<'a>(state: &'a State, input: &Value) -> Result<(&'a str, &'a str
     }
 }
 pub(super) fn edit(state: &mut State, hook: &str, input: &Value) -> Result<(), String> {
+    if !enabled(state) { return Err("Spectral editing is disabled".into()); }
     let (id, source_id) = audio_source(state, input)?;
     let id = id.to_owned();
     let source_id = source_id.to_owned();
@@ -159,20 +166,21 @@ pub(super) fn replace_source(
             }
         })
         .sum();
-    if total > MAX_CACHE_VALUES {
+    if enabled(state) && total > MAX_CACHE_VALUES {
         return Err("spectral cache memory capacity reached".into());
     }
     for treatment in next.values_mut().filter(|t| t.source_id == id) {
         if treatment.original.sample_rate != source.sample_rate {
             return Err("clear spectral masks before changing their source sample rate".into());
         }
-        *treatment = Treatment::build(id.into(), source, treatment.edits.clone())?;
+        *treatment = if enabled(state) { Treatment::build(id.into(), source, treatment.edits.clone())? } else { Treatment { source_id:id.into(), original:source.clone(), processed:source.clone(), edits:treatment.edits.clone() } };
     }
     Ok(next)
 }
 /// Waveform is the original source, exactly as the old WAVEFORM/WARP view;
 /// spectrogram is processed PCM, exactly as EnsureSpectrogram.
 pub(super) fn preview(state: &State, input: &Value) -> Result<Value, String> {
+    if !enabled(state) && input["spectrogram"] == true { return Err("Spectral editing is disabled".into()); }
     let pad=if let Some(track)=input["pad_track"].as_str(){
         Some(state.drum_rack.channels.iter().find(|c|c.track==track).ok_or("unknown sample pad")?)
     }else{None};
@@ -291,12 +299,13 @@ pub(super) fn preview(state: &State, input: &Value) -> Result<Value, String> {
 
 /// Rebind deserialized source identity before accepting a project.
 pub(super) fn rebind_project(state:&mut State)->Result<(),String>{
+    let active=enabled(state);
     for (id,t) in &mut state.clip_treatments {
         let clip=state.clips.get(id).or_else(||state.audio_playlists.clip(id)).ok_or("Project treatment references a missing clip")?;
         let Content::Audio{source,..}=&clip.content else{return Err("Project spectral treatment requires audio".into())};
         let original=state.sources.get(source).ok_or("Project treatment source is missing")?;
         if t.source_id!=*source || t.original.sample_rate!=original.sample_rate || t.original.channels!=original.channels || t.original.samples!=original.samples {return Err("Project treatment source mismatch".into())}
-        *t=Treatment::build(source.clone(),original,t.edits.clone())?;
+        *t=if active { Treatment::build(source.clone(),original,t.edits.clone())? } else { Treatment { source_id:source.clone(), original:original.clone(), processed:original.clone(), edits:t.edits.clone() } };
     }
     Ok(())
 }

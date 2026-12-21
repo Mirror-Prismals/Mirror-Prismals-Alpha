@@ -1637,12 +1637,7 @@ impl Client {
         triangles: &[[f32; 24]],
     ) -> Result<(), String> {
         self.table_eye(view)?;
-        let cloud_frame = crate::base_system::layer_four::cloud_system::read_frame(view)?;
-        let bytes: Vec<u8> = cloud_frame
-            .iter()
-            .flatten()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
+        let bytes = crate::scene_assets::camera_light_bytes(view)?;
         self.wait()?;
         let mut mapped = ptr::null_mut();
         check(

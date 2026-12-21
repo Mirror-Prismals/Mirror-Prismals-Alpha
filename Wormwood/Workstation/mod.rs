@@ -2,6 +2,16 @@
 //! Free-time clips remain independent; optional warped audio uses the shared
 //! Cardinal musical-time map.
 //! No function in this module belongs in a real-time audio callback.
+// Import, edit, record and reload must agree on document capacity. The
+// piano roll has a separate GPU limit per clip. Never publish uneditable
+// clips, even if they would still fit in the document.
+pub(crate) mod limits {
+    pub const CLIPS: usize = 4096;
+    pub const SOURCES: usize = 1024;
+    pub const DOCUMENT_NOTES: usize = 65_536;
+    pub const DOCUMENT_POINTS: usize = 65_536;
+    pub const CLIP_NOTES: usize = 2048;
+}
 #[path="SampleGalaxy.rs"]
 pub(crate) mod sample_galaxy;
 #[path="SampleGalaxyAnalysis.rs"]
@@ -19,6 +29,8 @@ pub(crate) mod automation_3d;
 mod backend_tests;
 #[path = "Buses.rs"]
 pub(crate) mod buses;
+#[path = "RecordingFile.rs"]
+mod recording_file;
 #[path = "Document.rs"]
 mod document;
 #[path="Channels.rs"]
@@ -62,8 +74,10 @@ mod audio_playlists;
 pub(crate) mod cc_comp;
 #[path = "Recording.rs"]
 mod recording;
+#[path = "AutomationCapture.rs"]
+mod automation_capture;
 #[path = "MidiCapture.rs"]
-mod midi_capture;
+pub(crate) mod midi_capture;
 
 pub(crate) use document::{State, SharedSnapshot, dispatch};
 #[path="SharedDocument.rs"] mod shared_document;
@@ -84,6 +98,7 @@ pub(crate) mod gem_mesh;
 #[path = "PanelMotion.rs"]
 pub(crate) mod panel_motion;
 
+const TOUCH_LAYOUT: bool = crate::platform_profile::CURRENT.touch();
 #[path = "PanelLayoutCore.rs"]
 pub(crate) mod panel_layout_core;
 #[path = "ReloadProtocol.rs"]
@@ -192,6 +207,8 @@ pub(crate) mod stock_vu_meter;
 pub(crate) mod stock_tuner;
 #[path = "StockBalancePan.rs"]
 pub(crate) mod stock_balance_pan;
+#[path="TimelineEdits.rs"]
+mod timeline_edits;
 #[path = "SidechainRouting.rs"]
 pub(crate) mod sidechain_routing;
 #[path = "StockSidechain.rs"]
@@ -236,6 +253,7 @@ mod mixer_meters;
 
 #[path="MusicalTime.rs"] pub(crate) mod musical_time;
 
+#[path="ChoiceMenu.rs"] pub(crate) mod choice_menu;
 #[path="Varispeed.rs"] pub(crate) mod varispeed;
 #[path="RenderClock.rs"] pub(crate) mod render_clock;
 #[path="DelayCompensation.rs"] pub(crate) mod delay_compensation;
@@ -340,6 +358,7 @@ pub(crate) mod timeline_controls;
 
 #[path="AudioPreview.rs"] pub(crate) mod audio_preview;
 
+#[path = "MidiFile.rs"] pub(crate) mod midi_file;
 #[path = "AudioImport.rs"]
 pub(crate) mod audio_import;
 
@@ -437,3 +456,11 @@ pub(crate) mod meter_track;
 #[path="PadSampleEditor.rs"] pub(crate) mod pad_sample_editor;
 
 #[path="ClipEditing.rs"] pub(crate) mod clip_editing;
+
+// Temporary release cut. Keep project masks round-trippable and leave
+// independent waveform colouring, mixer meters and warp analysis alone.
+pub(crate) const SPECTRAL_EDITING: bool = false;
+#[path="Pcm.rs"] pub(crate) mod pcm;
+
+#[path = "Metronome.rs"]
+pub(crate) mod metronome;

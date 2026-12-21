@@ -12,6 +12,7 @@ pub(crate) struct Frame {
     pub playback_sequence:u64,
     pub playing:bool,
     pub recording:bool,
+    pub counting_in:bool,
     pub generation:u64,
     pub physical:[f32;MAX_INPUTS],
     pub physical_count:u8,
@@ -20,7 +21,7 @@ pub(crate) struct Frame {
     pub player_audio:[f32;2],
     pub matrix:[f32;4],
 }
-impl Default for Frame {fn default()->Self{Self{device_frame:0,playback_position:0,playback_sequence:0,playing:false,recording:false,generation:0,physical:[0.;MAX_INPUTS],physical_count:0,virtual_mic:0.,virtual_mic_available:false,player_audio:[0.;2],matrix:[0.;4]}}}
+impl Default for Frame {fn default()->Self{Self{device_frame:0,playback_position:0,playback_sequence:0,playing:false,recording:false,counting_in:false,generation:0,physical:[0.;MAX_INPUTS],physical_count:0,virtual_mic:0.,virtual_mic_available:false,player_audio:[0.;2],matrix:[0.;4]}}}
 struct Shared {
     slots:Box<[UnsafeCell<Frame>]>,read:AtomicUsize,write:AtomicUsize,
     dropped:AtomicU64,physical_count:AtomicUsize,

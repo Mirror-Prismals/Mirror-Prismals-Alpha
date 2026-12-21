@@ -8,6 +8,7 @@ pub(crate) struct State {
     event: Option<Value>,
     job: Option<Value>,
     dialog: bool,
+    pub(crate) panel: Option<export_dialog::Panel>,
     held: bool,
 }
 impl State {
@@ -94,6 +95,11 @@ impl State {
     }
     fn open(&mut self, host: &mut Host) -> Result<Value, String> {
         let snapshot = host.invoke("WorkstationDataSystem.Snapshot", Value::Null)?;
+        // Keep intentional silence after musical zero, but never prepend
+        // silence just because a prior edit needed extra storage frames.
+        let zero = snapshot["timeline_zero_seconds"].as_f64().unwrap_or(0.);
+        let start = snapshot["clips"].as_array().into_iter().flatten()
+            .filter_map(|c| c["start_seconds"].as_f64()).fold(zero, f64::min);
         let end = snapshot["clips"]
             .as_array()
             .into_iter()
@@ -108,7 +114,13 @@ impl State {
             .and_then(|a| a.first())
             .and_then(|s| s["sample_rate"].as_u64())
             .unwrap_or(48000);
-        export_dialog::open(&json!({"start_seconds":0.,"end_seconds":end,"sample_rate":rate}))?;
+        let defaults=json!({"start_seconds":start,"end_seconds":end.max(start),"sample_rate":rate,"timeline_zero_seconds":zero});
+        if export_dialog::HAS_WINDOW {
+            export_dialog::open(&defaults)?;
+        } else if self.panel.is_none() {
+            let root=crate::workstation::audio_library::user_root(host.root()).join("Exports");
+            self.panel=Some(export_dialog::Panel::new(defaults, root));
+        }
         self.dialog = true;
         Ok(json!({"dialog_open":true}))
     }
@@ -118,23 +130,35 @@ impl State {
         self.held = pressed;
         open
     }
+    fn update_dialog(&mut self, report:&Value)->Result<(),String>{
+        if let Some(panel)=&mut self.panel {panel.update(report);Ok(())}
+        else {export_dialog::update(report)}
+    }
     fn pump(&mut self, host: &mut Host, input: &Value) -> Result<Value, String> {
         if self.should_open(input) {
             self.open(host)?;
         }
         if self.dialog {
-            let action = export_dialog::poll()?;
+            let action = if let Some(panel)=&mut self.panel {panel.poll()} else {export_dialog::poll()?};
             match action["action"].as_str() {
+                Some("close") => {
+                    self.dialog=false;
+                    self.panel=None;
+                    if self.job.is_some(){return self.cancel(host);}
+                }
                 Some("start") => {
                     let mut request = action;
+                    // The user selected a delivery rate in the export dialog.
+                    // Raw host calls retain strict rate checking by default.
+                    request["convert_sources"]=json!(true);
                     request["document_revision"] = host
                         .invoke("WorkstationDataSystem.Snapshot", Value::Null)?["revision"]
                         .clone();
                     match self.begin(host, &request) {
-                        Ok(report) => export_dialog::update(&report)?,
+                        Ok(report) => self.update_dialog(&report)?,
                         Err(error) => {
                             let report = json!({"phase":"failed","progress":0.,"error":error});
-                            export_dialog::update(&report)?;
+                            self.update_dialog(&report)?;
                             return Ok(report);
                         }
                     }
@@ -142,7 +166,7 @@ impl State {
                 Some("cancel") => {
                     if self.job.is_some() {
                         let report = self.cancel(host)?;
-                        export_dialog::update(&report)?;
+                        self.update_dialog(&report)?;
                     }
                 }
                 _ => {}
@@ -153,7 +177,7 @@ impl State {
         // Only update while running or at its terminal transition. A validation
         // error shown above must not be replaced by an old/idle export status.
         if self.dialog && advanced {
-            export_dialog::update(&report)?;
+            self.update_dialog(&report)?;
         }
         Ok(report)
     }
@@ -189,9 +213,9 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             state.cancel(host).and_then(|report| {
                 if state.dialog {
                     if owned_job {
-                        export_dialog::update(&report)?;
+                        state.update_dialog(&report)?;
                     }
-                    export_dialog::close()?;
+                    if state.panel.take().is_none(){export_dialog::close()?;}
                 }
                 state.dialog = false;
                 state.held = false;

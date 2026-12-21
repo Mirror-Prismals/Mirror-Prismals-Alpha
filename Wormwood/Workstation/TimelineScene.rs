@@ -72,7 +72,7 @@ fn midi_preview(clip: &Value, from: f64, span: f64, rows: &mut [[f32; 4]]) -> Re
     let notes = clip["notes"].as_array().ok_or("MIDI preview needs notes")?;
     if notes.is_empty() { return Ok(()); }
     let quarters = number(&clip["length_quarters"])?;
-    if quarters <= 0. || notes.len() > 2048 { return Err("invalid MIDI preview bounds".into()); }
+    if quarters <= 0. || notes.len() > super::limits::CLIP_NOTES { return Err("invalid MIDI preview bounds".into()); }
     let mut source = Vec::with_capacity(notes.len());
     let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
     for note in notes {
@@ -365,7 +365,8 @@ impl Kit {
                 0.001,
                 scale as f32,
             ];
-            if let Some(track)=tracks.iter().find(|t|t["id"]==clip["track"]){colors[count]=Some(super::track_color::from_row(track));}
+            colors[count]=if clip["clip_style"]["muted"]==true {Some(0x343438)}
+            else {clip["clip_style"]["color"].as_u64().map(|c|c as u32).or_else(||tracks.iter().find(|t|t["id"]==clip["track"]).map(super::track_color::from_row))};
             packed[at + 1] = [
                 asset.root as f32,
                 asset.end as f32,
@@ -457,7 +458,8 @@ impl Kit {
             .find(|factor| magnitude * factor >= target_step)
             .unwrap_or(10.)
             * magnitude;
-        let first = (start / step).ceil() * step;
+        let zero = value["timeline_zero_seconds"].as_f64().unwrap_or(0.);
+        let first = zero + ((start - zero) / step).ceil() * step;
         let tick_count = (((start + seconds - first) / step).floor() + 1.).clamp(0., 32.);
         header[6] = [
             world(body_left + (first - start) / seconds * body_width, 0.)[0] as f32,
@@ -689,8 +691,12 @@ mod tests {
         assert_eq!(rows[HEADER][0], 2.);
         assert_eq!(rows[HEADER][3], 1.);
         let pose = rows[DYNAMIC_BASE + 3];
-        let expected = (100. + super::super::arrangement::BODY_OFFSET + (700. - super::super::arrangement::BODY_OFFSET - 57.) * 0.25 - 500.) * 1.3 / 800.;
+        // With no visible controls the full canvas runs from x=100 to 800.
+        // A four-second clip at 4s in this 16s view occupies [275, 450].
+        let expected = (275. - 500.) * 1.3 / 800.;
         assert!((pose[0] as f64 - expected).abs() < 1e-7);
+        let width_px = rows[DYNAMIC_BASE + 5][0] as f64 * pose[3] as f64 * 800. / 1.3;
+        assert!((width_px - 175.).abs() < 1e-4);
         kit.append(&mut rows, view, &Value::Null).unwrap();
         assert!(rows[HEADER..HEADER + 8].iter().flatten().all(|v| *v == 0.));
     }
@@ -818,12 +824,20 @@ mod tests {
   let kit=Kit::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
   let mut rows=vec![[0.;4];END];
   let view=Viewport{width:1000.,height:800.,canvas_scale:1.};
-  kit.append(&mut rows,view,&json!({"canvas":{"left":100.,"top":100.,"width":700.,"height":400.},
+  let mut packet=json!({"canvas":{"left":100.,"top":100.,"width":700.,"height":400.},
    "start_seconds":-4.,"seconds_per_width":16.,"scroll_tracks":0,
    "tracks":[{"id":"one","name":"One","kind":"midi","gain":1.}],
-   "clips":[{"id":"clip","track":"one","start_seconds":0.,"duration_seconds":4.}]})).unwrap();
-  let pose=rows[DYNAMIC_BASE+3];let offset=super::super::arrangement::BODY_OFFSET;let expected=(100.+offset+(700.-offset-57.)*0.25-500.)*1.3/800.;
-  assert!((pose[0] as f64-expected).abs()<1e-7);assert!(rows.iter().flatten().all(|n|n.is_finite()));
+   "clips":[{"id":"clip","track":"one","start_seconds":0.,"duration_seconds":4.}]});
+  // Zero is one quarter of the distance from -4 to +12. An explicit
+  // time axis with a visible left rail and arm controls spans [132, 760].
+  for (body, zero_px) in [(Value::Null,275.),(json!([132.,200.,628.,300.]),289.)] {
+   packet["bar_body"]=body;
+   kit.append(&mut rows,view,&packet).unwrap();
+   let pose=rows[DYNAMIC_BASE+3];
+   let screen_x=pose[0] as f64*800./1.3+500.;
+   assert!((screen_x-zero_px).abs()<1e-4);
+   assert!(rows.iter().flatten().all(|n|n.is_finite()));
+  }
  }
 }
 

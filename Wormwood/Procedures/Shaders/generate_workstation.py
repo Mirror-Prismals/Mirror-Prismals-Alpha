@@ -80,8 +80,43 @@ struct VertexOutput {@builtin(position) position:vec4<f32>,@location(0) screen:v
 }
 '''
 (ROOT / 'workstation.wgsl').write_text(BANNER + wgsl_vertex + wgsl(SOURCE) + (ROOT/'theatre_camera.wgsl').read_text() + '''
-@fragment fn fs_main(input:VertexOutput)->@location(0) vec4<f32>{let tf=max(length(dpdx(input.cameraData.xy)),length(dpdy(input.cameraData.xy)));if(input.cameraMaterial>=300. && input.cameraMaterial<324.){return objectSurface(vec4<f32>(input.cameraData.xyz,input.cameraMaterial),tf);}if((input.cameraData.w>=112. && input.cameraData.w<117. && floor(input.cameraData.w)!=114.)){return exteriorSurface(input.cameraData,max(length(dpdx(input.cameraData.xyz)),length(dpdy(input.cameraData.xyz))));}if(input.cameraData.w>=117. && input.cameraData.w<121.){return carpetSurface(input.cameraData,max(length(dpdx(input.cameraData.xyz)),length(dpdy(input.cameraData.xyz))));}if(input.cameraData.w>=106.0 && input.cameraData.w<112.0){return tableSurface(input.cameraData,tf);}if(input.cameraData.w>=99.5 && (input.cameraData.w<=104.5 || input.cameraData.w==114.)){return theatreSample(input.cameraData);}if(input.cameraData.w>89.5){return vec4<f32>(input.cameraData.xyz,1.0);}if(gemRow(9).z>0.5&&gemBackdropVisible(input.screen)){discard;}return workstationShade(input.screen);}
+// Keep packed surface IDs and light settings constant across camera triangles.
+// Regular, split and retained views all shade the same camera feed.
+fn theatreCameraColor(input:VertexOutput)->vec4<f32>{
+ let tag=input.cameraMaterial;
+ let surface=vec4<f32>(input.cameraData.xyz,tag);
+ let uvSize=max(length(dpdx(surface.xy)),length(dpdy(surface.xy)));
+ let size=max(length(dpdx(surface.xyz)),length(dpdy(surface.xyz)));
+ if tag>=300. && tag<324. {return objectSurface(surface,uvSize);}
+ if tag>=112. && tag<117. && floor(tag)!=114. {return exteriorSurface(surface,size);}
+ if tag>=117. && tag<121. {return carpetSurface(surface,size);}
+ if tag>=106. && tag<112. {return tableSurface(surface,uvSize);}
+ if tag>=99.5 && (tag<=104.5 || tag==114.) {return theatreSample(surface);}
+ return vec4<f32>(surface.xyz,1.);
+}
+@fragment fn fs_main(input:VertexOutput)->@location(0) vec4<f32>{
+ if input.cameraMaterial>89.5 {return theatreCameraColor(input);}
+ if(gemRow(9).z>0.5&&gemBackdropVisible(input.screen)){discard;}
+ return workstationShade(input.screen);
+}
 ''')
+
+glsl_fragment = '''
+// Coordinates interpolate. The packed ID and light settings are flat.
+void main(){
+ vec4 surface=vec4(cameraData.xyz,cameraMaterial);
+ float uvSize=max(length(dFdx(surface.xy)),length(dFdy(surface.xy)));
+ float size=max(length(dFdx(surface.xyz)),length(dFdy(surface.xyz)));
+ if(cameraMaterial>=300. && cameraMaterial<324.){pixel=objectSurface(surface,uvSize);return;}
+ if(cameraMaterial>=112. && cameraMaterial<117. && floor(cameraMaterial)!=114.){pixel=exteriorSurface(surface,size);return;}
+ if(cameraMaterial>=117. && cameraMaterial<121.){pixel=carpetSurface(surface,size);return;}
+ if(cameraMaterial>=106. && cameraMaterial<112.){pixel=tableSurface(surface,uvSize);return;}
+ if(cameraMaterial>=99.5 && (cameraMaterial<=104.5 || cameraMaterial==114.)){pixel=theatreSample(surface);return;}
+ if(cameraMaterial>89.5){pixel=vec4(surface.xyz,1.);return;}
+ if(gemRow(9).z>0.5&&gemBackdropVisible(screen)){discard;}
+ pixel=workstationShade(screen);
+}
+'''
 
 vertex_body = '''void main(){gl_Position=position;screen=position.xy/position.w;cameraData=vertexData;cameraMaterial=vertexData.w;gl_Position.z=2.0*position.z-position.w;}\n'''
 for name, version, precision in [('gl', '#version 330 core\n', ''),
@@ -97,7 +132,7 @@ flat out float cameraMaterial;
 in vec2 screen;in vec4 cameraData;flat in float cameraMaterial;out vec4 pixel;
 uniform highp sampler2D workstationData;
 vec4 gemRow(int index){return texelFetch(workstationData,ivec2(index%256,index/256),0);}
-''' + SOURCE + (ROOT/'theatre_camera.glsl').read_text() + '\nvoid main(){float tf=max(length(dFdx(cameraData.xy)),length(dFdy(cameraData.xy)));if(cameraMaterial>=300. && cameraMaterial<324.){pixel=objectSurface(vec4(cameraData.xyz,cameraMaterial),tf);return;}if((cameraData.w>=112. && cameraData.w<117. && floor(cameraData.w)!=114.)){pixel=exteriorSurface(cameraData,max(length(dFdx(cameraData.xyz)),length(dFdy(cameraData.xyz))));return;}if(cameraData.w>=117. && cameraData.w<121.){pixel=carpetSurface(cameraData,max(length(dFdx(cameraData.xyz)),length(dFdy(cameraData.xyz))));return;}if(cameraData.w>=106.0 && cameraData.w<112.0){pixel=tableSurface(cameraData,tf);return;}if(cameraData.w>=99.5 && (cameraData.w<=104.5 || cameraData.w==114.)){pixel=theatreSample(cameraData);return;}if(cameraData.w>89.5){pixel=vec4(cameraData.xyz,1.0);return;}if(gemRow(9).z>0.5&&gemBackdropVisible(screen)){discard;}pixel=workstationShade(screen);}\n')
+''' + SOURCE + (ROOT/'theatre_camera.glsl').read_text() + glsl_fragment)
 
 (ROOT / 'workstation.vert').write_text('''#version 450
 ''' + BANNER + '''struct SceneVertex {vec4 position;vec4 data;};
@@ -112,4 +147,4 @@ void main(){vec4 position=scene.vertices[gl_VertexIndex].position;gl_Position=po
 ''' + BANNER + '''layout(location=0) in vec2 screen;layout(location=1) in vec4 cameraData;layout(location=2) flat in float cameraMaterial;layout(location=0) out vec4 pixel;
 layout(set=0,binding=0,std430) readonly buffer WorkstationData {vec4 rows[];} workstationData;
 vec4 gemRow(int index){return workstationData.rows[index];}
-''' + SOURCE + (ROOT/'theatre_camera.vulkan.glsl').read_text() + '\nvoid main(){float tf=max(length(dFdx(cameraData.xy)),length(dFdy(cameraData.xy)));if(cameraMaterial>=300. && cameraMaterial<324.){pixel=objectSurface(vec4(cameraData.xyz,cameraMaterial),tf);return;}if((cameraData.w>=112. && cameraData.w<117. && floor(cameraData.w)!=114.)){pixel=exteriorSurface(cameraData,max(length(dFdx(cameraData.xyz)),length(dFdy(cameraData.xyz))));return;}if(cameraData.w>=117. && cameraData.w<121.){pixel=carpetSurface(cameraData,max(length(dFdx(cameraData.xyz)),length(dFdy(cameraData.xyz))));return;}if(cameraData.w>=106.0 && cameraData.w<112.0){pixel=tableSurface(cameraData,tf);return;}if(cameraData.w>=99.5 && (cameraData.w<=104.5 || cameraData.w==114.)){pixel=theatreSample(cameraData);return;}if(cameraData.w>89.5){pixel=vec4(cameraData.xyz,1.0);return;}if(gemRow(9).z>0.5&&gemBackdropVisible(screen)){discard;}pixel=workstationShade(screen);}\n')
+''' + SOURCE + (ROOT/'theatre_camera.vulkan.glsl').read_text() + glsl_fragment)

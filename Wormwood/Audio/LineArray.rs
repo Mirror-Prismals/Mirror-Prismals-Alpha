@@ -1,6 +1,6 @@
 //! Cardinal theatre cabinet propagation. Geometry/route preparation runs off callback;
 //! only the preallocated Mixer and complete route snapshots enter native audio.
-use super::{V, cross, dot, length, sub, unit};
+use super::{V, air, cross, dot, length, sub, unit};
 
 pub(crate) const MAX_CABINETS: usize = 48;
 const HISTORY: usize = 262144;
@@ -15,12 +15,16 @@ pub(crate) struct Cabinet {
     pub up: V,
     pub horizontal: [f32; 3],
     pub vertical: [f32; 3],
+    /// Broad off-axis pressure at 90 degrees, relative to the on-axis level.
+    /// Zero retains an ideal beam. This is source radiation, never wall leakage.
+    pub off_axis_pressure: [f32; 3],
     pub band_gain: [f32; 3],
     pub gain: f32,
 }
 impl Cabinet {
     pub fn validate(&self) -> Result<(), String> {
         if self.bus >= 4
+            || self.off_axis_pressure.iter().any(|p| !(0.0..0.5).contains(p))
             || !self.gain.is_finite()
             || !(0.0..=16.).contains(&self.gain)
             || self
@@ -66,42 +70,22 @@ impl Cabinet {
                 (-std::f32::consts::LN_2 * (2. * angle / width.max(1.)).powi(2)).exp()
             }
         };
-        self.band_gain[band] * lobe(h, self.horizontal[band]) * lobe(v, self.vertical[band])
+        let beam = lobe(h, self.horizontal[band]) * lobe(v, self.vertical[band]);
+        // Keep the authored coverage (including both -6 dB edges) exact.
+        // Outside it, smoothly approach a broader, darker cabinet response.
+        // The exponent matches the original slope at half pressure.
+        let spill = self.off_axis_pressure[band] * (1. + 0.35 * (z / length(delta)).min(0.) as f32);
+        let pressure = if beam >= 0.5 || spill == 0. {
+            beam
+        } else {
+            spill + (0.5 - spill) * (2. * beam).powf(0.5 / (0.5 - spill))
+        };
+        self.band_gain[band] * pressure
     }
-    /// Bounded single-edge diffraction approximation, prepared off callback.
-    /// A detour must have two clear segments; no arbitrary through-wall leak.
-    pub fn propagation(&self,listener:V,geometry:&dyn super::geometry::Geometry)->[f32;3] {
-        let delta=sub(listener,self.position);let distance=length(delta);
-        if distance<0.04{return [1.;3];}
-        if distance>=180. {return [0.;3];}
-        let direction=unit(delta);
-        let Some(_hit)=geometry.trace(self.position,direction,distance-0.02) else{return [1.;3];};
-        let side=unit(cross(direction,if direction[1].abs()<0.9{[0.,1.,0.]}else{[1.,0.,0.]}));
-        let vertical=unit(cross(side,direction));
-        let mut shortest=f64::INFINITY;
-        for radius in [0.5,1.,2.,4.] {for axis in [side,super::mul(side,-1.),vertical,super::mul(vertical,-1.)] {
-            let offset=super::mul(axis,radius);
-            let a=super::add(self.position,offset);let b=super::add(listener,offset);
-            let segments=[(self.position,a),(a,b),(b,listener)];
-            if segments.iter().all(|(a,b)|{let d=sub(*b,*a);let n=length(d);geometry.trace(*a,unit(d),n-0.02).is_none()}) {
-                shortest=shortest.min(distance+2.*radius);
-            }
-        }}
-        if !shortest.is_finite(){return [0.;3];}
-        let excess=(shortest-distance).max(0.);
-        // Representative frequencies for the existing <120 / <1800 / high bands.
-        [80.,500.,4000.].map(|hz|{
-            let fresnel=2.*excess*hz/343.;
-            ((distance/shortest)/(3.+20.*fresnel).sqrt()) as f32
-        })
-    }
-    pub fn diffracted_route(&self,listener:V,right:V,geometry:&dyn super::geometry::Geometry)->Voice {
-        let transmission=self.propagation(listener,geometry);
-        let mut voice=self.route(listener,right,true);
-        for i in 0..3 {voice.bands[i]*=transmission[i];}
-        voice
-    }
-    pub fn route(&self, listener: V, listener_right: V, visible: bool) -> Voice {
+    /// The listener batch owns obstruction. The cabinet owns radiation,
+    /// flight time and distance. Applying a visibility test here would mute
+    /// indirect sound a second time whenever the centre ray is blocked.
+    pub fn route(&self, listener: V, listener_right: V, transmission: [f32; 3]) -> Voice {
         let delta = sub(self.position, listener);
         let distance = length(delta);
         let pan = if distance > 0.001 {
@@ -109,22 +93,30 @@ impl Cabinet {
         } else {
             0.
         };
-        let falloff = if visible && distance < 180. {
-            self.gain * 4. / (distance as f32).max(4.)
-        } else {
-            0.
-        };
+        let pressure = self.gain * 4. / (distance as f32).max(4.);
         Voice {
             bus: self.bus,
             delay: (distance / 343.) as f32,
             left: (0.5 * (1. - pan)).sqrt(),
             right: (0.5 * (1. + pan)).sqrt(),
-            bands: std::array::from_fn(|i| falloff * self.polar(listener, i)),
+            bands: std::array::from_fn(|i| pressure * self.polar(listener, i) * transmission[i]),
             ..Voice::default()
         }
     }
-}
 
+    pub fn microphone(&self, listener: V, forward: V, transmission: [f32; 3]) -> Voice {
+        let delta = sub(self.position, listener);
+        let pickup = if length(delta) < 1e-4 {
+            1.
+        } else {
+            (0.5 * (1. + dot(unit(delta), forward))).clamp(0., 1.) as f32
+        };
+        let mut voice = self.route(listener, [0.; 3], transmission.map(|p| p * pickup));
+        voice.left = 0.5;
+        voice.right = 0.5;
+        voice
+    }
+}
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct Voice {
     pub bus: usize,
@@ -227,9 +219,14 @@ pub(crate) struct Mixer {
     alpha_low: f32,
     alpha_upper: f32,
     peaks: [f32; 4],
+    air_bank: Option<air::Bank>,
+    air: Box<[air::Filter; MAX_CABINETS]>,
 }
 impl Mixer {
     pub fn new(rate: u32) -> Result<Self, String> {
+        Self::prepare(rate, true)
+    }
+    fn prepare(rate: u32, cabinet: bool) -> Result<Self, String> {
         if !(8000..=192000).contains(&rate) {
             return Err("invalid cabinet sample rate".into());
         }
@@ -250,7 +247,9 @@ impl Mixer {
         });
         Ok(Self {
             rate,
-            equalize: true,
+            equalize: cabinet,
+            air_bank: cabinet.then(|| air::Bank::new(rate)),
+            air: Box::new([air::Filter::default(); MAX_CABINETS]),
             history: vec![[0.; 3]; 4 * HISTORY].into_boxed_slice(),
             filters,
             low: [0.; 4],
@@ -266,9 +265,8 @@ impl Mixer {
     }
     /// Plate radiation uses the same bounded propagation mixer without PA cabinet EQ.
     pub fn uncolored(rate: u32) -> Result<Self, String> {
-        let mut mixer = Self::new(rate)?;
-        mixer.equalize = false;
-        Ok(mixer)
+        // The plate already owns its air response in PlateRoom.
+        Self::prepare(rate, false)
     }
     /// Invalidate history by sample count, never clear large buffers in callback.
     pub fn reset(&mut self) {
@@ -283,8 +281,13 @@ impl Mixer {
             }
         }
         self.voices = [Voice::default(); MAX_CABINETS];
+        self.air.fill(air::Filter::default());
     }
     pub fn set_routes(&mut self, routes: Routes) {
+        if routes.count < self.targets.count {
+            self.air[routes.count.min(MAX_CABINETS)..self.targets.count.min(MAX_CABINETS)]
+                .fill(air::Filter::default());
+        }
         self.targets = routes;
     }
     pub fn begin_block(&mut self) {
@@ -316,6 +319,7 @@ impl Mixer {
             let target = self.targets.voices[i];
             let v = &mut self.voices[i];
             if self.filled == 0 || v.bus != target.bus {
+                self.air[i] = air::Filter::default();
                 *v = Voice {
                     bus: target.bus,
                     delay: target.delay,
@@ -335,30 +339,41 @@ impl Mixer {
                 v.bands[band] = clean(v.bands[band] + (target.bands[band] - v.bands[band]) * 0.002);
             }
             let read = |seconds: f32| {
-                let delay = seconds * self.rate;
-                if !delay.is_finite() || delay < 0. || delay >= (HISTORY - 2) as f32 || v.bus >= 4 {
-                    return 0.;
-                }
+                if !seconds.is_finite() || seconds < 0. || v.bus >= 4 { return 0.; }
+                // Beyond the ring's time horizon use its oldest interpolable
+                // sample. Continue actual distance loss without another mute
+                // boundary or any allocation on the device thread.
+                let delay = (seconds * self.rate).min((HISTORY - 2) as f32);
                 let whole = delay as usize;
-                if whole + 1 >= self.filled {
+                if whole > self.filled {
                     return 0.;
                 }
+                // The first delayed sample is already present. Only its
+                // older interpolation neighbour can predate the last reset.
                 let fraction = delay - whole as f32;
+                let older_weight = if whole < self.filled { fraction } else { 0. };
                 let a = (self.write + HISTORY - whole) % HISTORY;
                 let b = (a + HISTORY - 1) % HISTORY;
                 (0..3)
                     .map(|band| {
                         (self.history[v.bus * HISTORY + a][band] * (1. - fraction)
-                            + self.history[v.bus * HISTORY + b][band] * fraction)
+                            + self.history[v.bus * HISTORY + b][band] * older_weight)
                             * v.bands[band]
                     })
                     .sum::<f32>()
             };
+            let mut flight = v.delay;
             let mut sample = read(v.delay);
             if v.delay_fade < 1. {
                 let old = read(v.previous_delay);
                 sample = old + (sample - old) * v.delay_fade;
+                flight = v.previous_delay + (v.delay - v.previous_delay) * v.delay_fade;
                 v.delay_fade = (v.delay_fade + 1. / (0.02 * self.rate)).min(1.);
+            }
+            if let Some(bank) = &self.air_bank {
+                // Use the unsaturated flight time. A clipped history read must
+                // never stop the spectral loss or turn a far path bright.
+                sample = self.air[i].apply(bank, 343.0 * flight, sample);
             }
             out[0] += sample * v.left;
             out[1] += sample * v.right;
@@ -381,9 +396,26 @@ mod tests {
             up: [0., 1., 0.],
             horizontal: [90.; 3],
             vertical: [30.; 3],
+            off_axis_pressure: [0.; 3],
             band_gain: [1.; 3],
             gain: 1.,
         }
+    }
+    #[test]
+    fn off_axis_spill_preserves_coverage_and_rolls_off_treble_first() {
+        let mut c = cabinet();
+        c.off_axis_pressure = [0.38, 0.17, 0.065];
+        c.validate().unwrap();
+        for i in 0..3 {
+            assert_eq!(c.polar([0., 0., 1.], i), 1.);
+            assert!((c.polar([1., 0., 1.], i) - 0.5).abs() < 1e-6);
+            let above = c.polar([0., 1., 0.], i);
+            let rear = c.polar([0., 0., -1.], i);
+            assert!(rear > 0. && rear < above);
+            assert!((above - c.off_axis_pressure[i]).abs() < 1e-6);
+        }
+        c.off_axis_pressure[2] = 0.5;
+        assert!(c.validate().is_err());
     }
     #[test]
     fn cabinet_polar_and_distance_follow_authored_axes() {
@@ -391,21 +423,182 @@ mod tests {
         c.validate().unwrap();
         assert!((c.polar([0., 0., 10.], 1) - 1.).abs() < 1e-6);
         assert!((c.polar([10., 0., 10.], 1) - 0.5).abs() < 1e-6);
-        let route = c.route([0., 0., 8.], [1., 0., 0.], true);
+        let route = c.route([0., 0., 8.], [1., 0., 0.], [1.;3]);
         assert!((route.bands[1] - 0.5).abs() < 1e-6);
-        assert_eq!(c.route([0., 0., 8.], [1., 0., 0.], false).bands, [0.; 3]);
+        assert_eq!(c.route([0., 0., 8.], [1., 0., 0.], [0.;3]).bands, [0.; 3]);
     }
     #[test]
     fn theatre_camera_pan_reverses_ears_without_changing_distance_or_spectrum() {
         let c=cabinet();let position=[4.,0.,10.];
-        let facing=c.route(position,[1.,0.,0.],true);
-        let reverse=c.route(position,[-1.,0.,0.],true);
+        let facing=c.route(position,[1.,0.,0.],[1.;3]);
+        let reverse=c.route(position,[-1.,0.,0.],[1.;3]);
         assert!(facing.left>facing.right);
         assert_eq!(facing.left,reverse.right);assert_eq!(facing.right,reverse.left);
         assert_eq!(facing.bands,reverse.bands);assert_eq!(facing.delay,reverse.delay);
-        let outside=c.route([1000.,0.,0.],[1.,0.,0.],true);
-        assert_eq!(outside.bands,[0.;3]);
+        let outside=c.route([0.,0.,1000.],[1.,0.,0.],[1.;3]);
+        assert_eq!(outside.bands,[0.004;3]);
     }
+    #[test]
+    fn listener_transmission_survives_obstruction_and_reaches_audio_once() {
+        use crate::audio::{acoustic::{Listener, Source, State}, geometry::{Geometry, Snapshot}};
+        let room = Snapshot::parse(&serde_json::json!({
+            "revision":1, "origin":[0,0,0], "triangles":[],
+            "solids":[{"min":[-1.,-2.,3.9],"max":[1.,2.,4.1]},
+                      {"min":[-10.,-3.,-2.],"max":[-9.9,3.,10.]},
+                      {"min":[9.9,-3.,-2.],"max":[10.,3.,10.]}]
+        })).unwrap();
+        let c = cabinet();
+        let listener = Listener {position:[0.,0.,8.],forward:[0.,0.,-1.],up:[0.,1.,0.]};
+        assert!(!room.visible(listener.position, c.position, 64.));
+        // Same ID and position on purpose. PA observations must never consume
+        // ChucK slots, and both estimates should agree down to f32 rounding.
+        let source = Source {id:c.id, position:c.position, channel:0};
+        let mut state = State::default();
+        for _ in 0..7 {
+            state.advance_with_cabinets(&room, listener, &[source], std::slice::from_ref(&c),
+                0., 1., 20).unwrap();
+            if !state.batch_active() { break; }
+        }
+        assert!(!state.batch_active());
+        let level = state.responses[&c.id].pre_falloff as f32;
+        assert!(level > 0. && level < 1.);
+        assert_eq!(state.rig[0].pre_falloff[1], level);
+        let routes = settled_routes(&room, listener, std::slice::from_ref(&c), false);
+        let voice = routes.voices[0];
+        assert_eq!(voice.bands, state.rig[0].pre_falloff.map(|p| 0.5*p));
+        assert_eq!(voice.delay, (8. / 343.) as f32);
+        assert_eq!(voice.left, voice.right);
+        let mic = settled_routes(&room, listener, std::slice::from_ref(&c), true);
+        assert_eq!(mic.voices[0].bands, voice.bands);
+        assert_eq!(c.microphone(listener.position,[0.,0.,1.],[level;3]).bands,[0.;3]);
+        // No secondary echo mixer here. The cabinet signal itself must arrive.
+        let mut mixer = Mixer::new(48000).unwrap();
+        mixer.set_routes(routes);
+        let mut energy = 0.;
+        for n in 0..4096 {
+            let y = mixer.frame([if n == 0 { 1. } else { 0. }, 0., 0., 0.]);
+            energy += y[0] * y[0];
+        }
+        assert!(energy.is_finite() && energy > 0.);
+    }
+
+    #[test]
+    fn full_rig_reuses_one_listener_batch_without_stealing_ambient_channels() {
+        use crate::audio::{acoustic::{Listener, Source, State, RAYS}, geometry::{Geometry, Hit}};
+        use std::cell::Cell;
+        // Controlled room. The direct line is always blocked. Only the
+        // visibility of the source from the bounce points changes.
+        struct Room { launches: Cell<usize>, connected: bool }
+        impl Geometry for Room {
+            fn revision(&self) -> u64 { 1 }
+            fn trace(&self, origin:V, dir:V, limit:f64) -> Option<Hit> {
+                if limit == 64. && origin == [0.;3] {
+                    self.launches.set(self.launches.get()+1);
+                }
+                Some(Hit {position:crate::audio::add(origin,dir),normal:crate::audio::mul(dir,-1.),distance:1.})
+            }
+            fn visible(&self, start:V, _:V, _:f64) -> bool { self.connected && length(start)>0.5 }
+            fn wall_distance(&self, _:V, _:V, _:f64) -> f64 { 0. }
+        }
+        let listener = Listener {position:[0.;3],forward:[0.,0.,1.],up:[0.,1.,0.]};
+        let sources:Vec<_> = (0..17).map(|channel| Source {
+            id:channel as u64+1,channel, position:[0.,0.,10.]
+        }).collect();
+        let mut cabinets:Vec<_> = (0..24).map(|i| Cabinet {
+            id:i+1, bus:i as usize%4, position:[i as f64*0.1,0.,10.], ..cabinet()
+        }).collect();
+        let mut gains = Vec::new();
+        for connected in [false,true] {
+            let room = Room {launches: Cell::new(0), connected};
+            let mut state = State::default();
+            for _ in 0..7 {
+                state.advance_with_cabinets(&room,listener,&sources,&cabinets,0.,1.,RAYS).unwrap();
+            }
+            assert_eq!(room.launches.get(),RAYS);
+            assert_eq!(state.responses.len(),17);
+            assert_eq!(state.rig.len(),24);
+            assert!(state.rig.iter().all(|c| c.pre_falloff[1] == state.responses[&1].pre_falloff as f32));
+            gains.push(state.rig[0].pre_falloff[1]);
+            cabinets.swap(0,1);
+            state.advance_with_cabinets(&room,listener,&[],&cabinets,0.01,1.,2).unwrap();
+            assert!(state.rig[0].matches(&cabinets[0]));
+            assert!(state.responses.is_empty());
+            state.advance_with_cabinets(&room,listener,&[],&[],0.02,1.,2).unwrap();
+            assert!(state.rig.is_empty());
+        }
+        // Three of the six bounces return near the origin. With the
+        // initial centre observation that gives 3 open and 4 blocked checks.
+        assert_eq!(gains[0], 0.004);
+        assert!((gains[1] - (3. + 4. * gains[0]) / 7.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn sealed_wall_has_no_outdoor_floor_and_a_real_opening_carries_sound() {
+        use crate::audio::{acoustic::Listener, geometry::Snapshot};
+        // Clear sky in all but a handful of directions. Neither the centre
+        // line nor the six offset probes point through the off-axis doorway.
+        let c = cabinet();
+        let ear = Listener {position:[0.,0.,8.],forward:[0.,0.,-1.],up:[0.,1.,0.]};
+        let gain = |close:bool, material:&str, thickness:f64| {
+            let mut solids = vec![];
+            for (left,right) in [(-8., 1.),(3.,8.),(1.,3.)] {
+                if !close && left == 1. { continue; }
+                solids.push(serde_json::json!({"min":[left,-4.,4.-thickness/2.],
+                    "max":[right,4.,4.+thickness/2.],"material":material}));
+            }
+            let room=Snapshot::parse(&serde_json::json!({
+                "revision":1,"origin":[0,0,0],"triangles":[], "solids":solids,
+                "acoustic_openings":[[2.,0.,4.]]
+            })).unwrap();
+            settled_routes(&room, ear, std::slice::from_ref(&c), false).voices[0].bands
+        };
+        let shut = gain(true,"stone",0.55);
+        let open = gain(false,"stone",0.55);
+        assert!(shut[0] < 0.02 && shut[0] > shut[1] && shut[1] > shut[2], "{shut:?}");
+        assert!(open[1] > shut[1]*10., "open {open:?}, sealed {shut:?}");
+        assert!(gain(true,"wood",0.55)[1] > shut[1]);
+        assert!(gain(true,"stone",0.1)[1] > shut[1]);
+    }
+
+    #[test]
+    fn offsets_and_bounces_cannot_step_through_a_thin_face() {
+        use crate::audio::{acoustic::Listener, geometry::Snapshot};
+        let c = cabinet();
+        let ear = Listener {position:[0.,0.,8.],forward:[0.,0.,-1.],up:[0.,1.,0.]};
+        // The forward probe would sit behind this wall. A connection
+        // starting exactly on the hit could also miss the wall itself.
+        let scene = Snapshot::parse(&serde_json::json!({
+            "revision":1, "origin":[0,0,0], "solids":[],
+            "triangles":[[[-100.,-100.,7.9],[100.,-100.,7.9],[100.,100.,7.9]],
+                         [[-100.,-100.,7.9],[-100.,100.,7.9],[100.,100.,7.9]]],
+            "triangle_materials":["stone","stone"]
+        })).unwrap();
+        let bands = settled_routes(&scene, ear, &[c], false).voices[0].bands;
+        assert!((bands[1] - 0.001).abs() < 1e-6, "{bands:?}");
+    }
+
+    #[test]
+    fn far_cabinets_keep_falloff_and_pcm_beyond_the_previous_boundaries() {
+        let c=cabinet();
+        for metres in [179.,180.,181.,512.,700.,1000.,2000.] {
+            let v=c.route([0.,0.,metres],[1.,0.,0.],[1.;3]);
+            assert_eq!(v.bands,[4./metres as f32;3]);
+            assert_eq!(v.delay,(metres/343.) as f32);
+        }
+        // At the highest supported rate a kilometre exceeds the delay
+        // ring. It must remain audible without wrapping to a recent sample.
+        let mut mixer=Mixer::uncolored(192000).unwrap();
+        let mut routes=Routes::default();
+        routes.count=1;
+        routes.voices[0]=c.route([0.,0.,1000.],[1.,0.,0.],[1.;3]);
+        mixer.set_routes(routes);
+        for i in 0..HISTORY-2 {
+            let out=mixer.frame([if i==0 {1.} else {0.},0.,0.,0.]);
+            assert_eq!(out,[0.;2]);
+        }
+        assert!(mixer.frame([0.;4])[0]>0.);
+    }
+
     #[test]
     fn four_buses_do_not_feed_another_cabinet_group() {
         let mut m = Mixer::new(8000).unwrap();
@@ -454,10 +647,30 @@ mod tests {
     }
 }
 
-#[cfg(test)]mod diffraction_tests {
- use super::*;use crate::audio::geometry::Snapshot;use serde_json::json;
- fn subwoofer()->Cabinet{Cabinet{id:1,bus:1,position:[0.,1.,1.],forward:[0.,0.,1.],up:[0.,1.,0.],horizontal:[360.;3],vertical:[360.;3],band_gain:[1.;3],gain:1.}}
- fn geometry(wide:bool)->Snapshot{Snapshot::parse(&json!({"revision":1,"origin":[0.,0.,0.],"triangles":[],"solids":[{"min":[if wide{-100.}else{-0.9},if wide{-100.}else{0.},-0.8],"max":[if wide{100.}else{0.9},if wide{100.}else{1.7},0.8]}]})).unwrap()}
- #[test]fn bass_wraps_cabinet_but_not_unbounded_wall(){let c=subwoofer();let back=[0.,1.,-3.];let g=c.propagation(back,&geometry(false));assert!(g[0]>0.1&&g[0]>g[1]&&g[1]>g[2],"{g:?}");assert_eq!(c.propagation(back,&geometry(true)),[0.;3]);}
- #[test]fn clear_path_and_omni_polar_are_preserved(){let c=subwoofer();assert_eq!(c.propagation([0.,1.,4.],&geometry(false)),[1.;3]);assert_eq!(c.polar([0.,1.,4.],0),c.polar([0.,1.,-3.],0));}
+#[cfg(test)]
+pub(crate) fn settled_routes<G: super::geometry::Geometry>(
+    geometry: &G,
+    listener: super::acoustic::Listener,
+    cabinets: &[Cabinet],
+    microphone: bool,
+) -> Routes {
+    let mut state = super::acoustic::State::default();
+    for _ in 0..7 {
+        state.advance_with_cabinets(geometry, listener, &[], cabinets, 0., 1., super::acoustic::RAYS).unwrap();
+        if !state.batch_active() { break; }
+    }
+    assert!(!state.batch_active() && state.version > 0);
+    let right = cross(listener.forward, listener.up);
+    let mut routes = Routes::default();
+    for (c, r) in cabinets.iter().zip(&state.rig) {
+        assert!(r.matches(c));
+        routes.voices[routes.count] = if microphone {
+            c.microphone(listener.position, listener.forward, r.pre_falloff)
+        } else {
+            c.route(listener.position, right, r.pre_falloff)
+        };
+        routes.count += 1;
+    }
+    assert_eq!(routes.count, cabinets.len());
+    routes
 }

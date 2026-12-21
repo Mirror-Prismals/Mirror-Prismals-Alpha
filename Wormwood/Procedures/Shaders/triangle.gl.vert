@@ -12,7 +12,9 @@ vec2 terrainMaterialUV(float encoded){
  return vec2(mod(code,2048.0),floor(code/2048.0))/scale;
 }
 // END ADAPTIVE TERRAIN UV
+out vec4 lampClip;
 void main() {
+    lampClip=vec4(position.xyw,float(gl_VertexID/3));
     screen=position.xy/position.w;viewDistance=position.w;gl_Position=position;
     gl_Position.z=2.0*gl_Position.z-gl_Position.w;
     data=vertexData;

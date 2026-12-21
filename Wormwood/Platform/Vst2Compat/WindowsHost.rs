@@ -304,13 +304,28 @@ fn exchange(input: &mut ChildStdin, output: &mut ChildStdout, request: &Request)
 const BLOCK: usize = 512;
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 
+#[path="Stock.rs"]
+mod stock;
+enum Backend { Dll(Worker), Stock(stock::Device) }
+impl Backend {
+    fn request(&mut self,operation:&str,fields:Value,audio:Vec<u8>,timeout:Duration)->Reply{
+        match self {
+            Self::Dll(w)=>w.request(operation,fields,audio,timeout),
+            Self::Stock(_) if operation=="close"=>Ok((Value::Null,vec![])),
+            Self::Stock(_)=>Err("Stock devices use their inline controls".into()),
+        }
+    }
+}
 struct Insert {
     row: Value,
-    worker: Worker,
+    worker: Backend,
     rate: u32,
     inputs: usize,
     outputs: usize,
     held: [u8; 128],
+    wheel: u8,
+    parameters: Vec<Value>,
+    updates: std::collections::BTreeMap<u32,f64>,
 }
 
 #[derive(Default)]
@@ -337,9 +352,9 @@ impl Host {
                 json!({"index": index, "name": format!("{stem} ({bits}-bit)"), "format":"VST2",
                    "plugin_id": entry.path.to_string_lossy()})
             })
-            .collect();
+            .chain(stock::catalog()).collect();
         json!({"available":true, "scanned":!self.root.as_os_str().is_empty(),
-            "catalog":catalog, "inserts":self.inserts.iter().map(|entry| &entry.row).collect::<Vec<_>>()})
+            "catalog":catalog, "inserts":self.inserts.iter().map(Insert::snapshot).collect::<Vec<_>>()})
     }
 
     pub(crate) fn has_track(&self, track: &str, instrument_only: bool) -> bool {
@@ -352,13 +367,23 @@ impl Host {
         !self.inserts.is_empty()
     }
 
+    // CC timing is evaluated on many short spans. Do not ask every stock
+    // device to calculate its UI response curve just to read its latency.
+    pub(crate) fn latency_before_insert(&self, id:u64) -> usize {
+        let Some(index)=self.inserts.iter().position(|entry|entry.row["id"]==id) else {return 0};
+        let track=&self.inserts[index].row["track"];
+        self.inserts[..index].iter()
+            .filter(|entry| &entry.row["track"]==track && entry.runs())
+            .map(|entry| entry.row["latency_frames"].as_u64().unwrap_or(0) as usize)
+            .sum()
+    }
     pub(crate) fn latency(&self, track: &str, chain: &str) -> usize {
         if chain != "playback" {
             return 0;
         }
         self.inserts
             .iter()
-            .filter(|entry| entry.row["track"] == track && entry.row["bypassed"] != true)
+            .filter(|entry| entry.row["track"] == track && entry.runs())
             .map(|entry| entry.row["latency_frames"].as_u64().unwrap_or(0) as usize)
             .sum()
     }
@@ -380,6 +405,25 @@ impl Host {
                 );
             }
             Some("add") => return self.add(q),
+            Some("move" | "reorder") => {
+                // Move the live worker with its processor. Never swap a
+                // different lane's slot or put an effect before an instrument.
+                let item=self.inserts.iter().find(|item|item.row["id"]==q["id"] && item.row["instrument"]!=true)
+                    .ok_or("Choose a playback effect to reorder")?;
+                let positions=self.inserts.iter().enumerate()
+                    .filter(|(_,e)|e.row["track"]==item.row["track"] && e.row["instrument"]!=true)
+                    .map(|(i,_)|i).collect::<Vec<_>>();
+                let mut from=positions.iter().position(|&i|self.inserts[i].row["id"]==q["id"]).unwrap();
+                let to=if q["op"]=="move"{
+                    if q["direction"].as_i64().ok_or("Missing direction")?<0 {from.saturating_sub(1)}
+                    else {(from+1).min(positions.len()-1)}
+                } else { (q["index"].as_u64().ok_or("Missing effect index")? as usize).min(positions.len()-1) };
+                while from!=to {
+                    let next=if from<to {from+1} else {from-1};
+                    self.inserts.swap(positions[from],positions[next]);
+                    from=next;
+                }
+            }
             Some("status" | "tick") => {}
             Some("hide") => {
                 for entry in &mut self.inserts {
@@ -388,13 +432,35 @@ impl Host {
                     }
                 }
             }
-            Some("remove" | "bypass" | "save" | "restore" | "toggle_editor") => {
+            Some("remove" | "bypass" | "save" | "restore" | "toggle_editor" | "stock_parameter") => {
                 let index = self
                     .inserts
                     .iter()
                     .position(|entry| entry.row["id"] == q["id"])
                     .ok_or("Unknown Windows VST2 insert")?;
                 let entry = &mut self.inserts[index];
+                if let Backend::Stock(device)=&entry.worker {
+                    let response=match q["op"].as_str().unwrap(){
+                        "stock_parameter"=>Some(device.control(q,entry.rate)?),
+                        "save"=>{
+                            let mut state=device.control(&json!({"op":"save"}),entry.rate)?["state"].clone();
+                            state["bypassed"]=entry.row["bypassed"].clone();
+                            return Ok(json!({"state":serde_json::to_vec(&state).map_err(|e|e.to_string())?,"plugin_id":entry.row["plugin_id"],"format":"Stock"}))
+                        }
+                        "restore"=>{
+                            let bytes:Vec<u8>=serde_json::from_value(q["state"].clone()).map_err(|e|e.to_string())?;
+                            let state:Value=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+                            let row=device.control(&json!({"restore":state}),entry.rate)?;
+                            entry.row["bypassed"]=json!(state["bypassed"]==true);
+                            Some(row)
+                        }
+                        _=>None,
+                    };
+                    if let Some(r)=response{
+                        entry.row["latency_frames"]=r["latency_frames"].clone();
+                        return Ok(self.status())
+                    }
+                }
                 match q["op"].as_str().unwrap() {
                     "toggle_editor" => entry.editor_command("toggle_editor")?,
                     "remove" => {
@@ -410,6 +476,9 @@ impl Host {
                         let bypassed = q["value"].as_bool().ok_or("Missing bypass state")?;
                         if bypassed && entry.row["instrument"] == true {
                             entry.release_notes()?;
+                        }
+                        if let Backend::Stock(device)=&entry.worker {
+                            if !entry.parameters.is_empty(){device.control(q,entry.rate)?;}
                         }
                         entry.row["bypassed"] = json!(bypassed);
                     }
@@ -436,7 +505,7 @@ impl Host {
                             CONTROL_TIMEOUT,
                         )?;
                     }
-                    _ => unreachable!(),
+                    _ => return Err("Not a stock insert".into()),
                 }
             }
             _ => return Err("This operation is unavailable for Windows VST2 inserts".into()),
@@ -444,9 +513,64 @@ impl Host {
         Ok(self.status())
     }
 
+    pub(crate) fn automation_catalog(&self)->Value{
+        let devices:Vec<_>=self.inserts.iter().filter(|p|!p.parameters.is_empty())
+            .map(|p|json!({"id":p.row["id"],"track":p.row["track"],"label":p.row["name"],
+                "instrument":p.row["instrument"],"chain":"playback","parameters":p.parameters})).collect();
+        json!({"devices":devices})
+    }
+    pub(crate) fn automate(&mut self,id:u64,parameter:u32,value:f64)->Result<(),String>{
+        let p=self.inserts.iter_mut().find(|p|p.row["id"]==id).ok_or("Unknown automation target")?;
+        if !value.is_finite() || !(0. ..=1.).contains(&value) || parameter as usize>=p.parameters.len() {
+            return Err("Invalid VST2 automation value".into());
+        }
+        if let Backend::Stock(device)=&mut p.worker {
+            return device.automate(parameter,value,p.rate);
+        }
+        if p.row["available"]==true && p.row["bypassed"]!=true {p.updates.insert(parameter,value);}
+        Ok(())
+    }
+    pub(crate) fn reset_stock_automation(&mut self,track:&str){
+        for entry in self.inserts.iter_mut().filter(|p|p.row["track"]==track){
+            if let Backend::Stock(device)=&mut entry.worker {device.reset_automation();}
+        }
+    }
+    pub(crate) fn read_automation(&mut self,id:u64,parameter:u32)->Option<f64>{
+        let p=self.inserts.iter_mut().find(|p|p.row["id"]==id && p.row["available"]==true)?;
+        if let Backend::Stock(device)=&p.worker {
+            return device.control(&json!({"op":"read_automation","parameter":parameter}),p.rate).ok()?.as_f64()
+                .filter(|v|(0. ..=1.).contains(v));
+        }
+        if p.row["editor_open"]!=true{return None;}
+        let (data,_)=p.worker.request("parameters",json!({"index":parameter}),Vec::new(),Duration::from_millis(200)).ok()?;
+        // Older workers return the complete parameter list for the same op.
+        data["parameters"].as_array()?.iter().find(|v|v["id"]==parameter)?["value"].as_f64()
+    }
+    pub(crate) fn stage_sidechain(&mut self,id:u64,pcm:&[[f32;2]])->Result<(),String>{
+        if let Some(Insert{worker:Backend::Stock(device),..})=self.inserts.iter_mut().find(|p|p.row["id"]==id){
+            return device.stage(pcm)
+        }
+        Err("Unknown sidechain".into())
+    }
     fn add(&mut self, q: &Value) -> Result<Value, String> {
         if q["chain"].as_str().unwrap_or("playback") != "playback" {
             return Err("Windows VST2 is available on playback inserts".into());
+        }
+        if let Some(key)=q["stock"].as_str(){
+            let (_,name)=stock::CATALOG.iter().find(|(k,_)|*k==key).ok_or("Unknown stock device")?;
+            let track=q["track"].as_str().filter(|s|!s.is_empty()).ok_or("Select a lane")?;
+            let rate=q["sample_rate"].as_u64().filter(|r|(8000..=384000).contains(r)).map(|r|r as u32).or(self.rate).unwrap_or(48000);
+            let id=q["restore_id"].as_u64().unwrap_or_else(||self.next_id.saturating_add(1));
+            if id==0||self.inserts.iter().any(|i|i.row["id"]==id){return Err("Duplicate stock insert ID".into())}
+            let device=stock::Device::new(key)?;
+            self.next_id=self.next_id.max(id);
+            let row=json!({"id":id,"plugin_id":key,"track":track,"chain":"playback","name":name,"format":"Stock",
+                "owner_kind":q["track_kind"],"instrument":false,"stock":true,"available":true,"bypassed":false,
+                "latency_frames":0,"native_editor_supported":false,"editor_open":false});
+            let parameters=serde_json::from_value(device.control(&json!({"op":"automation_catalog"}),rate)?)
+                .map_err(|e|e.to_string())?;
+            self.inserts.push(Insert{row,worker:Backend::Stock(device),rate,inputs:2,outputs:2,held:[0;128],wheel:0,parameters,updates:Default::default()});
+            let mut result=self.status();result["insert"]=json!(id);return Ok(result)
         }
         let index = q["index"]
             .as_u64()
@@ -498,11 +622,15 @@ impl Host {
             "editor_open":false});
         self.inserts.push(Insert {
             row,
-            worker,
+            worker:Backend::Dll(worker),
             rate,
             inputs,
             outputs,
             held: [0; 128],
+            wheel: 0,
+            parameters:info["parameters"].as_array().into_iter().flatten().take(4096)
+                .map(|p|json!({"id":p["id"],"label":p["name"],"writable":true})).collect(),
+            updates:Default::default(),
         });
         let mut status = self.status();
         status["insert"] = json!(id);
@@ -516,12 +644,18 @@ impl Host {
         rate: u32,
         held: &[f32; 128],
         reset: bool,
+        wheel: u8,
     ) -> Result<(), String> {
         for entry in self
             .inserts
             .iter_mut()
-            .filter(|entry| entry.row["track"] == track && entry.row["bypassed"] != true)
+            .filter(|entry| entry.row["track"] == track && entry.runs())
         {
+            if let Backend::Stock(device)=&mut entry.worker{
+                device.process(pcm,rate,reset||rate!=entry.rate)?;
+                entry.rate=rate;
+                continue;
+            }
             if entry.rate != rate {
                 return Err("Windows VST2 insert sample rate changed. Reload the insert at the current rate.".into());
             }
@@ -531,7 +665,7 @@ impl Host {
                 }
                 continue;
             }
-            if let Err(error) = entry.process(pcm, held, reset) {
+            if let Err(error) = entry.process(pcm, held, reset, wheel) {
                 entry.row["available"] = json!(false);
                 entry.row["unavailable_reason"] = json!(error);
                 if entry.row["instrument"] == true {
@@ -545,6 +679,21 @@ impl Host {
 }
 
 impl Insert {
+    // Stock EQ evaluates its own automated bypass. Its linear phase path
+    // must stay aligned while a CC clip switches the filter in or out.
+    fn runs(&self)->bool{
+        self.row["bypassed"]!=true || (matches!(&self.worker,Backend::Stock(_)) && !self.parameters.is_empty())
+    }
+    fn snapshot(&self)->Value{
+        let mut row=self.row.clone();
+        if let Backend::Stock(device)=&self.worker {
+            if let Ok(Value::Object(fields))=device.control(&json!({}),self.rate){
+                row.as_object_mut().unwrap().extend(fields);
+                row["state"]["bypassed"]=row["bypassed"].clone();
+            }else{row["available"]=json!(false);}
+        }
+        row
+    }
     fn editor_command(&mut self, operation: &str) -> Result<(), String> {
         let (result, _) = self
             .worker
@@ -557,7 +706,7 @@ impl Insert {
     }
 
     fn release_notes(&mut self) -> Result<(), String> {
-        self.process(&mut [[0.; 2]], &[0.; 128], true)
+        self.process(&mut [[0.; 2]], &[0.; 128], true, 0)
     }
 
     fn process(
@@ -565,9 +714,14 @@ impl Insert {
         pcm: &mut [[f32; 2]],
         held: &[f32; 128],
         reset: bool,
+        wheel: u8,
     ) -> Result<(), String> {
         let mut midi = Vec::new();
         if self.row["instrument"] == true {
+            if self.wheel != wheel || (reset && wheel != 0) {
+                midi.push([0, 0xb0, 1, wheel]);
+                self.wheel = wheel;
+            }
             for (note, velocity) in held.iter().enumerate() {
                 let previous = self.held[note];
                 let current = (velocity.clamp(0., 1.) * 127.).round() as u8;
@@ -587,9 +741,12 @@ impl Insert {
                     input.extend_from_slice(&sample[channel].to_le_bytes());
                 }
             }
+            // Coalesce each parameter within this processing span. The VST2
+            // worker applies these updates before its first sample, in-process.
+            let parameters:Vec<_>=std::mem::take(&mut self.updates).into_iter().collect();
             let (_, output) = self.worker.request(
                 "process",
-                json!({"frames":chunk.len(), "midi":midi}),
+                json!({"frames":chunk.len(), "midi":midi,"parameters":parameters}),
                 input,
                 Duration::from_millis(500),
             )?;

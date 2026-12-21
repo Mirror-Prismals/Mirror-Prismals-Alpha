@@ -630,6 +630,11 @@
       "sha256": "5f585694d61e7e22ab24fe5464fa46cbe136f56797fe7e84bea3d060114761f0"
     },
     {
+      "bytes": 6875,
+      "path": "Prismals/Assets/Procedures/caves.json",
+      "sha256": "eac49c9f07f2bb85501c98de111891b00cb5138b0280927e8eba7bbc13902895"
+    },
+    {
       "bytes": 133305,
       "path": "Prismals/Assets/Procedures/caves.patch.json",
       "sha256": "bdca17a6826a1b2ac08fb8899adf15608193cc349593b3bec55b2e76c3ba37bf"
@@ -1020,9 +1025,9 @@
       "sha256": "c451ff7fab5c1c7ae3299b172ed15172478a4d6b22beda9aea082e32f1b0ab99"
     },
     {
-      "bytes": 10483,
+      "bytes": 10810,
       "path": "Prismals/src/world/mod.rs",
-      "sha256": "ae43d23f9b353a93912b8c7cfedd535fbd7210ffeb698a07fa08e13a8cc52902"
+      "sha256": "20de07c18634958110e9550c0dd65d1d3b0086e327b6fcdf7215983636117bf4"
     },
     {
       "bytes": 1977,
@@ -1090,6 +1095,31 @@
       "sha256": "e2a0c6600969ab30cbca24f7d5660b89994cc506e2bcfc457ba0458446698838"
     },
     {
+      "bytes": 23755,
+      "path": "Wormwood/Art/AppIcon/Windows/icon_128x128.png",
+      "sha256": "82cb071ef68eb2160d6af7ee55034b7df6e203b6c19a9b199f7de0478966fda2"
+    },
+    {
+      "bytes": 1463,
+      "path": "Wormwood/Art/AppIcon/Windows/icon_16x16.png",
+      "sha256": "043179d2a20061924e5e75cec06da15de6ca05689d843a3f8b850eec1a2a0ed3"
+    },
+    {
+      "bytes": 63489,
+      "path": "Wormwood/Art/AppIcon/Windows/icon_256x256.png",
+      "sha256": "52a1e6074c808545879612be1bd268aeb315defde91df9a58057216879fc48bb"
+    },
+    {
+      "bytes": 3388,
+      "path": "Wormwood/Art/AppIcon/Windows/icon_32x32.png",
+      "sha256": "6cd4c7441c3e72eeca30d7e5fd3c055b7080c78b0eff4425ae32f2f881a52be6"
+    },
+    {
+      "bytes": 8626,
+      "path": "Wormwood/Art/AppIcon/Windows/icon_32x32@2x.png",
+      "sha256": "40fe5d9d5d181dcace9c5151853d2d5ef936f6d0e8e2058b229d197c35d02f37"
+    },
+    {
       "bytes": 109380,
       "path": "Wormwood/Art/Audio/OmniSpeaker/OmniSpeaker.blend",
       "sha256": "3e6f3c55e1e17770c8200f8056e57fe1125a52dbaddac3417f17a5b19b88f20d"
@@ -1145,6 +1175,11 @@
       "sha256": "ba666112aa01c9567d6c430d4a3c5814b9854f0b92bbfdec703c8a8cd7b7a17a"
     },
     {
+      "bytes": 13454,
+      "path": "Wormwood/Art/AudioWorkstation/Baked/Drag/Edison2D.png",
+      "sha256": "c694c0cc01832dd8ec4903123768ae0f1f4d495fa731e9c5456af26fe82767a9"
+    },
+    {
       "bytes": 11203,
       "path": "Wormwood/Art/AudioWorkstation/Baked/Drag/GemMeter_Ivory.png",
       "sha256": "812eb64bd0a310ee8d4c028d67af04a9845ae92a7c2509882500acf5da2d6240"
@@ -1168,6 +1203,11 @@
       "bytes": 39906,
       "path": "Wormwood/Art/AudioWorkstation/Baked/Drag/TapeClip_Long.png",
       "sha256": "f11d451774f71682cee71b25105cbd711757498da0e7d345a4fa6282052d9385"
+    },
+    {
+      "bytes": 1638400,
+      "path": "Wormwood/Art/AudioWorkstation/Baked/Edison2D.rgba8",
+      "sha256": "b72ef6fc934e002387ed9b2f8398993b796ab8a8e3c2af33a55ffb23e342a92e"
     },
     {
       "bytes": 572256,
@@ -1498,6 +1538,11 @@
       "bytes": 3801,
       "path": "Wormwood/Art/AudioWorkstation/Baked/WorkflowIcons/manifest.json",
       "sha256": "3172c0f2082bf67dffba022645f9fa5387e246b8c4ba8f2ae37656a88238c299"
+    },
+    {
+      "bytes": 737280,
+      "path": "Wormwood/Art/AudioWorkstation/Baked/WorkflowIcons/panel-controls.rgba8",
+      "sha256": "686039d944b9ca82300073ad90e06ecf027e4a88abdf8328853c39a4e453408d"
     },
     {
       "bytes": 48640,
@@ -3755,9 +3800,9 @@
       "sha256": "66b929b93d2f66016d042f142d678d04628e82344383c7e8d4710a7fbfde57e8"
     },
     {
-      "bytes": 2118,
+      "bytes": 2142,
       "path": "Wormwood/Art/AudioWorkstation/CardinalThemes/July.json",
-      "sha256": "f9c6dbc849c21a189d3f5c98141f9b5941759ca216b13b7d19c13d45179e01e9"
+      "sha256": "5b34bd76970b1c25b493bfe378c261c6343b4aaeaa7858c05b70b2bab94b6752"
     },
     {
       "bytes": 2029,
@@ -7025,6 +7070,11 @@
       "sha256": "f699320d45e3c7c91fe85ca1551a1dfa9872274dc9971cd68faaf04ba4edd7e9"
     },
     {
+      "bytes": 151471,
+      "path": "Wormwood/Art/AudioWorkstation/WorkflowIcons/Source/panel-controls.blend",
+      "sha256": "9c77acaf5fe1f56647f5a2653846006f1058da0fa4c62f67e723e2627a0e06f0"
+    },
+    {
       "bytes": 159012,
       "path": "Wormwood/Art/AudioWorkstation/WorkflowIcons/Source/piano-controls.blend",
       "sha256": "d8611e8ff06cf731d873b1c3f49b366bc1c2fa09640c0b7f37da622915922b81"
@@ -8730,6 +8780,11 @@
       "sha256": "fea6fd1904b8d2a7d89184a8deb2a4198da12cfc8f6180ed0bd7c7feda41c8ec"
     },
     {
+      "bytes": 10891,
+      "path": "Wormwood/Audio/AirAbsorption.rs",
+      "sha256": "216de86946370ea2a283fbdd007d88f453eaa673b8390829a5963ad4d1851b02"
+    },
+    {
       "bytes": 1700,
       "path": "Wormwood/Audio/DesktopAudio.rs",
       "sha256": "a7ec44333990fafae6b2ac5cb4b3b24953d45f902751c50b9c71f9d4ee8888da"
@@ -8745,19 +8800,19 @@
       "sha256": "59ddc5d4cb0eb5caca06e4436c5c481dc614dcd6aa9911ca12aafaa5fbf892ee"
     },
     {
-      "bytes": 6240,
+      "bytes": 6284,
       "path": "Wormwood/Audio/InputCapture.rs",
-      "sha256": "4e77937ec8b5e4d3f5e1a0a7e39a636f56051130f2d1f8ec1572bcba32d284b6"
+      "sha256": "62450eeecb2d2139b39eafa6ca8efb178c9c7f82358642559a31631b740fbbfe"
     },
     {
-      "bytes": 16745,
+      "bytes": 26750,
       "path": "Wormwood/Audio/LineArray.rs",
-      "sha256": "1f5408932c4557b25bf94f09f7a8b330da1bf6db92f23f12577e97dbcd216a12"
+      "sha256": "5b4c308d8bcb74abc85d97f98098df5d9e7b38d0297c07782d80cbdbf66509e2"
     },
     {
-      "bytes": 19835,
+      "bytes": 18887,
       "path": "Wormwood/Audio/PlateAuditionTests.rs",
-      "sha256": "d42faefaa1f371abdd22e820f48f9f3850ab908cd5db7e298588ffa5fc1cd479"
+      "sha256": "a38de8ecd69d9bb91577f6b4af812fff488f99000d4277b1bd4ba49aa1f7120c"
     },
     {
       "bytes": 6858,
@@ -8775,24 +8830,24 @@
       "sha256": "703ebc4b4369a4475d8c423a00b8e3f9c320e87e5e474209e6eff8887f9ef6de"
     },
     {
-      "bytes": 29092,
+      "bytes": 29184,
       "path": "Wormwood/Audio/Plugins/native/AudioUnit.mm",
-      "sha256": "1d63de3087967f1c2d68c18d1cc2f711e6d16d50a8173b89c075add7fe763b0f"
+      "sha256": "4ab28b946cb4228e84b7aec4b9970d794a67f23995659266bdeced59cf594025"
     },
     {
-      "bytes": 5512,
+      "bytes": 5369,
       "path": "Wormwood/Audio/Plugins/native/AutomationParameters.h",
-      "sha256": "be985cd37b4b5e48f3e9b8687cd2227c684fa4a124cf4f63a4c660115ce43fee"
+      "sha256": "d7f232dc8c7c56477e02120a96a5d32424656fcb5d2bcc78d98109ad16b6750a"
     },
     {
-      "bytes": 2863,
+      "bytes": 2868,
       "path": "Wormwood/Audio/Plugins/native/Bridge.h",
-      "sha256": "fe51c16d5739bf135a821390e6f99f72e48b06a55d9a65d2737ac155545af179"
+      "sha256": "cf8384e1bc6a4eb6b28a67a912331364f87fafd008de4ee91adc960d86f29840"
     },
     {
-      "bytes": 60037,
+      "bytes": 59189,
       "path": "Wormwood/Audio/Plugins/native/Bridge.mm",
-      "sha256": "31ed6def147bcd4f927884ab34ae07197b4189958ec758cd897afdb40eb14de4"
+      "sha256": "0c0dd324911aba14db798de8dba69f20f1a910718a4f564802a2682fcb468b91"
     },
     {
       "bytes": 229,
@@ -8800,9 +8855,9 @@
       "sha256": "802503895de707a5e2695b01de34ef4b58f492a092a4e4b016297401dfdf3b69"
     },
     {
-      "bytes": 48470,
+      "bytes": 48638,
       "path": "Wormwood/Audio/Plugins/native/Clap.cpp",
-      "sha256": "1c7577d02e8ec99889ac35c36920f3bab3776926f36c29ea0e0c443e81d63e02"
+      "sha256": "b74ea4cbba8dd5171156d40549b57a2b5fdd5c58a9d90d95e09ed646e3d88ae7"
     },
     {
       "bytes": 3581,
@@ -8850,9 +8905,9 @@
       "sha256": "f66a2ac6fc0f9b1c7da8d75d1007f13f7a74c67a53de6fcd811fa12d23e682a8"
     },
     {
-      "bytes": 6956,
+      "bytes": 7102,
       "path": "Wormwood/Audio/Plugins/native/Host/Vst3Host.h",
-      "sha256": "58b26306e449187f277e1c76dccdd1b517fd070cbb0ff21aeb56f0cd59e20a02"
+      "sha256": "a1ad8f75e9d2dea6b1e3583cb742821a2ebedd6cd7cb9209dad6aa7387b15a6a"
     },
     {
       "bytes": 1713,
@@ -8860,19 +8915,24 @@
       "sha256": "2a905248d8d029d42b93c132af118c1e74f7528a8e393b953c3b689c14a7a91e"
     },
     {
-      "bytes": 2943,
+      "bytes": 3272,
       "path": "Wormwood/Audio/Plugins/native/MirrorStock.h",
-      "sha256": "4d81415923e542947f805385975a256d4c7f03dfe4f14550858558691180caf6"
+      "sha256": "69305319ccedb0ccd9f747fdcb7e40c4910e4208381134ea7e3560071f8058f1"
     },
     {
-      "bytes": 18838,
+      "bytes": 23237,
       "path": "Wormwood/Audio/Plugins/native/NativeUI.mm",
-      "sha256": "611f2c885ddcc252cc8c1269bd0898526cf3c38ebd3a5198ab7e11200501b225"
+      "sha256": "a4771a2734f50a639cd0f0c372661eafada68cf3891ea10006fcc7697ca973eb"
     },
     {
-      "bytes": 2709,
+      "bytes": 7077,
+      "path": "Wormwood/Audio/Plugins/native/PortableStock.cpp",
+      "sha256": "dfe770516c61adc6c8cd1baa872addfba3da5cc01c4cea73d9da529762a4696d"
+    },
+    {
+      "bytes": 4032,
       "path": "Wormwood/Audio/Plugins/native/StockBalancePan.h",
-      "sha256": "f9ced01aca66f6828e30cc6d0de5603cac48e92f307a1a71c4e4402b55a4734a"
+      "sha256": "8ac6ce36dedcf64f678392aa4e2590802a935749faf945a9ab95e33bc698eb1e"
     },
     {
       "bytes": 6755,
@@ -8883,6 +8943,11 @@
       "bytes": 3095,
       "path": "Wormwood/Audio/Plugins/native/StockEq.h",
       "sha256": "ef7b6d9a53de5319bd0948cf1ca41b56100dc20ac51ebd1867d28126aed55dda"
+    },
+    {
+      "bytes": 3138,
+      "path": "Wormwood/Audio/Plugins/native/StockEqAutomation.h",
+      "sha256": "e0c2b722ed7836a8f03d3e6523e4ba140c51a07dc17685507b489894d25e8f1c"
     },
     {
       "bytes": 6566,
@@ -8910,9 +8975,9 @@
       "sha256": "fcd9d6294b1778736bba8f0b7579f2c0ba89a3892085c111e99c37757a0d4231"
     },
     {
-      "bytes": 1317,
+      "bytes": 6971,
       "path": "Wormwood/Audio/Plugins/native/StockVuMeter.h",
-      "sha256": "f4879166d5670c909544c3de3b5830074954f05fab64b1d1b159c6c42aee1f47"
+      "sha256": "3bfc14b525a93a048715b6a2190f1b89d14cc95c6ed423e6e89ddb82ab618aa3"
     },
     {
       "bytes": 11446,
@@ -8935,9 +9000,9 @@
       "sha256": "5dc7c68b9398224968dbca56678f4b2cf9763a5d80a891ab57f42647b2e963e3"
     },
     {
-      "bytes": 26777,
+      "bytes": 27372,
       "path": "Wormwood/Audio/Plugins/native/Vst3.cpp",
-      "sha256": "58f1bd50ec03e8f2e8db677c49de77bc1ce171d6b1ad75f54a12070dc9c75b4d"
+      "sha256": "b523eda7213e41db193c87935a57d9c7934c800bc5029fe6b8d984c8984aace2"
     },
     {
       "bytes": 1093,
@@ -11080,9 +11145,9 @@
       "sha256": "c907213904924bd7e1d0ad2291481121b6a8ddabfb8ae1257324977424cd47d1"
     },
     {
-      "bytes": 8252,
+      "bytes": 9510,
       "path": "Wormwood/Audio/ReflectionAuditionTests.rs",
-      "sha256": "1b9cf6043730e37d4b486c95e60e80855b167d6140528746e53f006293a590a2"
+      "sha256": "3949e005540b64018ebebc8d5a1c53cdb775eb578d7b3cbafd334747a04c1898"
     },
     {
       "bytes": 957,
@@ -11090,29 +11155,29 @@
       "sha256": "77d9f9904acbb4a569eabec41b6246d0b70e1ca93c7d4093fbd653231b7aeb6c"
     },
     {
-      "bytes": 17763,
+      "bytes": 11327,
       "path": "Wormwood/Audio/ReflectionDsp.rs",
-      "sha256": "8d1d7bd7b8a810874a198e820e4449b77b684413e2e11f4021b3aeaaa21673a2"
+      "sha256": "6be90f4c61ac93ef9a7d8289322d2b204db30f25281b4e62b37460b73fe7ea02"
     },
     {
-      "bytes": 14870,
+      "bytes": 20569,
       "path": "Wormwood/Audio/ReflectionRouting.rs",
-      "sha256": "aab900b86fca9419ad5a3a57cb4b6bdb6d52c2cfa28c34d933c9a264f2b29ac9"
+      "sha256": "c725930400af0f5e2a9309f4c76a8715f294cfbc4f72054675b3d58562e0fe47"
     },
     {
-      "bytes": 13799,
+      "bytes": 12284,
       "path": "Wormwood/Audio/Reflections.rs",
-      "sha256": "e344499e6c096c56fdcdebf93daf9717b3fcf1356c3a1cb33e7261ee0db4087c"
+      "sha256": "79968bc6daeb1e074fd7b9ff1056207389d01bf1b360647712069e5fd5f49260"
     },
     {
-      "bytes": 53291,
+      "bytes": 55855,
       "path": "Wormwood/Audio/Transport.rs",
-      "sha256": "2fd554eb37bafb9ca6511fb40f77b0a92da47128d653596a2da3da47fb37f5b3"
+      "sha256": "2eb2a13ef27ea6fe2137bf3e65192856631c998ac4011505906a309daeb25b9a"
     },
     {
-      "bytes": 9936,
+      "bytes": 10566,
       "path": "Wormwood/Audio/Volumes.rs",
-      "sha256": "98611b26362dd82c8c8e0bc0540223f8c74fc71cbca8ff56683342b47aded53e"
+      "sha256": "2ca9a4960bebb30b542820a89d7c99e7842597d1ebe3fa9cb3fb3c74265825bc"
     },
     {
       "bytes": 1055,
@@ -11120,9 +11185,9 @@
       "sha256": "b00ef6ef7747123d07c66455199046176ef183a76cb1d0f0db296368ae7b171e"
     },
     {
-      "bytes": 23400,
+      "bytes": 29987,
       "path": "Wormwood/Audio/acoustic.rs",
-      "sha256": "f8841d7c80451dc5b9c453a0a66dc4a36510a579ab8de0cfa2d3e358a1e4de9f"
+      "sha256": "68f3757eeaded7494b351a472cd3708d123b5b434774eb83ad537ef1fde2d53b"
     },
     {
       "bytes": 13626,
@@ -11130,9 +11195,9 @@
       "sha256": "43e6aaa2f164acae879bf974915f9f79d36d2951be243bcc4ce291e954369c53"
     },
     {
-      "bytes": 37095,
+      "bytes": 37167,
       "path": "Wormwood/Audio/chuck.rs",
-      "sha256": "209d70c71507ae6f836cf2d7835133c41afcb2508717df8e7ee0b0633754833d"
+      "sha256": "e319b6c6721d0543a3b141702e081bd5170bb59ccd16f8553bfd2127b998ac83"
     },
     {
       "bytes": 6681,
@@ -11140,14 +11205,14 @@
       "sha256": "4d999b3da74a42fa2ca1aa1f4f18502e1dba93d7d17024cb05532693871b5483"
     },
     {
-      "bytes": 11168,
+      "bytes": 18655,
       "path": "Wormwood/Audio/geometry.rs",
-      "sha256": "dd8114d1c7fddcb8bcce9479753db4ac0ca220baef455e747ee60987e91c58a9"
+      "sha256": "c50ad5f78f39aac4ec7a00e15b62f06ec7992af934589d1e9978cc8f7abad591"
     },
     {
-      "bytes": 2178,
+      "bytes": 2227,
       "path": "Wormwood/Audio/mod.rs",
-      "sha256": "d3914cd3eac2161cc3616671f2885412afdb212bdda6d506a89f4aa564ee4d7e"
+      "sha256": "77ce41c7b3278f45ab7092cb69bf39c29d63480d3e7c6e19609bd49ed5ba8910"
     },
     {
       "bytes": 18092,
@@ -11160,9 +11225,9 @@
       "sha256": "ede4c249395edbf093c9f517964cb1bb907cdb01c8c60b388af8b46078b272a5"
     },
     {
-      "bytes": 1934,
+      "bytes": 2256,
       "path": "Wormwood/Audio/native/CMakeLists.txt",
-      "sha256": "8cf9fa0ae73c3d841fb70dd705f52dc4d9d36eaa1ad8188bcf354e19633d9c5e"
+      "sha256": "ca92e016965cdd6162b34fc7d958a7d50a6ed6e59cc983fd111e9ff2b572c987"
     },
     {
       "bytes": 3501,
@@ -11860,14 +11925,14 @@
       "sha256": "10ccce6791ec2965cbd708065891224bae48c2589207dbcf33e1fca68da414a3"
     },
     {
-      "bytes": 12751,
+      "bytes": 12757,
       "path": "Wormwood/BaseEntity.rs",
-      "sha256": "caac782507c3e296291b4785a0248fe88f157c30dd7e7ccfd0665388e271054c"
+      "sha256": "d2fa619666c4d5d40dc23f7f72a5940771fc52ce92e6d476442b15a4d0277bbc"
     },
     {
-      "bytes": 45850,
+      "bytes": 46502,
       "path": "Wormwood/BaseSystem/LayerFive/ApplicationSystem.rs",
-      "sha256": "119846edd15e24f3071388a8449c277147fdd0f187c5107be0df6ec2b4999c04"
+      "sha256": "49d17425986398aaeeebe456e40264d54d5088e02f512485991dc1ac2b2a017e"
     },
     {
       "bytes": 4114,
@@ -11875,9 +11940,9 @@
       "sha256": "188edc5fc702301cdf8f7487181e73b51ab22a140c3375edbb50b04cc5b3e9b8"
     },
     {
-      "bytes": 301983,
+      "bytes": 321335,
       "path": "Wormwood/BaseSystem/LayerFive/AudioWorkstationSystem.rs",
-      "sha256": "4800181eb2b832aac95db9b371f90adb363c2255b0eb263d80f4e43d3f85cd32"
+      "sha256": "77cbf37eb4639018e8f2e21b04c09314bc56ebe888e73be69e0b7c94c15a8283"
     },
     {
       "bytes": 11461,
@@ -11885,14 +11950,14 @@
       "sha256": "4ed233db5dfa79531cce17b827d87af14a2d6aa739e56a73188009a365cc88a3"
     },
     {
-      "bytes": 14998,
+      "bytes": 15132,
       "path": "Wormwood/BaseSystem/LayerFive/CraftingSystem.rs",
-      "sha256": "efa3307d4f5d374c038b0d3fdb36789a450034cb23c3dc16aa01798e8b87bc88"
+      "sha256": "bc67f0a9426eeb799e2c6f589eec6eddc4ddf1f8626706b9e103a6b1d6678b42"
     },
     {
-      "bytes": 10069,
+      "bytes": 9978,
       "path": "Wormwood/BaseSystem/LayerFive/CueSystem.rs",
-      "sha256": "38548d5b82293a460e066cbdefa3cf397b5fe5a67ff38edc02fbf7cfab0fca6d"
+      "sha256": "bc2a4dd8a965f3c0455dd09e461dfcfadb9ef2849703a582fc885b1aa8816607"
     },
     {
       "bytes": 11231,
@@ -11915,9 +11980,9 @@
       "sha256": "76b1949c229315c593d4c6f8f6a9de9810813f71e61d739167629983f6e06162"
     },
     {
-      "bytes": 117654,
+      "bytes": 129441,
       "path": "Wormwood/BaseSystem/LayerFive/EnvironmentAudioSystem.rs",
-      "sha256": "9d965ef90c06f0e127a81a7e4e1175e7d963c9d898767c386c15a5106648b906"
+      "sha256": "f2a458c356cc56f21b4e362754aa48004d32dfc60001a24234a973cc88ffc15d"
     },
     {
       "bytes": 5282,
@@ -11960,14 +12025,14 @@
       "sha256": "189696844c1a737465de2dadda299f725af930e8342a1d60f5615d4c517162ac"
     },
     {
-      "bytes": 14635,
+      "bytes": 14654,
       "path": "Wormwood/BaseSystem/LayerFive/PhoneSystem.rs",
-      "sha256": "689118845eaa0d8274950f2fcebcd5e554d33ede3cca7aac42107ec5203a0424"
+      "sha256": "ab6338a34fab9693d9ea253c189f4b497b3e24de0468c3549d7a458c22009fe9"
     },
     {
-      "bytes": 60540,
+      "bytes": 63862,
       "path": "Wormwood/BaseSystem/LayerFive/PlanetNavigationSystem.rs",
-      "sha256": "50381da0d7c4e09731db5d49af4c2f832038a1c5afdc6012f722fd427113e533"
+      "sha256": "6910caa8a17692246345448ec3a5cb4f775e326b290dd5b6bb61d17a203da5fe"
     },
     {
       "bytes": 20369,
@@ -11990,9 +12055,9 @@
       "sha256": "419bb0eff6dd33e396278182dad775813185cf2fb6580a24ea5f197eccbe5e76"
     },
     {
-      "bytes": 2917,
+      "bytes": 3017,
       "path": "Wormwood/BaseSystem/LayerFive/SecurityCameraSystem.rs",
-      "sha256": "d8f1fd76ca677127000533f78803ab5e5a6e3077712d6d3db7aebf2f6ec16801"
+      "sha256": "a30d610d7da97aa02778a29ff3ffcad6710ffb0e486005a040319352820433c9"
     },
     {
       "bytes": 10696,
@@ -12010,14 +12075,14 @@
       "sha256": "834f8a2632c2dc8f1a773c4492d6611f7d95b0385c66491a41fb0d2d794818b3"
     },
     {
-      "bytes": 8005,
+      "bytes": 8078,
       "path": "Wormwood/BaseSystem/LayerFive/TitleScreen.rs",
-      "sha256": "b57c314a001d9b63e82ab2acc5792dad5999b0a26084200a06ccc77ef4237480"
+      "sha256": "b0d29dea5fb814aa9f10700bab0ecf6e018a079337c306c68607ec5c8513efb0"
     },
     {
-      "bytes": 18088,
+      "bytes": 18447,
       "path": "Wormwood/BaseSystem/LayerFive/WaterSystem.rs",
-      "sha256": "c7ef25ee825ab982072fc8caeff5c2fd0c58cd9e58b2c23b989a8cbb0befb9f8"
+      "sha256": "0be01b7b89bbe3a887876b04d62936315061bcd052b71626b5650e03b28bcd4f"
     },
     {
       "bytes": 5180,
@@ -12025,14 +12090,14 @@
       "sha256": "6dca47f4c57085c7b68c49fde976d26f17f085521b47971049857c11d539a42d"
     },
     {
-      "bytes": 22186,
+      "bytes": 22220,
       "path": "Wormwood/BaseSystem/LayerFive/WorkshopSystem.rs",
-      "sha256": "a0c0cbc55c0fcaca94795986c28446d4bdca26e1b6e18a6957737d69206c2095"
+      "sha256": "ff45f3b9d8e23e145fcf3a7bede0661e746b3f4797cc1c8ae8d028159bb96373"
     },
     {
-      "bytes": 9107,
+      "bytes": 10552,
       "path": "Wormwood/BaseSystem/LayerFive/WorkstationExportSystem.rs",
-      "sha256": "28fcdf2f315747731935cfa4cd75768203c536ef0de021f2486fb967c1deaf51"
+      "sha256": "ed9d03c24aed7e5f842f43d7a49cb94d502dd7b3fe321569502c09798a9d8e5a"
     },
     {
       "bytes": 1399,
@@ -12040,9 +12105,9 @@
       "sha256": "1fa0d05424218dbbfa0c184ba1c70133498c4edb7e23e90720595eabbd866728"
     },
     {
-      "bytes": 51802,
+      "bytes": 52624,
       "path": "Wormwood/BaseSystem/LayerFour/AppearanceSystem.rs",
-      "sha256": "baf8218788c1d3b507bc54915a31cfeaa9aa93e3f49c68183c5e996b8f85895c"
+      "sha256": "2453da3b21042ea9c20d8c5af8c466d0c9e63de23ea9b7de4fea3ad4bccb6bdd"
     },
     {
       "bytes": 12902,
@@ -12050,9 +12115,9 @@
       "sha256": "e857097252ab2b7bcb276de6a17dde139be5dfa5f063c9cf8f0101729419c04f"
     },
     {
-      "bytes": 14166,
+      "bytes": 15904,
       "path": "Wormwood/BaseSystem/LayerFour/AudioRayVisualizerSystem.rs",
-      "sha256": "7320912ae56be8b3cdfa9795a926cf4bc053332b0b5c5c4a3dbd6e5b434b328d"
+      "sha256": "928669ac34c14c38baf3e128ac795fe0d8fa49a690e3ecb583e0af4a9b8eb2f4"
     },
     {
       "bytes": 6068,
@@ -12080,9 +12145,9 @@
       "sha256": "d5e26acb946b4d7f443ead93005e0e7a98763df4ab913631050ef8364c57ea61"
     },
     {
-      "bytes": 86133,
+      "bytes": 98269,
       "path": "Wormwood/BaseSystem/LayerFour/EnvironmentGeometry.rs",
-      "sha256": "5af1c1fdea607f9bcf5c544fbdc167972bef870eb72354717761ea4c9e4ea82f"
+      "sha256": "80257b55ffd6fc90b4dac5e623621586b740175a61d5ea9e5b8efe181c6d73d1"
     },
     {
       "bytes": 2993,
@@ -12140,9 +12205,9 @@
       "sha256": "c3404a168c8cc2473aad2afea7b36de4898e7ddbcc121ec6f8211a29c5e0c609"
     },
     {
-      "bytes": 3871,
+      "bytes": 3894,
       "path": "Wormwood/BaseSystem/LayerFour/TerrainProjectionWorker.rs",
-      "sha256": "e429ae3c7a9ed8b229e775913dc751525d5d892dfee587d390c83db7c6e0287c"
+      "sha256": "2229272c8fa39e8471ae1e8826c9555d0be4a0956312620e7feba0d315850708"
     },
     {
       "bytes": 4307,
@@ -12155,19 +12220,19 @@
       "sha256": "d4dba831732661b75c25c10248ba3b579d625ac3f5131443f83fb98098d9702e"
     },
     {
-      "bytes": 14801,
+      "bytes": 14832,
       "path": "Wormwood/BaseSystem/LayerFour/VegetationGeometry.rs",
-      "sha256": "e87d1bf3ef9e6038b1ad08e03e4f488a0ed310123c148b28bb2ade3b3165fdbf"
+      "sha256": "2cc9dffbbe5ef4b1c764785c52dc390894ee6737d4c5f080efe4f75f434f31d1"
     },
     {
-      "bytes": 8858,
+      "bytes": 8777,
       "path": "Wormwood/BaseSystem/LayerFour/WaterRenderSystem.rs",
-      "sha256": "32a2610a442da344dcd6977bcc6f131b6e81947c622034b7dc1a61eb0849ba77"
+      "sha256": "b02eb586f26aa7ada4e6c15dea63ce0b64a85d8ed2daf69b46d8143cd47ebc06"
     },
     {
-      "bytes": 34668,
+      "bytes": 34689,
       "path": "Wormwood/BaseSystem/LayerFour/WorkstationPanelSystem.rs",
-      "sha256": "f5b937d2d3cb73e5f39c566df516b0ba83ca8d796ef7efcef0bd20f310970c92"
+      "sha256": "76987ce5876bf0f4f1dd96dc2d88f20528667bf2823eeaca2fa3a015a2025ab4"
     },
     {
       "bytes": 1206,
@@ -12175,14 +12240,14 @@
       "sha256": "9b303e6741758d755223e047c5efeb15e53f40b4f030bc33acfe70abccf98748"
     },
     {
-      "bytes": 13744,
+      "bytes": 14086,
       "path": "Wormwood/BaseSystem/LayerOne/ChuckConnectionSystem.rs",
-      "sha256": "f790671b3a4085463a6f512151b99a7a7e0eaa6c5c7d687cb2e756a075c43f72"
+      "sha256": "a0919c7c71fa270c9711d24ad457fdac7cc7ef91142029cd3f37ddb641325486"
     },
     {
-      "bytes": 37296,
+      "bytes": 37745,
       "path": "Wormwood/BaseSystem/LayerOne/GraphicsConnectionSystem.rs",
-      "sha256": "247aa56a6bc60bd31ed03a279ecac04c91f53c847d1a4a86cbc9e723750647ca"
+      "sha256": "8851fc12d97991f4d2bae6d0738f32ba1edaa544946fd397f5d93a5530fb2da8"
     },
     {
       "bytes": 7045,
@@ -12200,9 +12265,9 @@
       "sha256": "5e57d419f0828ffa12eb01aada5bae6ad7afd0c7e71c354b43170d7da9fba71a"
     },
     {
-      "bytes": 22194,
+      "bytes": 22515,
       "path": "Wormwood/BaseSystem/LayerOne/IOSGraphics.m",
-      "sha256": "ff43a0f0bce086e45008877cf58aad266ec4e2d759ccc9dda0d389589f0b0d7d"
+      "sha256": "5930fbe4a927513bbcf74395eaecd55d7d4f5a09ad3a4664b7098946c256aeb3"
     },
     {
       "bytes": 6046,
@@ -12210,14 +12275,19 @@
       "sha256": "c20023c8ee340ff1ed5c734032f39da083a47b16c53db6f811fc9b6cc54f14e9"
     },
     {
-      "bytes": 33437,
+      "bytes": 35855,
       "path": "Wormwood/BaseSystem/LayerOne/JackAudio.rs",
-      "sha256": "a77186348cde7b23c7cc68c2918441a54694faed539cebef2b73760023d763cc"
+      "sha256": "f4e6231ee5bdf1dde72c57197045b7ee1fbd1f5da498b63cdd29e3f39d517e47"
     },
     {
-      "bytes": 9966,
+      "bytes": 10657,
       "path": "Wormwood/BaseSystem/LayerOne/JackConnectionSystem.rs",
-      "sha256": "0e391aa8b086c2bf4f3e7a6f162b66c0ad0f7e6a68f0869c40e1c077ac143a47"
+      "sha256": "f7569c3318f8327976c10e8e17f1841e2e40f11617c6832633a4e491d2c49a42"
+    },
+    {
+      "bytes": 12825,
+      "path": "Wormwood/BaseSystem/LayerOne/JackTitle.rs",
+      "sha256": "72bb9b1995920262764277ee67255fe803ae2228ba390006723b8648c1426c06"
     },
     {
       "bytes": 8897,
@@ -12240,9 +12310,14 @@
       "sha256": "5bf17a97ab1874dfca9c18d43456fd2e97026797e413e5744b79cc9973eb0464"
     },
     {
-      "bytes": 44666,
+      "bytes": 9330,
+      "path": "Wormwood/BaseSystem/LayerOne/OfflineInserts.rs",
+      "sha256": "04c4310d142340752dd691f031d993549d4846b3ab881ece64e18793d6cdb153"
+    },
+    {
+      "bytes": 54179,
       "path": "Wormwood/BaseSystem/LayerOne/PluginConnectionSystem.rs",
-      "sha256": "a0efe4ec4969f4d67b461e9af92d42d183cb445a6b4ae442d4c054baa456ba71"
+      "sha256": "b56d18baa682267823dadced1ad6a09f01febec1db497ff4561841487d428338"
     },
     {
       "bytes": 696,
@@ -12255,9 +12330,9 @@
       "sha256": "ce939cc6b3aa64bc85747e70b85cf891f76d86426406f691b1641109b95c5033"
     },
     {
-      "bytes": 10681,
+      "bytes": 10830,
       "path": "Wormwood/BaseSystem/LayerTwo/CaveSystem.rs",
-      "sha256": "1d7bf2e9598e2bee4da9049da70cc44b08df72fb454616ab921bae1fecd4126c"
+      "sha256": "0f539771fd8a1215481fab70092c652e5ffbe87450d58e30a62ad89ca1eba2e8"
     },
     {
       "bytes": 2799,
@@ -12270,9 +12345,9 @@
       "sha256": "13bf7ef244c175e02fd1b85c9bb1e730075f24ddba1a1674d90826f0ba8e5ac3"
     },
     {
-      "bytes": 13320,
+      "bytes": 13602,
       "path": "Wormwood/BaseSystem/LayerTwo/EntitySystem.rs",
-      "sha256": "842d7b1157befc28f7a73a1ad3603afe4255afb75839af391e579b839f3ad01d"
+      "sha256": "5946ffb9f4e9565c02f3f5779b7da10867e0f03c18469f65f02167939a7589c7"
     },
     {
       "bytes": 253,
@@ -12310,9 +12385,9 @@
       "sha256": "41535fdd4d11b22a8b6d66438c3b28412788ed8f815b9cd74cba4747dc6931de"
     },
     {
-      "bytes": 4193,
+      "bytes": 3985,
       "path": "Wormwood/BaseSystem/LayerTwo/RayTracedAudioSystem.rs",
-      "sha256": "e2787a70d74c8b1d6b945feb3265282628c425d03edb88593656b2de90032742"
+      "sha256": "3d27686d1f3985d024e1e13bf822ed3a56c7120e786bd6603c3ee68f3bfbc846"
     },
     {
       "bytes": 570,
@@ -12340,9 +12415,9 @@
       "sha256": "307aba78fd45047fd74a75847a733b66f13e6b03d3ebbf6c901fab767802a7c1"
     },
     {
-      "bytes": 19239,
+      "bytes": 22818,
       "path": "Wormwood/BaseSystem/LayerTwo/TerrainAudio.rs",
-      "sha256": "7e6b45526803434898e7a3c8f31fffade630f55c8ae00fe5d3f308dc3a637f3c"
+      "sha256": "720f727a45b79543651be4c515d12c94e501e886c41be5858b2159f3094bebec"
     },
     {
       "bytes": 7944,
@@ -12360,9 +12435,9 @@
       "sha256": "41745b34bd7b7064740f2ba58ed3aa8b05a8fa3296a2b867f9575865f2c8b69f"
     },
     {
-      "bytes": 8638,
+      "bytes": 9426,
       "path": "Wormwood/BaseSystem/LayerTwo/TheatreSystem.rs",
-      "sha256": "ed04ba3d5e2c35b1ed4827fa1b9b1d9ba4bfba794f874c6db619e63c4c28eb8c"
+      "sha256": "0c747cdaf489b1a9d4e9f07d9b54c38d15084452dabd32dda03792bb5a12b810"
     },
     {
       "bytes": 248,
@@ -12575,9 +12650,9 @@
       "sha256": "80fc517449b3051056286851c1d7b4260f43a6965529ba29ba656a6436ab77ab"
     },
     {
-      "bytes": 4634,
+      "bytes": 4771,
       "path": "Wormwood/BuildSupport/Blender/package_control_engraving.py",
-      "sha256": "70d581eafbdff6968337a55e53293a3ef04f153dc728da6fc679ccdec118a4d7"
+      "sha256": "d8b20247013e940f8a9c33a431f2b62dd74390493babbd63c5dc30e4bfb7b9bd"
     },
     {
       "bytes": 22648,
@@ -12650,9 +12725,9 @@
       "sha256": "7b91e279906f893ae8a47e2099cffe36812d36f39d3afb51b404ccf1df0424bf"
     },
     {
-      "bytes": 4778,
+      "bytes": 6316,
       "path": "Wormwood/BuildSupport/Graphics/bake_overlay_font.m",
-      "sha256": "380ba99973f756d5b2ac6bd6354e928068656332708cdc6cd3c2dff9ac932bab"
+      "sha256": "fdfdde1ea09f4f58ba5eb68d7077d1fe50aa6ebe690072ebbc7117e5a0459e03"
     },
     {
       "bytes": 2116,
@@ -12805,24 +12880,24 @@
       "sha256": "1d58f153def6857dab3783656eaaeb5e6cd1448148ae5b48ff7efe8dc608b907"
     },
     {
-      "bytes": 6181,
+      "bytes": 11121,
       "path": "Wormwood/BuildSupport/Parity/audit.py",
-      "sha256": "9ba0a424cc46d2bda2ce13621f215d222e8eadca118d3c7fb694ede1aeb1256f"
+      "sha256": "6cf95f0c86f0a9be7a03976f38eebdedb98bb0bfd4a72f2b06eed9482063ea56"
     },
     {
-      "bytes": 1321,
+      "bytes": 2173,
       "path": "Wormwood/BuildSupport/Parity/check.py",
-      "sha256": "b4043b505c0fc1cfbbeaa6caf237cc8a52e12ef3c04b24190e0a21cdd7f1507c"
+      "sha256": "edcdbcdec3deed67a23da96ce7ec71f6f40b68044ab5c45c025d50caeccafa90"
     },
     {
-      "bytes": 42430,
+      "bytes": 34942,
       "path": "Wormwood/BuildSupport/Parity/legacy-gates.json",
-      "sha256": "805122bf822171c0e958874da12ba2363243dd15edb6ba672a17ff706dc3ceec"
+      "sha256": "a150ffd1f19ee8f13f98b6c47c911f125d8b26def3c32a5f2431bfd963dcc804"
     },
     {
-      "bytes": 1237,
+      "bytes": 7757,
       "path": "Wormwood/BuildSupport/Parity/reviewed-service-gates.json",
-      "sha256": "c89d7664fc2114350a0bb2934e0543ccaedcefcd7abcafaa01488a6c3c5fce9d"
+      "sha256": "c94cc5fcbc5d62295e67c2f17b9a005e341e4c7eb55d70e9c641f07aeb86b870"
     },
     {
       "bytes": 1227,
@@ -12830,9 +12905,14 @@
       "sha256": "072b77ac355c709fecaa44540cf0e865ec9b7675886190bead5897eacd425535"
     },
     {
-      "bytes": 1547,
+      "bytes": 4452,
       "path": "Wormwood/BuildSupport/Parity/test_audit.py",
-      "sha256": "3048ca3debe276e46fdb9dcddf79c31e289c4a8757b7b622961a7a860f995c18"
+      "sha256": "79c1f591c4fb582d4d90caa3622498fb80f27424fe15cf94ba1a530eb55c3604"
+    },
+    {
+      "bytes": 2910,
+      "path": "Wormwood/BuildSupport/Phone/check_flashlight.py",
+      "sha256": "6dc771627105f1730d233f28c0b3ddb7b984612d9576b503ac194ca25d37bf4c"
     },
     {
       "bytes": 16983,
@@ -12855,14 +12935,14 @@
       "sha256": "0322ded03fb46e1b0b944dd65e6bf4fc7011e154931472ac22f60a5a7563ea05"
     },
     {
-      "bytes": 2218,
+      "bytes": 937,
       "path": "Wormwood/BuildSupport/Theatre/update_carpet_shaders.py",
-      "sha256": "01633e6068614916baa08ca02efa18b0081462bee8d8704436099d4dac244401"
+      "sha256": "80d401ea8f451d2d1194cbebe880ce9b01e7dfe2fb77f827fddbd862c569ee42"
     },
     {
-      "bytes": 7935,
+      "bytes": 6287,
       "path": "Wormwood/BuildSupport/Theatre/update_exterior_shaders.py",
-      "sha256": "87a182748042eddd1edc825bdc3edb99580b6a15d457d0fa9ac1d748cd9c8206"
+      "sha256": "36b4978798af36b1d8191eeaae1c4162235f5b2502a3a99b2243601f6955f671"
     },
     {
       "bytes": 1481,
@@ -12875,9 +12955,19 @@
       "sha256": "f8392f2c1337f074d6040aca5df6ad2eee0bce877b716e02105b0a99653260b7"
     },
     {
+      "bytes": 4321,
+      "path": "Wormwood/BuildSupport/Windows/MirrorLauncher.rs",
+      "sha256": "db95576a1f540b236c77cfbafc11482eac1947bc863f61cf5eb2df6ebc537e49"
+    },
+    {
       "bytes": 3256,
       "path": "Wormwood/BuildSupport/Windows/STATUS.txt",
       "sha256": "0af55e52064bc7f0076f3be97fbbdf4740d78c92c6b46a5b007b7fcd9a0a0312"
+    },
+    {
+      "bytes": 1386,
+      "path": "Wormwood/BuildSupport/Windows/app_icon.py",
+      "sha256": "b5d066ebcf96d8f22d720a835f7e1dd3f51f59160fc8ace054dc1f05fff2fe49"
     },
     {
       "bytes": 18621,
@@ -12885,9 +12975,14 @@
       "sha256": "7fd5682cb8b99462201cb290a00fd632199996b8dd7f8c5d67f4e8a4b0549227"
     },
     {
-      "bytes": 2792,
+      "bytes": 3196,
       "path": "Wormwood/BuildSupport/Windows/build_and_verify.ps1",
-      "sha256": "6cd2358281463171616bab0cc6b16707a4cec2bb873d9e503abc379cc4381ed1"
+      "sha256": "24abc169b14afa73cbe50514101d87f3dcffe27fd5f177df8cb686967ac728c0"
+    },
+    {
+      "bytes": 563,
+      "path": "Wormwood/BuildSupport/Windows/build_launcher.ps1",
+      "sha256": "de9c1493451ec342c64bb40d2a11ead7407ad4c171665a34c1c0164dbaaca565"
     },
     {
       "bytes": 1826,
@@ -12898,6 +12993,11 @@
       "bytes": 1316,
       "path": "Wormwood/BuildSupport/Windows/environment.ps1",
       "sha256": "4ad58dc732d09636b3a7ac183f895e9f5208d0ea8613ecfc879af17a3ef37d24"
+    },
+    {
+      "bytes": 3648,
+      "path": "Wormwood/BuildSupport/Windows/package_audio_qa.py",
+      "sha256": "7e1e2183e0d0721c642572b32e6c1f4ada20e4f0c828bf5a476abe6361fa0203"
     },
     {
       "bytes": 1810,
@@ -12973,6 +13073,16 @@
       "bytes": 16093,
       "path": "Wormwood/BuildSupport/Workstation/bake_daw_art.py",
       "sha256": "96c4ced7e2c24b5699468d361a795915e190ec9076f57b6b3d63ba90bc1ee545"
+    },
+    {
+      "bytes": 2875,
+      "path": "Wormwood/BuildSupport/Workstation/bake_edison_2d.cpp",
+      "sha256": "ee235184227b34de286f12fe8c44a18c4a6eab4233234ed966cfe0a2d60b22d9"
+    },
+    {
+      "bytes": 5874,
+      "path": "Wormwood/BuildSupport/Workstation/bake_panel_controls.py",
+      "sha256": "179372e66cbed72b670ddbfbf3ba78daf54d003dbaab83b61cc6b20ae9eeae54"
     },
     {
       "bytes": 8891,
@@ -13430,9 +13540,19 @@
       "sha256": "fdbc9e7fe42091297ab1d0764e4e110923829fd10abd25a4cdd3ce1e554e6827"
     },
     {
-      "bytes": 1012,
+      "bytes": 9584,
+      "path": "Wormwood/BuildSupport/Workstation/test_stock_keyboard.mm",
+      "sha256": "6c025da15c4ac774a65007055a706c0f724109e7af84b8d4ab24bc5003ea45a8"
+    },
+    {
+      "bytes": 1579,
+      "path": "Wormwood/BuildSupport/Workstation/test_stock_keyboard.py",
+      "sha256": "16fa5ea85ae1b0bdfc52dd376a1cfabaa443116c055f668ef4edaa6e1bef26de"
+    },
+    {
+      "bytes": 3138,
       "path": "Wormwood/BuildSupport/Workstation/test_stock_vu.cpp",
-      "sha256": "9226de76959761a99e5e117c194c0bd89a34a78557781d857d3cee54cbd6724c"
+      "sha256": "03411229e2543e545680e9a086a8d44398b4bccf7e371736a61a8d0fd22b5648"
     },
     {
       "bytes": 1760,
@@ -13670,6 +13790,11 @@
       "sha256": "866de71689a05be83020076c7152e6d7cc1135afb039b11f449d9ded631c98ef"
     },
     {
+      "bytes": 7360,
+      "path": "Wormwood/BuildSupport/generate_phone_light.py",
+      "sha256": "3fd3fe1efe791d58c450f985693f5f76aec1cf4d81fe0196b63f0e608227c2ff"
+    },
+    {
       "bytes": 3960,
       "path": "Wormwood/BuildSupport/generate_rock_shaders.py",
       "sha256": "21a820c079dcf9684c4f2f763b5725f93c393115ac7ece9214b36308ed8e3b69"
@@ -13685,9 +13810,9 @@
       "sha256": "4f0796e321a189d0b4ef3dad43d18fbcc0402a6f002c5ecd8a84063c0222e0f2"
     },
     {
-      "bytes": 31930,
+      "bytes": 32673,
       "path": "Wormwood/BuildSupport/generate_vegetation_lighting.py",
-      "sha256": "a048bacd100d84519cebabe96f675a27f3bad065dfbc134b8daa6107e967853c"
+      "sha256": "823849a82b7e5f5bb013035723f2ff822263aae726ce1378e344c7416f0b09d5"
     },
     {
       "bytes": 5470,
@@ -13825,9 +13950,9 @@
       "sha256": "c26df3cc11ccfe8b384ae04d1b0b11259e6e660e9d363722dd898b286395c834"
     },
     {
-      "bytes": 18418,
+      "bytes": 19019,
       "path": "Wormwood/BuildSupport/macOS/build_combined.py",
-      "sha256": "ac4afe61467f5f7717943c79b263b56f28670552f8f9e6fc051cbfd99e30f0bf"
+      "sha256": "512afa2185fd7bdf65318bafc6c42e156b1e5ad145f55f994ba7b227bfc1414e"
     },
     {
       "bytes": 5370,
@@ -13940,9 +14065,9 @@
       "sha256": "cdd47d2cb2584c9b883a419caed624ef906dff4a30ba9b971768460400d5fb64"
     },
     {
-      "bytes": 7864,
+      "bytes": 8119,
       "path": "Wormwood/BuildSupport/package_assets.py",
-      "sha256": "174f3c7deed92d88b7af61f2eae42326ba94a5e82c5484b50f19eba56a8e88b7"
+      "sha256": "1d3ffaf27d30d02fd39aee768e4b84fd663af3c96d13d0e543cb7c05c063b96a"
     },
     {
       "bytes": 6013,
@@ -14175,24 +14300,24 @@
       "sha256": "48bcf46cd9227298ab17c6047fbaf183d520b604c94337b3fddc49e958dcb027"
     },
     {
-      "bytes": 15975,
+      "bytes": 16943,
       "path": "Wormwood/Cargo.lock",
-      "sha256": "99d27a9cfbdb6c680ab022c1db5f986132690a4b094f9cc77beddcd3a2d0b389"
+      "sha256": "d7eb2ebdd1ae90b79faf5b29cfaefa2391baea7b92b2ba9689412ac2547da754"
     },
     {
-      "bytes": 15860,
+      "bytes": 16828,
       "path": "Wormwood/Cargo.standalone.lock",
-      "sha256": "e70deb72448ff9aa92deb932dbd62ad8c784ed2afc089df6dc32bc38c78abc0c"
+      "sha256": "19d45aac827d993fd884cbbf52c1e014aa6830efa5e908c47ff514e564ffaa02"
     },
     {
-      "bytes": 1264,
+      "bytes": 1306,
       "path": "Wormwood/Cargo.standalone.toml",
-      "sha256": "0610a6aede6994affcb4e92d99562e5c1219ebe72e068167b98da018369f9afc"
+      "sha256": "021b83cbe67d062a304e4772b3f03335d744a0a28550bb61b2428606c119d15d"
     },
     {
-      "bytes": 1370,
+      "bytes": 1412,
       "path": "Wormwood/Cargo.toml",
-      "sha256": "c04b3e9e892f1b222dbd5e5cfd09d610ed3fdbb9b29354d1b2591dc752656b13"
+      "sha256": "cf6ebeee7bf26e9f0bd4b41d1ffe0b45821017cfd89be934d0a2a9c05e85784d"
     },
     {
       "bytes": 5196,
@@ -14205,9 +14330,9 @@
       "sha256": "67eebadbfa2f19405de2f2fb17a227919d7cf68eef55bcff5d948e72da2adad8"
     },
     {
-      "bytes": 6106,
+      "bytes": 6615,
       "path": "Wormwood/Host/CraftingTests.rs",
-      "sha256": "692c56b8ea15f84b01d7c28fe15ecebcac46164512a448039cbb3dfd443cbfef"
+      "sha256": "3e59dd025ec482a9e488566f01e32d77ea80969692ca427e96499e648de7e52c"
     },
     {
       "bytes": 5412,
@@ -14215,14 +14340,14 @@
       "sha256": "e429e641d1535e71fec0a6e3dd69eb4aaa302f241154e9c0df37a181404e6b36"
     },
     {
-      "bytes": 301051,
+      "bytes": 303878,
       "path": "Wormwood/Host/Host.rs",
-      "sha256": "010c928fcc5cb048a242d52dce51fb704c9ce044b2913e117d48df5aa625d119"
+      "sha256": "80f68f91fb5488672c539b888ecc5226fcda8aeda01de04b1b58b8f34b5ed739"
     },
     {
-      "bytes": 19512,
+      "bytes": 20230,
       "path": "Wormwood/Host/Intent.rs",
-      "sha256": "04d6982ed02a87a575fe7f3a8c8f050736fad17f028357915f094ff3ba679a46"
+      "sha256": "55e3eeb58ebe1fb4599f03114df6cca377e0ac8a6ae43605a9bb03dde3f2347d"
     },
     {
       "bytes": 14525,
@@ -14235,19 +14360,19 @@
       "sha256": "12780539f9033571fede52770cfd1d579780a1e6bb07858260e9446c41099793"
     },
     {
-      "bytes": 10020,
+      "bytes": 14526,
       "path": "Wormwood/Host/TimelineBarIntegrationTests.rs",
-      "sha256": "fcacacc2876c9a53a2d3fe86a3219222b49e84048ae338d4ea371b1a02ef008a"
+      "sha256": "ac10ae93f85243e641175517f48252ceea9eb10b85aa6e865a4bbf8de6c057dd"
     },
     {
-      "bytes": 7855,
+      "bytes": 9235,
       "path": "Wormwood/Host/TraceOutput.rs",
-      "sha256": "be9a3de2905c13ea916778916e4dfdf8b239711290564b72a4c438d332190853"
+      "sha256": "1dd5ef025f48371711a27fb70ff9c7e08341cf7d9c09dd719ec1a5cb998ee394"
     },
     {
-      "bytes": 6986,
+      "bytes": 10103,
       "path": "Wormwood/Host/WorkstationBusTests.rs",
-      "sha256": "6f9d6a793fda21fe1432909e2a416813d68570568ea3509daf4413953e60d60d"
+      "sha256": "bf55563f7d027c6257abe7cf16240599f59cf5f1a8002d7ec3ee42b553a093a8"
     },
     {
       "bytes": 14017,
@@ -14315,9 +14440,9 @@
       "sha256": "5cbc0d726e33cbd010a29f774c9823469e8405c7cfee55b840e788063af3fd39"
     },
     {
-      "bytes": 2088,
+      "bytes": 2349,
       "path": "Wormwood/Modding/StockEffects/api/src/lib.rs",
-      "sha256": "1fdd271c54a00bb6cd7fb990e77804097d07fb306d2777f82abab6aa8e0b6f41"
+      "sha256": "fa9288fae357b87d75279866362c21fcb46a8b747f16259127fd831db6a8404f"
     },
     {
       "bytes": 179,
@@ -14830,14 +14955,14 @@
       "sha256": "a69352cc86fca031e2503df5dbccdac9b84f711d638995e266b9d9875840cd0a"
     },
     {
-      "bytes": 14497,
+      "bytes": 16044,
       "path": "Wormwood/Modding/StockHost.rs",
-      "sha256": "937bddfddacad5f00480324a034657454f8e513a1b82d58b73c1067299ecd05d"
+      "sha256": "898ca6c88c11526f1e6adf6db45dcb288f053cb169b420af75a2c35fc9a8acf1"
     },
     {
-      "bytes": 24264,
+      "bytes": 24245,
       "path": "Wormwood/Modding/mod.rs",
-      "sha256": "6f909629f20765718e02ebadacbf7a80907523cd484425d764c05acf7a0b7b31"
+      "sha256": "3021ac18aa3b619b73aa373bd1ffd6198e503f5eec95c93f6d30eddc899cded2"
     },
     {
       "bytes": 184,
@@ -14950,9 +15075,9 @@
       "sha256": "8002a40538572c6fee86769bee08f63b9a233b096f2b8415d5cdb3473b011139"
     },
     {
-      "bytes": 22089,
+      "bytes": 10880,
       "path": "Wormwood/Phone/Flashlight.rs",
-      "sha256": "325745a35b734e74f7998bb7812c21745c629bc92cbb0a7aa3d30c8a8b505bd7"
+      "sha256": "f8f4331ce018387492611eeef2da3111dd001f9929b3bde27cbdaa1bacf63495"
     },
     {
       "bytes": 32153,
@@ -14995,9 +15120,9 @@
       "sha256": "b3e7a1b949dffaf93689f834794fa3450ec8a4d6cab19d600c2ffa74792c1673"
     },
     {
-      "bytes": 17908,
+      "bytes": 17926,
       "path": "Wormwood/Physics/WaterSnapshot.rs",
-      "sha256": "96cc4074a0dcda4b64f9562b01e0568ff06c5a2a8edf6e2dda105ac56a29454c"
+      "sha256": "38f1629a54e0ce70a855b870fb49b1ab5f003f0c77cbf8d102e524e35c933266"
     },
     {
       "bytes": 57532,
@@ -15035,9 +15160,9 @@
       "sha256": "53ae0161e9791730a672d22ff6caf3782ff351d143334180bfa7647ffcab72e6"
     },
     {
-      "bytes": 84088,
+      "bytes": 84130,
       "path": "Wormwood/Physics/matter/game.rs",
-      "sha256": "529a1a0428d39d677ed7adb0c3203086267d9583e793d63e26eb53eb84826ead"
+      "sha256": "40e151fe8fb61b6fd7a0ba023fc0520eeb276cf77eca6bf47ac4413d9b4e40ed"
     },
     {
       "bytes": 10605,
@@ -15125,9 +15250,9 @@
       "sha256": "73c7dbc57d88e795694be7a82a5e85e448104e4b4d3a619af2d4e85daa418424"
     },
     {
-      "bytes": 9148,
+      "bytes": 9154,
       "path": "Wormwood/Physics/matter/world_field.rs",
-      "sha256": "444954009690bbbd3eb9892c1a5e5c83002d687eecb2a08564542833705752a4"
+      "sha256": "2e8cbc2dab4c7813ecbc4d051243189606f0af9760c80d54ba0c46aca1b559ce"
     },
     {
       "bytes": 25206,
@@ -15135,9 +15260,9 @@
       "sha256": "635670cc83b8b6e6890a085c0b7a4170aef78d6734788e87f8744687a9216ad6"
     },
     {
-      "bytes": 34839,
+      "bytes": 34860,
       "path": "Wormwood/Physics/planet.rs",
-      "sha256": "c3f9b8d464d9da2d60ba2f3c40661d907f16223c0d76115827e2cbce5cd4f826"
+      "sha256": "5364de253b3c4d20d1cdb0cc507ff1e2e45c999b3c9c10d0b0804dde7cde50c5"
     },
     {
       "bytes": 19865,
@@ -15250,14 +15375,14 @@
       "sha256": "f8acfe2838721f0d395c2e4040eb2432c5da33abf77b0c5de49c53b016af9436"
     },
     {
-      "bytes": 12278,
+      "bytes": 12491,
       "path": "Wormwood/Platform/Browser/Graphics.rs",
-      "sha256": "428c6492610eaa3957a47b4ce595916ef6fbdfd9c6f2632431b67de88f970feb"
+      "sha256": "5ad9734c6d8ef4b717020428bfac0d44e01555e812583bc8204cc55940646827"
     },
     {
-      "bytes": 17713,
+      "bytes": 17864,
       "path": "Wormwood/Platform/Browser/GraphicsHost.mjs",
-      "sha256": "b134e96ccfc2969663ff0babe65dfd652a93e788f4ac1d6de1177c60c5f4d068"
+      "sha256": "5087890172ea3fb54054cf784c679658a56d1d161ecfb3160534d82864c0fba2"
     },
     {
       "bytes": 1302,
@@ -15540,9 +15665,9 @@
       "sha256": "f6432e7673f0bef75f61a4babae5e6124936a8228b9818872a6d9bae64af783a"
     },
     {
-      "bytes": 20788,
+      "bytes": 20840,
       "path": "Wormwood/Platform/Desktop.rs",
-      "sha256": "42ff81dfafb0bfdc8ad7e238096e8f2953fa0aab4552790222a3b2573e8afb78"
+      "sha256": "4f3a385053df6815175c1624f45c4dee5528489428b68d3f1adb5a32646c27a6"
     },
     {
       "bytes": 6856,
@@ -15550,9 +15675,19 @@
       "sha256": "6d54ef1255a5912daa5c349edd3dbe7e90e9cc7b3fb4469aa7ca45c442e92aa4"
     },
     {
-      "bytes": 42413,
+      "bytes": 4631,
+      "path": "Wormwood/Platform/ExportDialog.rs",
+      "sha256": "164db700f9fc75a110bd578863e1eec81240291c502b569816c65c9c607a9b9a"
+    },
+    {
+      "bytes": 4582,
+      "path": "Wormwood/Platform/GamePreferences.rs",
+      "sha256": "210a7857c56083656c198c3107d0b134d2a1c09e5ff14eafee8181e4942bba80"
+    },
+    {
+      "bytes": 42371,
       "path": "Wormwood/Platform/InstanceLauncher.rs",
-      "sha256": "94a94810a62461caaff72af619f3c2917313f13a91c36ea56275dee9c78ed484"
+      "sha256": "5884035f06530e2bda9ee34e1ea44d7ca4b0ee16f4eb69c0f84f8267d0ab9e3b"
     },
     {
       "bytes": 7441,
@@ -15560,9 +15695,9 @@
       "sha256": "f444852eb27dcaf14f5de595afe5687b024f8b3d0a832db617d0a433a467e8d6"
     },
     {
-      "bytes": 8424,
+      "bytes": 8403,
       "path": "Wormwood/Platform/LauncherCatalog.rs",
-      "sha256": "0b8306d4cf0ef6fa8a90836203dfee23ca16a15fc746598438e456def5c59546"
+      "sha256": "53e26c68676c1e1101abe98e3d59cb4bbee47f0fc72d9ebf5f9f8df6cbd2b25a"
     },
     {
       "bytes": 976,
@@ -15575,14 +15710,19 @@
       "sha256": "f2ada00a87ab09a24c20f842d0f0b0334883f7d76b19e23566b131cf4ac7088c"
     },
     {
-      "bytes": 9810,
+      "bytes": 16589,
       "path": "Wormwood/Platform/NativeServices.rs",
-      "sha256": "f862a1392709ac8b4a7051e07f62bc4154d612b2948c37af72a32dcd37608f24"
+      "sha256": "ce13d2711e6d39a7d4090a10658d97ed1a6d36d4aed91a47ba3c420176ce3904"
     },
     {
-      "bytes": 21300,
+      "bytes": 21539,
       "path": "Wormwood/Platform/PauseMenu.rs",
-      "sha256": "49fbc0263e8a962f871c0c04a6f1a6fc4dabd29a5c04271d296ee2ee4b02a46b"
+      "sha256": "61bd1207e6dbd3f5c7728df0c5620173eb9b72594efaa63277dcaae0f14ec6e1"
+    },
+    {
+      "bytes": 8731,
+      "path": "Wormwood/Platform/PcmFile.rs",
+      "sha256": "28667871d01604b6d2e5d0d0ffbc3faf902a7d812ebd9c51c61017da0a158f6b"
     },
     {
       "bytes": 2229,
@@ -15590,14 +15730,14 @@
       "sha256": "b5f9c4dfdc3eeedc5fc902b588eb44c417feebd5f1717eda31b43dea0a0fca2b"
     },
     {
-      "bytes": 2206,
+      "bytes": 9839,
       "path": "Wormwood/Platform/Profile.rs",
-      "sha256": "cf86cc5917916c1f26d6dacfcc55dcc4faf6f47b538da73bc3c968e86a86fcf6"
+      "sha256": "9906015e9794221a976e26b84f56c06c619afd7ce0085cb1425f74008a941241"
     },
     {
-      "bytes": 2073,
+      "bytes": 6276,
       "path": "Wormwood/Platform/Runtime.rs",
-      "sha256": "8269613f66ea901f253dd482e691810e86f5870a975bfb023827e01a0f976d82"
+      "sha256": "1cd6f661c5bf7f71d540619cd46262817d20aa8a948fa294e9d387a7b02ef9e3"
     },
     {
       "bytes": 6568,
@@ -15610,9 +15750,14 @@
       "sha256": "b2cde666347fa686919835abbe0335f1202ce74632d668239250dde5baea855d"
     },
     {
-      "bytes": 22147,
+      "bytes": 6782,
+      "path": "Wormwood/Platform/Vst2Compat/Stock.rs",
+      "sha256": "9fabc48725185c046031ffa3ddce0800cfebe8d219a4b7c3cbc63e5121ed8b81"
+    },
+    {
+      "bytes": 31452,
       "path": "Wormwood/Platform/Vst2Compat/WindowsHost.rs",
-      "sha256": "c28e2819f725620884253af6e8a1751f094fc40d24bf66c08432b0fa92f77212"
+      "sha256": "dc155b35da2a232b4f97b82d75fd7ca6885a3e963a4f36e67cdf0fa768b0a685"
     },
     {
       "bytes": 1865,
@@ -15870,9 +16015,9 @@
       "sha256": "be746833c6d5eac271764dbca62e451044be96c515df026a7dc3000b9027449f"
     },
     {
-      "bytes": 9133,
+      "bytes": 9582,
       "path": "Wormwood/Platform/Vst2Compat/native_worker/src/main.rs",
-      "sha256": "77f5de6a42ad5229850ef82ba61e3b2e65eee9d06117b06dc4cf25406ee1d807"
+      "sha256": "e21f001d78f1c4f48600c1d7f6f91882ba7f0905b4c3b47991c26d0e5d14bfdd"
     },
     {
       "bytes": 2424,
@@ -16008,6 +16153,11 @@
       "bytes": 6266,
       "path": "Wormwood/Platform/Vst2Compat/worker.py",
       "sha256": "0c68b698a1acd92cf8b1a1ff3e19dc424edd022ecaeca4aeebdaf3b167d48f32"
+    },
+    {
+      "bytes": 3392,
+      "path": "Wormwood/Platform/WorldLoading.rs",
+      "sha256": "6eac22956b9f0549346ea8612f549c248c7bd6f151f4d0f85ef151e5d2c94411"
     },
     {
       "bytes": 42675,
@@ -16385,14 +16535,14 @@
       "sha256": "2056cd2af61bd953de29408e7f16167df25dbbcd1400ad9d3e0b7c72fab423b5"
     },
     {
-      "bytes": 7454,
+      "bytes": 9602,
       "path": "Wormwood/Procedures/Fonts/DesktopOverlay/atlas.json",
-      "sha256": "b141217733a724d1f8ddbd58dc3b7f014fad04cb7f7dbdef9b96c1ca9a0cf3e4"
+      "sha256": "14dba1d63300834ece453beb3a18b80cce213f1f80fe5fa0c746bb03bc36fb04"
     },
     {
-      "bytes": 4194304,
+      "bytes": 6291456,
       "path": "Wormwood/Procedures/Fonts/DesktopOverlay/atlas.rgba8",
-      "sha256": "9203edaac7124504817b4cc0047febf3e49cfa50b1295b67ec7f1ee66d136a61"
+      "sha256": "2f4742600b2d0c013bb265133a6f749d14073e4c9074d5755126f5b125d5e288"
     },
     {
       "bytes": 2448,
@@ -16600,9 +16750,9 @@
       "sha256": "db6e37faff36e3576be621d8e16344f513d6cdb84dbebcf96de3dc17a93d74de"
     },
     {
-      "bytes": 9745,
+      "bytes": 8972,
       "path": "Wormwood/Procedures/Shaders/generate_workstation.py",
-      "sha256": "902bb8b085c7e6f1d77b6d72c3e8657a5a4b2a0e81c7d57bd48f22c95b905eba"
+      "sha256": "326d253b0808e1133974438377c3b31fbcaf286117ad4f17977b3db79736b967"
     },
     {
       "bytes": 134,
@@ -16625,14 +16775,14 @@
       "sha256": "ce1e9f3955677ed9a2a7471b78dfcc9d94b90bdd5f160b6c4fbca8488772e0df"
     },
     {
-      "bytes": 33764,
+      "bytes": 36436,
       "path": "Wormwood/Procedures/Shaders/scene.ios.frag",
-      "sha256": "81da4071f9bd53825d70c6254c1353c2e30106a375c2c8756578bdba7c3062a2"
+      "sha256": "65def30718e901038288f965d862266fa33c5105c111a5c6d39b8e0de8aa49b1"
     },
     {
-      "bytes": 915,
+      "bytes": 988,
       "path": "Wormwood/Procedures/Shaders/scene.ios.vert",
-      "sha256": "1809eab51a651d73583d237587606d62ce824e419bd1715fa1efbc64e1ba0407"
+      "sha256": "feddaf61c48ba0d46422844937860762721cbc248306a8a1358bdc646f1a3433"
     },
     {
       "bytes": 2685,
@@ -16660,54 +16810,54 @@
       "sha256": "dd640d2f21b18709e05b5379ceb11a168369ac3ed34b464183b2617ea764c004"
     },
     {
-      "bytes": 44220,
+      "bytes": 47260,
       "path": "Wormwood/Procedures/Shaders/triangle.frag",
-      "sha256": "7b0cdfb993ebe1b4b0d52279757f195028f931d4662c9d58d27401cb6e206813"
+      "sha256": "044a93e1f9461d331c3edd7992bdf3653a045f4411b1f6334df967726093d201"
     },
     {
-      "bytes": 43483,
+      "bytes": 46390,
       "path": "Wormwood/Procedures/Shaders/triangle.gl.frag",
-      "sha256": "5fb14e02915f2d0b4e789173633da2a76279c9d6acb59c58b3c4e52cdf38548d"
+      "sha256": "c5469d3d30a2ebb13d26973b3ce5452287cbb5ad9a46914f8958659c4d61f718"
     },
     {
-      "bytes": 964,
+      "bytes": 1037,
       "path": "Wormwood/Procedures/Shaders/triangle.gl.vert",
-      "sha256": "95975f2b4e5a171ba8672d65727e8dfc8ddd3af5b0fc94c4c697900adbefeb32"
+      "sha256": "edaf5f3699b115317063a3147d89dd80d105c1da3e05b0e0094a712bb2218f26"
     },
     {
-      "bytes": 1201,
+      "bytes": 1303,
       "path": "Wormwood/Procedures/Shaders/triangle.vert",
-      "sha256": "2d8c89c438f852465ea292e64eccf88fce330c3c0957aea4dbeadde44ac0dbc2"
+      "sha256": "a49bda0503b89ecfdb6d91086ab4bc2d12697a5172bab88684cd60f48e4f0906"
     },
     {
-      "bytes": 47389,
+      "bytes": 51182,
       "path": "Wormwood/Procedures/Shaders/triangle.wgsl",
-      "sha256": "270ec02951d87449d6eee1f553ad69ae98019f404a5533f7fe8099caeedd2923"
+      "sha256": "74b12d53c899d00522eb64e01d5a0539f034b69267ce5f4f1e3dd1c99a614e53"
     },
     {
-      "bytes": 20173,
+      "bytes": 22147,
       "path": "Wormwood/Procedures/Shaders/vegetation.frag",
-      "sha256": "0aa53e02ef04ba7a199365c23b180bb31dd9c3955fc861093bbcbb97528b33cf"
+      "sha256": "9349704852a3794233bfe076bbb8413d361b6d3bf2a5b872590949a02ed29356"
     },
     {
-      "bytes": 19333,
+      "bytes": 21166,
       "path": "Wormwood/Procedures/Shaders/vegetation.gl.frag",
-      "sha256": "26ec05ed38d186ecf5a8b949bb087954cc7ce4a4d2e6d558a0efd29b62a6b112"
+      "sha256": "b26aadb969ffae2aa6f139f45de030f75f6017eb1116267369cbec88c2fac792"
     },
     {
-      "bytes": 854,
+      "bytes": 910,
       "path": "Wormwood/Procedures/Shaders/vegetation.gl.vert",
-      "sha256": "73fca73c43f7d29245b8d0f180a81d72ffb45c57a04c59bc2974601f0b0795c8"
+      "sha256": "98dd284a6039000296117ff096f43bc697b0f30939d99f218d8c7c11486e7d44"
     },
     {
-      "bytes": 19375,
+      "bytes": 21208,
       "path": "Wormwood/Procedures/Shaders/vegetation.ios.frag",
-      "sha256": "84fc3debe609c46e0ef2304451a16dc8d1da7853676d4ef29553ea072352a68a"
+      "sha256": "3a18293e043e591181d7d4f382dc5a4ae773c7c0cf066919628b1a7dbaab344f"
     },
     {
-      "bytes": 896,
+      "bytes": 952,
       "path": "Wormwood/Procedures/Shaders/vegetation.ios.vert",
-      "sha256": "9bdea17cddf13d000e95996b452b4c24f65c3040f94da77f2b177a140356b8cf"
+      "sha256": "6629e479623ed6dc349e79c98425c6f6195646ab3a15e3237b3a2471e4092eb8"
     },
     {
       "bytes": 7167,
@@ -16725,24 +16875,24 @@
       "sha256": "68e948cd211a1760eb3676b006221737d2f1ff40fecabd22d9a19ed3cd2c8ea5"
     },
     {
-      "bytes": 1372,
+      "bytes": 1447,
       "path": "Wormwood/Procedures/Shaders/vegetation.vert",
-      "sha256": "b728c35522634041742e129bb58bc404eba32ed3faaeca5045fc261976732bf6"
+      "sha256": "3e2f6f5535a62ae07c3a53f23a51458684d403024fd1d125d3369feed1a23529"
     },
     {
-      "bytes": 22125,
+      "bytes": 24181,
       "path": "Wormwood/Procedures/Shaders/vegetation.wgsl",
-      "sha256": "aef210cfaee59ca83832b6737b38affed9d6ed0ee0904d33359cd60abb978b12"
+      "sha256": "e57c647c2e66010099d6feb16c984267e0649e6f00b445e926dc9bffeda0c87e"
     },
     {
-      "bytes": 144716,
+      "bytes": 144791,
       "path": "Wormwood/Procedures/Shaders/workstation.frag",
-      "sha256": "8fe8881240f01c7721044cfda0f817828ede3249b752512e6214e8ab61724438"
+      "sha256": "02787f841f51df5daf96406d47f2fc8fc9eb149483e6307f5f15bb88bacb4e2c"
     },
     {
-      "bytes": 144629,
+      "bytes": 144704,
       "path": "Wormwood/Procedures/Shaders/workstation.gl.frag",
-      "sha256": "153377068758f8f283a3ef9e110d525a6461213c036d9d03b1e62a3706ce6cf3"
+      "sha256": "845dd5fe12bd8b5b74b3d7e28cafd612f5eca9147e276a39ef48e77291350178"
     },
     {
       "bytes": 409,
@@ -16750,9 +16900,9 @@
       "sha256": "e2413f5cbfbcefa506add203dd97d03e11ac7eae3969cc38eb9becba135f51e9"
     },
     {
-      "bytes": 144670,
+      "bytes": 144745,
       "path": "Wormwood/Procedures/Shaders/workstation.ios.frag",
-      "sha256": "3cc92508c3f8d82375bec56ce102ac857dc9f9be97e95b453450f9ceea2f6dcf"
+      "sha256": "b2cc12c0e750b767bc8a630494132201b7ca2e5dffd5866e2e23eaac88c07c7d"
     },
     {
       "bytes": 450,
@@ -16770,9 +16920,9 @@
       "sha256": "f3da9562595f9af5f272f5647c234146e7033f3f97d636b2c39f84e381d97b6a"
     },
     {
-      "bytes": 156571,
+      "bytes": 156609,
       "path": "Wormwood/Procedures/Shaders/workstation.wgsl",
-      "sha256": "aa55e4d41b4ca39a4f37a3d6b2c94c9cc0f94e36ce745e7b00b4621598a5ae14"
+      "sha256": "29a7b31631fcb74fe2ddd4c2c5208c7477752ed9da40e347e124b1d2cc6e8622"
     },
     {
       "bytes": 36229,
@@ -16865,9 +17015,9 @@
       "sha256": "459b04d5dece34546379044fc08499c3c014bbacd60dd92e836cf89d4b2c83a4"
     },
     {
-      "bytes": 10518,
+      "bytes": 10674,
       "path": "Wormwood/Procedures/Water/Shaders/water.wgsl",
-      "sha256": "5f43dddaca2bb7c700f908ed474d1e23c12a76252983f42228e94e268b82f05d"
+      "sha256": "d6a201c551856bc4f3ee68d4daaeb77ce80e8e20a1df63aabb834dada9e1486e"
     },
     {
       "bytes": 74,
@@ -16885,9 +17035,9 @@
       "sha256": "922a0f636d423b40d2b812cb5ddd3c7fb80c6db4d177285f0b7f2f7292228257"
     },
     {
-      "bytes": 6875,
+      "bytes": 161,
       "path": "Wormwood/Procedures/caves.json",
-      "sha256": "eac49c9f07f2bb85501c98de111891b00cb5138b0280927e8eba7bbc13902895"
+      "sha256": "eccba415b3b0ea007f132564a19f65f68ffe32a725d98a19ff037613abd95dde"
     },
     {
       "bytes": 945,
@@ -16990,9 +17140,9 @@
       "sha256": "ee006505a3bfae1fcd6cb8f6c3318473776d77fe8b787af985960bb6ce9ffc61"
     },
     {
-      "bytes": 45130,
+      "bytes": 45241,
       "path": "Wormwood/Procedures/functionregistry.json",
-      "sha256": "f3ab8a0772548655ed65745c7dfd81e762492b8dd911cd448b1b3e05f3e44060"
+      "sha256": "99a8181b953720094bc68264ec8674adb5763166600c14868c3974b9ebf2320b"
     },
     {
       "bytes": 190,
@@ -17035,9 +17185,9 @@
       "sha256": "061a19cbf5f014f87e8370d5779308d84b698683163398e663c0e960a43fc903"
     },
     {
-      "bytes": 3466,
+      "bytes": 3514,
       "path": "Wormwood/Procedures/theatre_line_array.json",
-      "sha256": "1436e3b584ce3a87154a3129b979e1482298e537ce1a0e9a385d93d9e6b14520"
+      "sha256": "3bfc0fdbdc12cfb5660220aaccfea16dbe32f0b13b62e09229fa1a57887d8299"
     },
     {
       "bytes": 1425,
@@ -17070,9 +17220,9 @@
       "sha256": "0b0dd134a9135c90b0c4c1239eeccdb909f16d5e0dfb7fb8416f70be05ab208e"
     },
     {
-      "bytes": 16852,
+      "bytes": 16850,
       "path": "Wormwood/Render/CardinalTheme.wgsl",
-      "sha256": "c898161b5be822e91a32f7e580f93f05cbe5f09dc768845a82676543d3fce3ef"
+      "sha256": "be66b2a1e6c374e571fae24f7f51cd2e2669d041721e8679132ec79fa273fa6f"
     },
     {
       "bytes": 3436,
@@ -17090,9 +17240,14 @@
       "sha256": "8b9fa25b54eee3db1c3605780ce5783317f3b282649ebd03fee78e73755f6fd7"
     },
     {
-      "bytes": 15204,
+      "bytes": 16781,
       "path": "Wormwood/Render/CloudResolution.rs",
-      "sha256": "1f8f4cfdf597fd35509aa60d203ca530ed738287196e17c8799aa17b009474bd"
+      "sha256": "a3b4267256ccac18208a5c5218ff60803144a3a5423393b09efe168bb82a0ec8"
+    },
+    {
+      "bytes": 6273,
+      "path": "Wormwood/Render/CloudVolume.rs",
+      "sha256": "fb217641fd9b493ef1ab0a6f9759167a004da59468c0618d24fe877e6274d525"
     },
     {
       "bytes": 7235,
@@ -17120,9 +17275,9 @@
       "sha256": "842a5870207183d00687f8b754b145ea053efdb2ba1529143eb79c0c4171bf0f"
     },
     {
-      "bytes": 2588,
+      "bytes": 5819,
       "path": "Wormwood/Render/FlashlightCheck.rs",
-      "sha256": "c1f3e1754928ee6596f3a72990e09d2a487ed2c809c77c90c6a0b6d32caa29d0"
+      "sha256": "c2841df5a74d36931915e8fa70bedc0981bcc081019556ac18b5db61a84acc81"
     },
     {
       "bytes": 27576,
@@ -17150,6 +17305,11 @@
       "sha256": "d9eacbea9ddd20add47577ed22d17ff3f08366a939c1528537a0293094846d44"
     },
     {
+      "bytes": 8232,
+      "path": "Wormwood/Render/MonitorTransfer.rs",
+      "sha256": "a9b6b6a049d9ee76dc04f2121dce556801e8cce33f16fea79e59a9c5db15ce51"
+    },
+    {
       "bytes": 5172,
       "path": "Wormwood/Render/NightSkyCheck.rs",
       "sha256": "0b09ec32223e7480046dbf41bbe2739bf00a2241790ef4deb4120ee9ebf6f3dc"
@@ -17160,9 +17320,9 @@
       "sha256": "aefbade42362565a900dc6de922351f5865086bd43c902b44bd9472fa3f5c3ea"
     },
     {
-      "bytes": 18993,
+      "bytes": 29514,
       "path": "Wormwood/Render/OverlayGeometry.rs",
-      "sha256": "d58d601b2b301ec208a00d751356822afb631bb3a15e38452f20aab2c246803c"
+      "sha256": "3369077e0b6391833a371bcdc0c0bc8edaf268ac7d4434c1ddcb042cda275675"
     },
     {
       "bytes": 756,
@@ -17200,14 +17360,14 @@
       "sha256": "2120b14e111ac29fcbea7b5c5040c2fed57bfb7454f253caf99224f09b6fa1b8"
     },
     {
-      "bytes": 18631,
+      "bytes": 19797,
       "path": "Wormwood/Render/SceneAssets.rs",
-      "sha256": "958639035532d5ffdc2806b1a1de9da9bee949e1cab2095bb0a145a154a6c624"
+      "sha256": "ef5d4f23a0660fa3ae7dc8f7b02d369277f81591906092bcc9faf010229019de"
     },
     {
-      "bytes": 11339,
+      "bytes": 11756,
       "path": "Wormwood/Render/TheatreExteriorCheck.rs",
-      "sha256": "b1827c8e7b1d655d6cb154b4411757d3682431437c4d5abcb4b5b68a12999542"
+      "sha256": "b822fa5f5f66381bf25dcc19bab15905c77ddc1e508a7795e56d6e2df89c1cdb"
     },
     {
       "bytes": 7072,
@@ -17240,9 +17400,9 @@
       "sha256": "ebc6e7a3d8c181697acf790146ea38883ac8bea8f91f0fddc8610595672f055c"
     },
     {
-      "bytes": 15020,
+      "bytes": 15281,
       "path": "Wormwood/Render/Vegetation/opengl.rs",
-      "sha256": "ba826c082c0a0f0fe9ec9386d5bdfd2d1d3f3b7923bb4ea3aa220426a24cf5a4"
+      "sha256": "49bfe62755d26d9c9087cfdb49e9744a4a8c9234b2db7bd1d38768ecffe504fe"
     },
     {
       "bytes": 35695,
@@ -17280,14 +17440,14 @@
       "sha256": "9bdce959cd8a094ae2779ec729303ff3f2ae2d3dc82f6760d074d1df7fae6206"
     },
     {
-      "bytes": 25698,
+      "bytes": 26149,
       "path": "Wormwood/Render/Water/webgpu.rs",
-      "sha256": "e71bf309e13c08858a35e59d1e4ca3ffcb53bd58b45b6fc1831300eba2cdee5f"
+      "sha256": "a6e7605af6190e2211438024b087950e854020151bcb338aac043e973542ba55"
     },
     {
-      "bytes": 3196,
+      "bytes": 6146,
       "path": "Wormwood/Render/WorkflowArt.rs",
-      "sha256": "6ef635b7dd2284345b737c52126ee4821ffc018ecabce0a1bc113338d085a51c"
+      "sha256": "86c6f287d1a8d7ca2499c92f2ddf1d20243ad27e5bd8de5396ce7ba860cf0438"
     },
     {
       "bytes": 11206,
@@ -17320,14 +17480,14 @@
       "sha256": "e92e3502bdf907b039d39fc915cc0a51f1e28753e95351513038f7c0ba1d15de"
     },
     {
-      "bytes": 98665,
+      "bytes": 109050,
       "path": "Wormwood/Render/WorkstationBaked.rs",
-      "sha256": "57a7ef2b8b4ce6ca600e06eb3a018c766019135e0c5dd9144b4cca7e79b80fb4"
+      "sha256": "46cd954f459bdb884242a2fb40235fdc0f3cd08168610e728cc2818d9aa01819"
     },
     {
-      "bytes": 47040,
+      "bytes": 50163,
       "path": "Wormwood/Render/WorkstationBaked.wgsl",
-      "sha256": "19a28b496866f12dbc39fb3bc6d0fdaa318ffdb7ae85921475d29c147a832200"
+      "sha256": "94ef9deac6aca8e2bf5e190f888a1f4479441b9f2d5db16bfdfe5f0fec7aebe0"
     },
     {
       "bytes": 5935,
@@ -17345,9 +17505,9 @@
       "sha256": "c6548a2fbad4a85e756c129c99c903156e6664b1e11add2b53b540ba3e60f819"
     },
     {
-      "bytes": 944,
+      "bytes": 112,
       "path": "Wormwood/Render/WorkstationCameraColor.wgsl",
-      "sha256": "413ff6df4fb9c37c326e1bb0b9d2cdb57975b2532aae5a6177727261ca265a1e"
+      "sha256": "079225a9f8b0c21b4baa66c9341f7b0dc4fe5fc5ba017795cc8570846ce72bf5"
     },
     {
       "bytes": 3330,
@@ -17390,9 +17550,9 @@
       "sha256": "3d34de3227515bf8ee9c1b6f335df1113cf26b107756b519b72cbbc768e4f4cc"
     },
     {
-      "bytes": 34424,
+      "bytes": 34900,
       "path": "Wormwood/Render/WorkstationControls.m",
-      "sha256": "554900f9d57ed43cb88efa572f950561f7787f7b990a66c632c7affd03377fc8"
+      "sha256": "4f4861cb5772b633f5399a977d0396676ac0a0683df6ba0bf67eb44cbd522aec"
     },
     {
       "bytes": 18945,
@@ -17520,9 +17680,9 @@
       "sha256": "62b28cb21d5fbfb911e6d40ea6e8b36571adf9c1f267de302099e457dc8b9f1f"
     },
     {
-      "bytes": 34323,
+      "bytes": 35162,
       "path": "Wormwood/Render/WorkstationPluginSurface.m",
-      "sha256": "c566aa68fda5e6796be8a570b4eeb413945c1f54b8a7b6fe0c110767ac0acc47"
+      "sha256": "368cd67f43db61565e32d04160251788653fcbbeb4e6cd35aeb00cc10f69f195"
     },
     {
       "bytes": 56741,
@@ -17530,9 +17690,9 @@
       "sha256": "c26739417850148b6ad8339f3b6601c4528ab47195bb68cf650087aee87b79e2"
     },
     {
-      "bytes": 8457,
+      "bytes": 8127,
       "path": "Wormwood/Render/WorkstationPrerender.wgsl",
-      "sha256": "e601a164cc627ec5a35dc58d3be4afdbf8fac1414af80afb09121c91d601bbcb"
+      "sha256": "29e2d1399f0da424bf3004e37443a37f8f04150a8c4be727b391b2c2d8cdad39"
     },
     {
       "bytes": 5772,
@@ -17540,9 +17700,9 @@
       "sha256": "8c5baea5bdc00c8952c1a65b5420fb85edb2fa7099fb01891dfe0b2c719fa814"
     },
     {
-      "bytes": 2448,
+      "bytes": 2116,
       "path": "Wormwood/Render/WorkstationPrerenderDepth.wgsl",
-      "sha256": "50d090bce725cb30a976d13ed5b143a634eb4cb115aa942734cb9e95611c5226"
+      "sha256": "977747ddcebff39876bec2efc9c5aa71dd9bc2a02352c707c0b9e0f9494b9984"
     },
     {
       "bytes": 1467,
@@ -17600,9 +17760,9 @@
       "sha256": "fbddc07fd2686792dcaa797dfea449a021cc18cae75841c55c82ac1b6b688353"
     },
     {
-      "bytes": 20330,
+      "bytes": 22608,
       "path": "Wormwood/Render/WorldBackdropWebGPU.rs",
-      "sha256": "cde66e84ac93ca4ea152311761607c90cc7e6ffb98ed2cf3dd9425bfb3d8bae1"
+      "sha256": "d04384ebf2f9169fd366acabfe19b521ddced8e90458e7182a5d6fce77f10f94"
     },
     {
       "bytes": 16565,
@@ -17610,9 +17770,9 @@
       "sha256": "a35a4a8f98283d25fb91563202276c64061f43ae3fbd2e6a5aa1e8d5d140ff19"
     },
     {
-      "bytes": 18986,
+      "bytes": 19320,
       "path": "Wormwood/Render/ios_gl.rs",
-      "sha256": "9370842f055f101e418d96a864cbd08c958b0ef9fbdf75c2b1bec6b0a0c99e65"
+      "sha256": "0625c8e8a229b7fc2e58b6d3affd481f0092dfb00e8bf5fa60ab9d89abc76294"
     },
     {
       "bytes": 703,
@@ -17625,29 +17785,29 @@
       "sha256": "4f8899c75e0c5ba0567a522b99e710d6937f3bf14963971daea3473316c9724a"
     },
     {
-      "bytes": 38791,
+      "bytes": 39365,
       "path": "Wormwood/Render/mod.rs",
-      "sha256": "147f9ceb97886d7953676480fd56063d0b9f8a27798b71d4d067ea5921f02877"
+      "sha256": "0041518acc7d2192b0132d0bacbad476496ed93f96b102d965c7124397661a7e"
     },
     {
-      "bytes": 32379,
+      "bytes": 32824,
       "path": "Wormwood/Render/opengl.rs",
-      "sha256": "bffb0f6f254c924da80b0879b79192451f911d6dbcfd66a71569f1058194ab7e"
+      "sha256": "54c95e92d9a7d198063e5de78a7a181177706406f38999f8580e231e4c5aa883"
     },
     {
-      "bytes": 85495,
+      "bytes": 85321,
       "path": "Wormwood/Render/vulkan.rs",
-      "sha256": "1fbcd732df87fb61324e35db739ed779acd21685cdc0a305cc9e821a113b4a85"
+      "sha256": "ab388953f5ebd2efa7370c45dc515718fce7ea028bba7462ae21db075feb7acc"
     },
     {
-      "bytes": 201564,
+      "bytes": 213690,
       "path": "Wormwood/Render/webgpu.rs",
-      "sha256": "76bf15187b91dc0192b23b945b4951ace5b46e31b4d92b725b4f7d2c30dc9ce1"
+      "sha256": "8fdec1787c25321eb13e406d1539f7e6d74fa165ae547568055504cc29be0fc6"
     },
     {
-      "bytes": 62926,
+      "bytes": 67924,
       "path": "Wormwood/Render/window.rs",
-      "sha256": "08d0a737294020fdd28c5a6fcca93ccea0b6db5dfec7f9d34e05f6265e2114c2"
+      "sha256": "8efaacfd7a755bb4ef63550aedf3f707d57ceac5b84588fa25fe4188922f9354"
     },
     {
       "bytes": 5109,
@@ -17675,9 +17835,9 @@
       "sha256": "63adaa1d06bbcb804e7dab3c23a78d8d82039955b9587e8943a72d5ef0c5fad3"
     },
     {
-      "bytes": 43204,
+      "bytes": 43468,
       "path": "Wormwood/Systems/AppearanceSystem.json",
-      "sha256": "f0e5c24cf420666c77ffb99c712d7bfeeefec5c6d448a0cc043ba27efdb18115"
+      "sha256": "dacfe9b92894ab8ee1b9b51c7299c71b3eef471b86544f53ddbba4d6144f4fb5"
     },
     {
       "bytes": 12634,
@@ -17695,9 +17855,9 @@
       "sha256": "cf09e60e6a4cb148c07e7387d50af5dc28f5ff236d5e44faffeeea45676415a9"
     },
     {
-      "bytes": 193288,
+      "bytes": 195500,
       "path": "Wormwood/Systems/AudioWorkstationSystem.json",
-      "sha256": "9261f2f9ae0234c790c850d6f8bd70b5ca068ab81e59ffda82f6feee1eb2f4c2"
+      "sha256": "42a0f2942135af7b4315aa32ce4b6a6068e7e9f95c2362d4dbc012b7b679de7c"
     },
     {
       "bytes": 5027,
@@ -17705,9 +17865,9 @@
       "sha256": "25fe6f77d422fdb12657fc5e56f30ec41f7779a344b5cd85d82acbe32bcc89df"
     },
     {
-      "bytes": 8156,
+      "bytes": 8202,
       "path": "Wormwood/Systems/CaveSystem.json",
-      "sha256": "ef46c75c29780cf81f240e7395fa2d1e286529e4381f6a42add5c46ca9893ecf"
+      "sha256": "717b1d9db1b489132d2c9d9105c007e20096bb77fa3ad1e6e89aae643cc1d1a4"
     },
     {
       "bytes": 5866,
@@ -17760,9 +17920,9 @@
       "sha256": "a0fcf2b2b63220ba6380a7f3f1df6fbed133f7ac0470208b2147492d80889ea9"
     },
     {
-      "bytes": 38339,
+      "bytes": 39199,
       "path": "Wormwood/Systems/EnvironmentAudioSystem.json",
-      "sha256": "74f7d14ac32fc95e8013cacdd5c069cd647864eaac4ac1aa70946a14329e10f3"
+      "sha256": "b8328e982d1c0fb55f6b30a5b7512e3f9a0fea512380613eac6831b85ece161a"
     },
     {
       "bytes": 502,
@@ -17785,9 +17945,9 @@
       "sha256": "353c7c93bfd462c60688878815ffa8fc7385cdf39d756822e95da283e787d678"
     },
     {
-      "bytes": 50259,
+      "bytes": 50940,
       "path": "Wormwood/Systems/GraphicsConnectionSystem.json",
-      "sha256": "d2b05ee41c67ade3cd817847d0e12fc80e320ee5cd83507d8d7a14899b24325e"
+      "sha256": "3db4f8947121bb64868629b99386e5c890ecf8113313321ced93600af13ecfe9"
     },
     {
       "bytes": 483,
@@ -17840,9 +18000,9 @@
       "sha256": "ce833d3618c01754243f8dfa410df2e9c98da90113b19027716ef5a01a9116d2"
     },
     {
-      "bytes": 3239,
+      "bytes": 3695,
       "path": "Wormwood/Systems/PhoneRenderSystem.json",
-      "sha256": "10f5a23e9bb7ee2cef0d9f8392c3c35dfa560a26f1459d5d340fe8094f8c007b"
+      "sha256": "64915814ac11d9603441f11278cb8da4631f0148f4b05b201e2a99dada87dfd2"
     },
     {
       "bytes": 5928,
@@ -17875,14 +18035,14 @@
       "sha256": "c5ddc081d0b1b7488302738a3e3a127cf217e666d7c6c6402e941ea1bea43770"
     },
     {
-      "bytes": 21832,
+      "bytes": 22808,
       "path": "Wormwood/Systems/PluginConnectionSystem.json",
-      "sha256": "cc50f1594f5de41e9da3957996ac25c8164b34456e5914584886897e80ad798b"
+      "sha256": "3839804277b12abb97147376609760c820cce8de85abe7a714b82dc3ae12eb33"
     },
     {
-      "bytes": 4174,
+      "bytes": 5490,
       "path": "Wormwood/Systems/RayTracedAudioSystem.json",
-      "sha256": "3e7844aa2f1cda2f3849975a1cb4c8149913e1fb46a5f8bd06b5cafe18b8f3f2"
+      "sha256": "dbc864603356fd08f40a45302950c900eb81fde259a0f3b1a89ca958448c604f"
     },
     {
       "bytes": 1621,
@@ -17935,9 +18095,9 @@
       "sha256": "e105c07ac495ab0c004aee7af187acf1a94baec75e1a4630628f0f4f12abdf08"
     },
     {
-      "bytes": 23892,
+      "bytes": 24172,
       "path": "Wormwood/Systems/TheatreSystem.json",
-      "sha256": "e7f805fe0da8122a705585b7baaedaa9957e25b0778a8bdfc24daa362000864c"
+      "sha256": "56f0795e08b49a152cbe90f949d99a35f2a8d3064c3dde828a4cd267274a0ad5"
     },
     {
       "bytes": 1560,
@@ -17975,29 +18135,29 @@
       "sha256": "b07647f1e93b8f6d04efc58a5a0663f6c3d37a0a5f8ed074a52096eba0be356a"
     },
     {
-      "bytes": 94412,
+      "bytes": 95287,
       "path": "Wormwood/Systems/WorkstationDataSystem.json",
-      "sha256": "fb1719e49a80ff5d51505c8e0c6bcb315583ab2a5f33c25274a77af3b9b4e816"
+      "sha256": "ec1743d199461ed2cdf6a44a282c9baf6c9f24e01371a434c822862988b1b3af"
     },
     {
-      "bytes": 4639,
+      "bytes": 4761,
       "path": "Wormwood/Systems/WorkstationExportSystem.json",
-      "sha256": "a58f95d3d8c3825472d68da5b1603453d4772b13c1e96cc5088f5adfb58a63fe"
+      "sha256": "2196dd43683a84b1638794ed326e8590959e2ac45b7543dc2c6da175955a2f09"
     },
     {
-      "bytes": 64945,
+      "bytes": 65622,
       "path": "Wormwood/Systems/WorkstationPanelSystem.json",
-      "sha256": "a36c59057d947f1cbd57bedfb9ddffa752724950cc850f92b1f3d996cf489e10"
+      "sha256": "f491be1005803a10227132afc40b4af2abd6284c7a4e917eb99edbccb2abfcf6"
     },
     {
-      "bytes": 8289,
+      "bytes": 12826,
       "path": "Wormwood/THIRD_PARTY_NOTICES.md",
-      "sha256": "5b3e9e450a10fa26081d86b6932dc1ed8a3090421f098988e1ce12554e063897"
+      "sha256": "8069fbf3fd1a6edc2a33b254b0e9ca230ecc60c95265b0c0b0c25ec06533ab0d"
     },
     {
-      "bytes": 21715,
+      "bytes": 21745,
       "path": "Wormwood/Terrain/CaveFormations.rs",
-      "sha256": "b645d0a41b9b4341a836e11ba1aa0bc9eaa05cd3615c4a057dda4f89b0670814"
+      "sha256": "6683a309a71133a823421d783b8e3d85a563193104ea3361f42c75b99e452471"
     },
     {
       "bytes": 14078,
@@ -18005,9 +18165,14 @@
       "sha256": "3a8e999891cfd964238f32ee9f2c5b78f3aee6be383859e8cfdc247de14215b2"
     },
     {
-      "bytes": 17846,
+      "bytes": 18052,
       "path": "Wormwood/Terrain/Drainage.rs",
-      "sha256": "e35e7d5f84a72dd2facd067fa227753b941017db3f56a0562d0a7a0efcba10ff"
+      "sha256": "bce373146b8ee2db739aedae0b7100cec96c6b13073f84af6f1a777c5d7984d6"
+    },
+    {
+      "bytes": 6875,
+      "path": "Wormwood/Terrain/Fixtures/caves.json",
+      "sha256": "eac49c9f07f2bb85501c98de111891b00cb5138b0280927e8eba7bbc13902895"
     },
     {
       "bytes": 20971,
@@ -18015,9 +18180,9 @@
       "sha256": "12eb4e3c5b4054774a1c8e3f91828c19d66c3d2366578ce7eabed3dd53982903"
     },
     {
-      "bytes": 11636,
+      "bytes": 20021,
       "path": "Wormwood/Terrain/MaterialGeometry.rs",
-      "sha256": "9e45a95b89be3c81fee00a96cf12a4added12c474538318657182290ef16b4b6"
+      "sha256": "d08f1858c0df0b92a1aadc63af62e52d4704eb5026531fa1afc126a2bf88318c"
     },
     {
       "bytes": 1873,
@@ -18030,9 +18195,9 @@
       "sha256": "42d69f11d5482fbf9d2e8a8bb8fd846115ddef8e6d6b0492810162c2ebede864"
     },
     {
-      "bytes": 24051,
+      "bytes": 27581,
       "path": "Wormwood/Terrain/Regions.rs",
-      "sha256": "8fa2079b925bc154d95669beb07f0f12b02d3e290d9da6296371e5f3cac61f68"
+      "sha256": "4fae022535f3c11ec3bcfb4ad5f59edbe3b67147d0a40de13afda1cab00a1771"
     },
     {
       "bytes": 1435,
@@ -18040,9 +18205,9 @@
       "sha256": "dae17e380ba1dc3b742c2aca8cff7547c21cb625243aef8e5fe14082f5758180"
     },
     {
-      "bytes": 16375,
+      "bytes": 19209,
       "path": "Wormwood/Terrain/SurfaceCover.rs",
-      "sha256": "b343b44718949f8ce6cba328907f8e28555193a1ff3b40a175c12c0c279a36b9"
+      "sha256": "12bc5cc927cd2cbe2e31576886797f1df9a3edc4cbfe117861419b153bffe7a9"
     },
     {
       "bytes": 6267,
@@ -18055,9 +18220,9 @@
       "sha256": "ad8d94eec6f277253fbd1b4f459c0266151e85dd06e70fd488cef108be72b1dd"
     },
     {
-      "bytes": 5092,
+      "bytes": 5370,
       "path": "Wormwood/Terrain/TheatreVoid.rs",
-      "sha256": "0733b438eaec786aa7713a9ee72808fa11e409bfbb1a13e79a6b4d6fc8ebc6fc"
+      "sha256": "9d1364798d3dfe3ac47c3d2bbc8b1896cca2c16bf4846e155950f49ece3aeab7"
     },
     {
       "bytes": 9561,
@@ -18065,9 +18230,9 @@
       "sha256": "8466b97010438c74dbdeb101cc3b8dcb93d44ba2dbbacebb24a26c015967a24e"
     },
     {
-      "bytes": 47669,
+      "bytes": 48490,
       "path": "Wormwood/Terrain/Underground.rs",
-      "sha256": "cb06e72dee5e759ae38ad76a1bb7fa80ba7dc9e3afc4903e7b5bd2ea3febac7c"
+      "sha256": "d8282dbaf0177c8f68cdc5798e78c98f7ab4225e1952df966d3713f52e54bc67"
     },
     {
       "bytes": 5519,
@@ -18080,9 +18245,9 @@
       "sha256": "5c9e4f0913ce033051266485c0ae0f955c4fda813b4d1a7c9ae74f42f7da58ce"
     },
     {
-      "bytes": 15992,
+      "bytes": 16142,
       "path": "Wormwood/Terrain/mod.rs",
-      "sha256": "a61ddd2dd1dc0fc24640cefa743fa02a4daa3bad877d81731de3c961e477aa7f"
+      "sha256": "b2329d39c94ff8d83db5d90bc279cf969f9fda6db2d86fbf08f6ce51f9cfe104"
     },
     {
       "bytes": 15750,
@@ -18090,9 +18255,9 @@
       "sha256": "ebae41d1850753b16ed8be1f0430730541ab60a04e62d126d66069a4c4943077"
     },
     {
-      "bytes": 14883,
+      "bytes": 15935,
       "path": "Wormwood/Theatre/Cameras.rs",
-      "sha256": "da6a625d14e69df0db05dba0cf1e4e6a0732ca1a7baad4fd1c601f5599fcdef4"
+      "sha256": "08357a3126a86a918641deb0b2243e75119c718b3fdb22450bd35ccdfdf07e88"
     },
     {
       "bytes": 664,
@@ -18110,9 +18275,9 @@
       "sha256": "8e95102d934b65d8fe355283cdec65b91ff95340d89ac9ae1f88beed2f6627c2"
     },
     {
-      "bytes": 16804,
+      "bytes": 17177,
       "path": "Wormwood/Theatre/Nightworld.rs",
-      "sha256": "33778006e82bf866eea1e9336e225b4a4f1fef7d6490fa2730f85c091e992fa6"
+      "sha256": "1f4552b85a834e2eddb294902b6aa3033da2f4ce27a69224eb50eea7fdb4e655"
     },
     {
       "bytes": 8288,
@@ -18125,14 +18290,14 @@
       "sha256": "630ab12593ea3cafc5e6f454d49f1be011c7a5994241c5b984cfab8890cad4de"
     },
     {
-      "bytes": 23157,
+      "bytes": 23163,
       "path": "Wormwood/Theatre/Waterpark.rs",
-      "sha256": "50e4d4c784afd7462827ccb249c07981316fccb9cbdd03518b01f314395c8f76"
+      "sha256": "88eceaf2cc6648efa32c92e5f8d12ef47f8d82a706a162b3f4a4544126ceffb1"
     },
     {
-      "bytes": 35601,
+      "bytes": 36349,
       "path": "Wormwood/Theatre/mod.rs",
-      "sha256": "9b5afe3ebf52dad338f1fe0a9afa4b2e87fda54b7ebaa7f84023eaca4ccd31a9"
+      "sha256": "d57a496eae33e32720fdd850730857611989516c3898bf67ff5887b8b6fa36aa"
     },
     {
       "bytes": 6554,
@@ -18175,9 +18340,9 @@
       "sha256": "f066ad8f0ccff4d88f29206ff8679c556103d2af848e70b4901690ecef4094a3"
     },
     {
-      "bytes": 9712,
+      "bytes": 9741,
       "path": "Wormwood/Vegetation/Impostor.rs",
-      "sha256": "ccd39d346baf7beec9f61a79ee51beb40cdc7cb969a2fd081b307fb0d00752a0"
+      "sha256": "f65db0f65674ed180c40659034b0f5adb1301d4b1e7bca028d65e3d3f6e6745f"
     },
     {
       "bytes": 8348,
@@ -18225,9 +18390,9 @@
       "sha256": "7d0bd79da80d3a3b885f0334a0f0d58a75c230a5d70468a8168113e6aa5be559"
     },
     {
-      "bytes": 14348,
+      "bytes": 14313,
       "path": "Wormwood/Vegetation/Understory.rs",
-      "sha256": "2276db69d5f31eeefbd7157b8ac0113a754e1a011d628d09057b54473b6810e9"
+      "sha256": "9c41d202ccc01b7bc9ba4a8d7ae6a27ec1b28f60b732c0d391933d538cc988b1"
     },
     {
       "bytes": 33149,
@@ -18305,9 +18470,9 @@
       "sha256": "bbdfbdb411f020bbd7888a8b451585ef5d38291d7dc3053ec4acedc12ef39345"
     },
     {
-      "bytes": 14201,
+      "bytes": 15930,
       "path": "Wormwood/Water/presentation.rs",
-      "sha256": "6f9aaa4d6de1106e318ac76fa558a5f0222dd8f3a8223c50aba15fc9c74bd792"
+      "sha256": "1ef7a72cdbdaeb98a50aae5729ca0a5bc7a033f7bc281547a2a243085d802e93"
     },
     {
       "bytes": 30240,
@@ -18325,9 +18490,9 @@
       "sha256": "f57b9e994248098b25fcde2c1a7e9b4ac29def8d2732071bbf4438d2758f3f56"
     },
     {
-      "bytes": 34371,
+      "bytes": 38048,
       "path": "Wormwood/Water/surface_mesh.rs",
-      "sha256": "28ea949cb2d0949b66154e600444fff2d80038218b2fef73cc8c055c1518fa8f"
+      "sha256": "0fdc2c7fff19c462d201532b3e8c44f05bc6f3e1d20ed5b7fd32789979d7c57e"
     },
     {
       "bytes": 11174,
@@ -18360,9 +18525,9 @@
       "sha256": "269733c371e9d2c7606392b36493b97f7ff1909f317aad0828be14cde164c92c"
     },
     {
-      "bytes": 8248,
+      "bytes": 8275,
       "path": "Wormwood/Workstation/AmplitudeRgb.rs",
-      "sha256": "9616b8c3772bdc2f98870e9db508a09d60fe481c9db2efeaba2be19c951acf56"
+      "sha256": "51783c32da84c54b34eab2adbb38aa26861950b78d8ee5fc936a9174b23826f5"
     },
     {
       "bytes": 3038,
@@ -18370,14 +18535,14 @@
       "sha256": "2fc98c4643933e004e432512ca15d8b8d2a00aeb2c8ee834ef87c8f56f5fc411"
     },
     {
-      "bytes": 226478,
+      "bytes": 247159,
       "path": "Wormwood/Workstation/Arrangement.rs",
-      "sha256": "b0a89aad2955ac74c1f0e92c95f3d3b23e3bf1765eeffc1f579eff735b26e087"
+      "sha256": "126b2ae8cc6a51f6fef57524f133fb192281fb964e22ef24c919668d769a9879"
     },
     {
-      "bytes": 28210,
+      "bytes": 29618,
       "path": "Wormwood/Workstation/AudioImport.rs",
-      "sha256": "682cce7a8bc59f9ab442282c0a2697e81be1ff7e78ba5bbea9c05dc6cc5a918e"
+      "sha256": "571f507f74201275b69e9ea19e239343283801236bd79ffdb2ac4a79a21fd801"
     },
     {
       "bytes": 3332,
@@ -18385,9 +18550,9 @@
       "sha256": "f5c2ab9a559edfd96dac5dadd8e3e6480824af1970d36f97eb51594cedf893d2"
     },
     {
-      "bytes": 18636,
+      "bytes": 18825,
       "path": "Wormwood/Workstation/AudioLibrary.rs",
-      "sha256": "0881028d3dd7eeb74f90aa1c0debb465927b74a359891c7c494635bbedd7b731"
+      "sha256": "ac615bcb04a11c9600188de7639d93b81c24c22ae1d3e924d443ab9f914d2a63"
     },
     {
       "bytes": 4800,
@@ -18395,19 +18560,19 @@
       "sha256": "c0b518087425cf235569782b2c1824135a5c64247019e58ce3bf762b99624523"
     },
     {
-      "bytes": 21967,
+      "bytes": 22182,
       "path": "Wormwood/Workstation/AudioPlaylists.rs",
-      "sha256": "4f56a093bba06d3a9bba0fc4d13fc6eb1de36fab63326aa556a2ddaa90be4e36"
+      "sha256": "b5540f156585061d879f42d79c63b38c15b74550d0fb85d1f50ad28d65558dae"
     },
     {
-      "bytes": 7197,
+      "bytes": 7175,
       "path": "Wormwood/Workstation/AudioPreview.rs",
-      "sha256": "40d3ce448d453b1aa878ac81531bfc01b4b36a0a7efe9f12db4e249bcd61f6f9"
+      "sha256": "25be800fd57839119e292f705a73c43f7dc36f3e98e34fb9d01be16580739fc3"
     },
     {
-      "bytes": 5569,
+      "bytes": 9764,
       "path": "Wormwood/Workstation/AudioSettings.rs",
-      "sha256": "18c7ecf2ef6329c59e3b26c3c415b7b95febe2c8fd09cf1c3435af2e3db8559b"
+      "sha256": "3cfc5cbc55438f8551b742b8802c183e60100b58b1f1b7c21f3b6776d1ebb0ee"
     },
     {
       "bytes": 7572,
@@ -18420,14 +18585,19 @@
       "sha256": "5c94a2c412e036cc9c136c9e08f4751e2f13a54c49ee953b089d0b1082cc9f1b"
     },
     {
-      "bytes": 10996,
+      "bytes": 11120,
       "path": "Wormwood/Workstation/Automation.rs",
-      "sha256": "741ee8fdfa57de221639098eb5de779c952207356097506ea5177e504e8a5291"
+      "sha256": "9f7f1febfc43fe49bb9b1caea9379ce582baa69222b22122ee6928bdcf10854d"
     },
     {
       "bytes": 9418,
       "path": "Wormwood/Workstation/Automation3D.rs",
       "sha256": "a8bc613d2ec62574c2f8d5dc198598446aa7e014710659026e2efdafe22c2d8e"
+    },
+    {
+      "bytes": 18213,
+      "path": "Wormwood/Workstation/AutomationCapture.rs",
+      "sha256": "6076eb4614fdd595b1330ad24d3c1e0277d97b95b2482fa73e6af2c32b81dc4d"
     },
     {
       "bytes": 515,
@@ -18440,14 +18610,14 @@
       "sha256": "a34d2f5f31baa3540b90210ecf4cbc2cb1feb92c33d68d0e1f4e0be743d7f74c"
     },
     {
-      "bytes": 33140,
+      "bytes": 33807,
       "path": "Wormwood/Workstation/BackendTests.rs",
-      "sha256": "0a587a414a7d2936698017fa1bd698da9acae2646e8de0bc66cfed635ccb69d5"
+      "sha256": "ee1ccff36a814d37e4dcae4952a9a59d6b23ee9ad8e605dd0e423159ea30dfed"
     },
     {
-      "bytes": 26527,
+      "bytes": 26584,
       "path": "Wormwood/Workstation/Background.rs",
-      "sha256": "5fe22a89a3bcb7fdb577a73a1630e45a926adf61c6750d3f0647e4d072f86e84"
+      "sha256": "c3d9cbdc0626885be058fcb7ececdbd48b329245dc9879cef327c6a992365f3f"
     },
     {
       "bytes": 25605,
@@ -18465,19 +18635,19 @@
       "sha256": "ecb8ee22f5d60333e2ffcd413406f9b0eefbb13596e969575715871f5e0f2ac7"
     },
     {
-      "bytes": 5634,
+      "bytes": 5660,
       "path": "Wormwood/Workstation/BenchmarkMotionInput.rs",
-      "sha256": "4ca2bba9b031de006c0499913a6227a942eb598a7c3aaa42e16b753e6d93c2ef"
+      "sha256": "189ec6f9a81bdaa0628416379c5a59d907b0b71f7f97a14800283f7c41505b52"
     },
     {
-      "bytes": 22036,
+      "bytes": 22510,
       "path": "Wormwood/Workstation/BottomOverlay.rs",
-      "sha256": "b6733d72b9f2d47c83e72633629b8ebd64c6b3e9b2271d1c5dd91660a94a932d"
+      "sha256": "9712b2fe7ba4974d7729df606c738f0b056464b55ffe962f32fd37c98dff58c0"
     },
     {
-      "bytes": 113836,
+      "bytes": 112738,
       "path": "Wormwood/Workstation/BottomPanel.rs",
-      "sha256": "9dfb952aedaf0e2e6e6058434778f7d21c4a567fe902f7ef52df45688455a6fc"
+      "sha256": "4fb278129ecc68f4b8f212f28e29a7594454e3bf70f654b0afaa25d63f46094e"
     },
     {
       "bytes": 10107,
@@ -18485,9 +18655,9 @@
       "sha256": "87591a9ebc503e1d90700a5fdec1031f338cbc58c322d92fdec4a572368fdb3f"
     },
     {
-      "bytes": 25154,
+      "bytes": 28237,
       "path": "Wormwood/Workstation/BottomPanelBackendTests.rs",
-      "sha256": "d6dc7b820c09f08c283d22d472a04fccbaa33c60b7314ba7924691063acea379"
+      "sha256": "38412e8643a4a73a34b085ef2172180d47f5e40494d6c3d4befc888948441660"
     },
     {
       "bytes": 897,
@@ -18500,29 +18670,29 @@
       "sha256": "e90073ff0776767b24b7dd7598fa6bb353ce01ae5a51d2310bfccd1e426d386a"
     },
     {
-      "bytes": 17307,
+      "bytes": 17767,
       "path": "Wormwood/Workstation/BottomPanelRuntime.rs",
-      "sha256": "f5be7df2beca21b15f8759655060574f2d3a33a3bf2cf1f6e8ab4c9783421e25"
+      "sha256": "7a6745241822df82450a9b8313aaf698bbfdf503fb8f1923805a45f0f6e2e75d"
     },
     {
-      "bytes": 30294,
+      "bytes": 30334,
       "path": "Wormwood/Workstation/BottomPanelScene.rs",
-      "sha256": "5b4afd6624a47c54804b77f279da2081f331606c8607145b35633962218a4f52"
+      "sha256": "384613109f537734330e6cfdca78a2b467942a280e474e5ab5832641caf15553"
     },
     {
-      "bytes": 19320,
+      "bytes": 18901,
       "path": "Wormwood/Workstation/Browser.rs",
-      "sha256": "67a25fe7195ee37099d77d218117de26c134d981c66e5a90699a5d49e4dc8081"
+      "sha256": "16075b65e37b4fbf46b3c5a04a3ffa2845fec1dbe63ce823864d184424fccc9d"
     },
     {
-      "bytes": 16339,
+      "bytes": 16842,
       "path": "Wormwood/Workstation/BrowserPreviews.rs",
-      "sha256": "7baa5dd735d95cc1c978477582ce741a14aa2b0313f1ef3703397ec78a45572f"
+      "sha256": "d4018ba9924253a2f0bb13cd876cedc4ef71788974bd060ea2eeb11e83d5c384"
     },
     {
-      "bytes": 20838,
+      "bytes": 21050,
       "path": "Wormwood/Workstation/BubbleNotes.rs",
-      "sha256": "16e08584e37f9588dfd61efbaaf5fe102e7b8343e8ac6eae245b3cf5569d500e"
+      "sha256": "a2368e6a21808e888f1394bc06dea45cc1cda6ca7f3b28f83068ce26f5c37f8c"
     },
     {
       "bytes": 8765,
@@ -18530,9 +18700,9 @@
       "sha256": "d6242c6482a2f2728f45f43b717fa7191ee3902c56a60660d4c3d6f1828b354d"
     },
     {
-      "bytes": 19382,
+      "bytes": 24004,
       "path": "Wormwood/Workstation/Buses.rs",
-      "sha256": "706c254f6e2af80b79bb2784e7a8a5aeef914f4b9a30a4b0106d217cb402fa52"
+      "sha256": "7aadf3714d998dad5e8d02d5acc19c142f49540dc3d1ae18151aa1b3feedd14e"
     },
     {
       "bytes": 10048,
@@ -18540,9 +18710,9 @@
       "sha256": "b6bc886e1afebaa3f024d40d298800c218c7d142d4a736c975f2845a7c16399f"
     },
     {
-      "bytes": 3123,
+      "bytes": 3560,
       "path": "Wormwood/Workstation/CaptureHistoryIntegrationTests.rs",
-      "sha256": "caa1b0da8f3c217092de8c70e42dc51dc0f228f3f565910b9cd76bfd219dbb6b"
+      "sha256": "aa1f80a3d288b102a9161b48b3575f5000484137051c9b158f5ae5a4943d8c8b"
     },
     {
       "bytes": 10815,
@@ -18555,24 +18725,24 @@
       "sha256": "05dd19de2085eb29e5f9f40caf91c382b72b2ce694dfb91ef6d2b25cf55ee6f8"
     },
     {
-      "bytes": 41456,
+      "bytes": 42155,
       "path": "Wormwood/Workstation/CardinalTheme.rs",
-      "sha256": "886ef98e8037fdad56ecaac3e60e0dc4bc8750248635ed62370f4955f582b6b0"
+      "sha256": "ebbe45cf32ed9bea32221ec27e37f15a0b0bcf7cd609822e6006f76a4796c321"
     },
     {
-      "bytes": 8436,
+      "bytes": 8801,
       "path": "Wormwood/Workstation/CardinalThemes.txt",
-      "sha256": "922336635f14848902181cca515a0ab3a9cb561c40b2ca4beb8894484fb0579e"
+      "sha256": "6270ca3e5efbb1215da89d7bf463cb2e09e4a20ba38b80f19683fc2d1e93339b"
     },
     {
-      "bytes": 12773,
+      "bytes": 15230,
       "path": "Wormwood/Workstation/CcAutomation.rs",
-      "sha256": "44c27774f5c9460c317afa6061a3459ab8ea824774deb77776618375ff775acc"
+      "sha256": "d559af2fb6c8b5ab46960fa38c9f4fa0378d9057200731793edd1a1bc1c5b7f4"
     },
     {
-      "bytes": 11794,
+      "bytes": 11837,
       "path": "Wormwood/Workstation/CcComp.rs",
-      "sha256": "310225acc3ae8d3b9961dc794bca962b29ac5a6855a960fca449e57820ce3cff"
+      "sha256": "b36873360f809f6aecbb82e8eff819506dc7862afd61e511fa55a8f34a3e42d9"
     },
     {
       "bytes": 4905,
@@ -18585,9 +18755,14 @@
       "sha256": "1397467072b236ed10e5a0533671a85476019612c70bc344da7b7070d1c82a1e"
     },
     {
-      "bytes": 37607,
+      "bytes": 38293,
       "path": "Wormwood/Workstation/Channels.rs",
-      "sha256": "8d7dca9afc79f2a748204d73c1f1225ab03bff99fe36d36e12c9f7b743510150"
+      "sha256": "fd4b6060da149f63b4a358a03c3710e5e2a7869ed3dcec627f11637e522f2ba0"
+    },
+    {
+      "bytes": 5965,
+      "path": "Wormwood/Workstation/ChoiceMenu.rs",
+      "sha256": "20fdcc89e457dc59f691c52e75526d6b5037b939746e6c9446e79eaee0f21932"
     },
     {
       "bytes": 1616,
@@ -18595,24 +18770,24 @@
       "sha256": "7a71d45fa6562f54447136e95f1161cc8f3aaa8c71b31d8fe58d431ed429e91a"
     },
     {
-      "bytes": 15880,
+      "bytes": 31390,
       "path": "Wormwood/Workstation/ClipEditing.rs",
-      "sha256": "1b22a3e31d856d4ce87d063473e62a211ad661464ea894005a7b1f2f6f524ef9"
+      "sha256": "6ec7308987e2a11beac0b3834af03b51377974a2324ebfb5007d3f8e30622d1e"
     },
     {
-      "bytes": 9110,
+      "bytes": 11904,
       "path": "Wormwood/Workstation/ClipFades.rs",
-      "sha256": "5ae6c8204c09fcff4feaca78b680c8103f84e507915ecffa9277445a75f88f40"
+      "sha256": "0d7c3dd1f44415869af8a027b13fb3fa4d1a8fda0e0e0b64bb0d8650749cf5de"
     },
     {
-      "bytes": 12038,
+      "bytes": 13238,
       "path": "Wormwood/Workstation/ClipOverview.rs",
-      "sha256": "a916f1d440400b1a2a3c9f4c9a3be84c18d5c86f6770fb246f3261f963f3660b"
+      "sha256": "5a165feb37dbe389def2089eccd3760e2185265757b6e5bc5cacb7d219d9662c"
     },
     {
-      "bytes": 15178,
+      "bytes": 15885,
       "path": "Wormwood/Workstation/ClipTreatment.rs",
-      "sha256": "5e8cb8b5879da7ed99a711766c4e2963d1415c4d78645cb7655a9e39c2f8c4cf"
+      "sha256": "559048393eddb51b07bf09f254bff755481e5873341bd315e5d16df55c630760"
     },
     {
       "bytes": 27885,
@@ -18620,9 +18795,9 @@
       "sha256": "74bdbfae54472eabeba8decfa01e64fa87425a25d2995dcd8a1e47082cc45ae7"
     },
     {
-      "bytes": 6303,
+      "bytes": 7919,
       "path": "Wormwood/Workstation/ComputerScreen.rs",
-      "sha256": "939e682d2f457862026aaa599fca824471b44491c7dafa4ae8f19131a996e6c8"
+      "sha256": "2f0576c332a944ac73c8137a67b66077f267e19141c66db102ec70413f175889"
     },
     {
       "bytes": 23082,
@@ -18635,9 +18810,9 @@
       "sha256": "44c9060fd1fda918966a72d72d6710a06a67b00ef6aa147187d81a865775de3d"
     },
     {
-      "bytes": 10997,
+      "bytes": 11175,
       "path": "Wormwood/Workstation/Controls.rs",
-      "sha256": "3047d447e47ca0cc2c2036932fbe98b21026578144c0571c2add13369f22ac85"
+      "sha256": "bbc7ef166b6584547fe48049348e040653ac6ce59ccd941b80d28a9004f87295"
     },
     {
       "bytes": 5863,
@@ -18645,9 +18820,9 @@
       "sha256": "8e9a04eab47c6d85815134719346f437c5a2766894f7b88ab8a8d9f7888e055d"
     },
     {
-      "bytes": 41400,
+      "bytes": 41392,
       "path": "Wormwood/Workstation/DecorativeControls.rs",
-      "sha256": "e90e399736b5e1fe89f3d35f9cc2d01b06245bbc0e87803c30231bba451c3bff"
+      "sha256": "7be48d5b463084c5b949bd753a6f4cdb28378f3a540745467ff3b1827f0a56a0"
     },
     {
       "bytes": 6455,
@@ -18660,54 +18835,54 @@
       "sha256": "0abb43a3c4b973ed3afbb7e8deca104f84fd3c15cdd9201c8f54df9b1cb4922c"
     },
     {
-      "bytes": 108250,
+      "bytes": 113066,
       "path": "Wormwood/Workstation/Document.rs",
-      "sha256": "cba6f972e44e95ea81ece65d250e833504564fcde618865c232afff0bb283e60"
+      "sha256": "11fead84481b98566d870d120a061df7fc73a2f9404177d5667093747760a98b"
     },
     {
-      "bytes": 54707,
+      "bytes": 54573,
       "path": "Wormwood/Workstation/DrumRack.rs",
-      "sha256": "a7bad3dd812cf06115c5ae1d1a08d7e1cc81f552761febf4e8ee37429f6af750"
+      "sha256": "18d836f1d3d7d2295cca526a98068e1fdd84d4c21f6cd01bc3d64c690cb162cf"
     },
     {
-      "bytes": 29501,
+      "bytes": 31533,
       "path": "Wormwood/Workstation/DrumRackUi.rs",
-      "sha256": "d259c019c32c49cbad6340677d15e5339ea3910aca70b2080821ea551f6beb7d"
+      "sha256": "ec9e64be59cdc65ef3b6a81b35b0c5b61559cf8796ab795ec4cfb6a4e8928dcf"
     },
     {
-      "bytes": 5170,
+      "bytes": 6145,
       "path": "Wormwood/Workstation/DrumSample.rs",
-      "sha256": "39e410ee192f2e4cf267af31197b82ae110f08c27d8d75e91ddc6ce65a0c4e65"
+      "sha256": "06974732f99e75c98fcca30215e4b9d5e13c32bcd285f3bfc29528e2b8b31de2"
     },
     {
-      "bytes": 14930,
+      "bytes": 16763,
       "path": "Wormwood/Workstation/EdisonDemo.rs",
-      "sha256": "e974b90509259d094eb5f5f5038e614820916328e0827168ebac226e6cf2b3f6"
+      "sha256": "020888fb1b345526d23928bdef4a7623a4324a631f8547b977491a866da4e36a"
     },
     {
-      "bytes": 31837,
+      "bytes": 31888,
       "path": "Wormwood/Workstation/Engraving.rs",
-      "sha256": "5e9efdb14c6493442e71cd4665482c7d61122195fd752de3cff7e12dda71b128"
+      "sha256": "509c4d5f669de34888d796ff6a8a10c19afa1e3233ad9575a53433e362d66c7a"
     },
     {
-      "bytes": 18122,
+      "bytes": 27797,
       "path": "Wormwood/Workstation/Export.rs",
-      "sha256": "150941f51d30b71dbdead8c85e095522bb163261ddcb82a37025c716e2643302"
+      "sha256": "981c3e3f6f1a79f75a4cf04322f50de045996cd6ffab0496a1767ddccda9741d"
     },
     {
-      "bytes": 25450,
+      "bytes": 27839,
       "path": "Wormwood/Workstation/ExportDialog.m",
-      "sha256": "e496e7e90780caf3f5f905d5f3e9f56387085261015ed81c60e302701d460cef"
+      "sha256": "b12002256a57e839db2433bb7ebe20e55d611acc4f0b6a4879c50b52968cbbb0"
     },
     {
-      "bytes": 4563,
+      "bytes": 13741,
       "path": "Wormwood/Workstation/ExportDialog.rs",
-      "sha256": "4c4114e827e7633f37e1be6174dcb5384d99375f80b1bed84f59d1513064d6d3"
+      "sha256": "be26ea8d6246edc95fe7d2a608ad064fc01aeb8485d188a6350b82f2eaf1011b"
     },
     {
-      "bytes": 11744,
+      "bytes": 13743,
       "path": "Wormwood/Workstation/ExportDialogTests.m",
-      "sha256": "b61c0e53264adf6fadb1cd040c5fb5afd1467ca04208a48813b7462414751dba"
+      "sha256": "17fbf9d2535ca448ce4f0ea5f35863707666c0286d15b4302783700106cee8cd"
     },
     {
       "bytes": 11452,
@@ -18720,14 +18895,14 @@
       "sha256": "e8356cc33daa4dbdf58b7cc5efd2434d94782d9ca19c51c09af5e9f2b2616da7"
     },
     {
-      "bytes": 28732,
+      "bytes": 32776,
       "path": "Wormwood/Workstation/ExportWave.rs",
-      "sha256": "f71efe5dd2dc7d8537d3bb4f716e71c91e5ca21414c15993051b81f3abbdfa65"
+      "sha256": "409612bcbd2d6e068c4254e9fbbc422313e98104a5a835da024f8206c264a7c5"
     },
     {
-      "bytes": 16315,
+      "bytes": 19288,
       "path": "Wormwood/Workstation/FaderComponents.rs",
-      "sha256": "ebd6e0e40a219d5a43700448b1a697dc86233622fe9aefadafe1a2686e38b013"
+      "sha256": "a0ecf669392f493994d5369340173ab1206a324281b9a5a8335c793b79f09af8"
     },
     {
       "bytes": 6405,
@@ -18740,14 +18915,14 @@
       "sha256": "38e44f2065f4af890e135e455d918ad34acb67626c8705f82743ddd1f98d1a4e"
     },
     {
-      "bytes": 17915,
+      "bytes": 17969,
       "path": "Wormwood/Workstation/FftWaveform.rs",
-      "sha256": "060e363872d32ab7b46e9eb4b1ba8b03f9f3df891b37874424e0f7259fe11ae9"
+      "sha256": "cd5850ddb263f4c1327b5f968d0873e60aee92b0d27014de99e22d476e885eb2"
     },
     {
-      "bytes": 11926,
+      "bytes": 12111,
       "path": "Wormwood/Workstation/FilePicker.rs",
-      "sha256": "581bdf7e127c1cd7a2bfac32f110254ac281bb36ca263d66008702e9f5f420dd"
+      "sha256": "852ba1a8264d11b88e98d2c356f5b353f021f9e7b0f2774f2e8c65ebb3828193"
     },
     {
       "bytes": 36518,
@@ -18790,19 +18965,24 @@
       "sha256": "da6db8c45795401b0c213f0ce8cec25261cecaea4f5ff3285c9de57fbea7046c"
     },
     {
-      "bytes": 28947,
+      "bytes": 29177,
       "path": "Wormwood/Workstation/InputMonitor.rs",
-      "sha256": "874009e544a18597d6c2688d624b1b43291b8e8da0c9b42be8d43874b5f96a8b"
+      "sha256": "239437412aea3031760de870ceb1af9559a3e39fb595d997a0f58a8a1c5cfdf6"
     },
     {
-      "bytes": 21315,
+      "bytes": 13665,
+      "path": "Wormwood/Workstation/InsertUndo.rs",
+      "sha256": "cca43222dc02dcb79277cbd8b3ff2ea8bcf3e3b9bd4b06d2965cc9efee4cb902"
+    },
+    {
+      "bytes": 24930,
       "path": "Wormwood/Workstation/KeyboardPopout.rs",
-      "sha256": "c889469e36f0b10abe78f1389cfad3df363235eea72d62b6850421e67f74c60a"
+      "sha256": "60bb22c7d694ba26a84b74b058f41a991251795fd81080d290717926e3405b79"
     },
     {
-      "bytes": 17579,
+      "bytes": 19829,
       "path": "Wormwood/Workstation/KeyboardToggle.rs",
-      "sha256": "ba7e9be2d6f9054712d9a7d8745207f4e220ef2b8f5844204eaa17c05ff4b088"
+      "sha256": "34a3b1396bdf36e1d19e3c395d63b89200f195fd90844ae25c964f0c2bdac1f4"
     },
     {
       "bytes": 8548,
@@ -18830,9 +19010,14 @@
       "sha256": "9753a2c529686b29f04afe8665cb26d227ce253754891988999f450788b85a63"
     },
     {
-      "bytes": 7386,
+      "bytes": 7212,
       "path": "Wormwood/Workstation/MeterTrack.rs",
-      "sha256": "92d05c2306a0a245ebe57336d031dafa553a34d5823cb6c928f628738fcf5324"
+      "sha256": "d285dee50ad25878f5748e922db68ec99b8d8d9bae3417c9f27238449d4e9478"
+    },
+    {
+      "bytes": 15454,
+      "path": "Wormwood/Workstation/Metronome.rs",
+      "sha256": "ee910528127d01d331a8c8f083720ce13fe14b16d48b580f74ed912c844b0fc0"
     },
     {
       "bytes": 7339,
@@ -18840,9 +19025,9 @@
       "sha256": "18440338e8845a4bf2b96080ef764727f33e011bf0e8e39bb7368157500dbb34"
     },
     {
-      "bytes": 26399,
+      "bytes": 35267,
       "path": "Wormwood/Workstation/MidiCapture.rs",
-      "sha256": "5110b4ff13ea6aab97ee6797b4192e81a6a6bf322f074161e8c264c31c07af66"
+      "sha256": "31c631484a223670f3f840065b8b8edc81c03d09f9de8c662cceccd027f402a5"
     },
     {
       "bytes": 2804,
@@ -18850,14 +19035,19 @@
       "sha256": "7ef0706ecd5cdfb16edc10862fbbfdbab2ac64fc90c65d6fd9e69459e43f21e3"
     },
     {
-      "bytes": 20846,
-      "path": "Wormwood/Workstation/MidiKeyboard.rs",
-      "sha256": "bd0dd62d2c2baf7905596fd5fefd66358b408c2ddb4127d2371893b2d29bf566"
+      "bytes": 19865,
+      "path": "Wormwood/Workstation/MidiFile.rs",
+      "sha256": "1d17269bfec138fc895ee40010d3981751906590f96d356ee5835f5a8c2dda86"
     },
     {
-      "bytes": 32919,
+      "bytes": 23151,
+      "path": "Wormwood/Workstation/MidiKeyboard.rs",
+      "sha256": "aefe7e87c7ff617e37bae3cb5fbb80d37b95af0196eb1931a118b1193239c2c1"
+    },
+    {
+      "bytes": 33388,
       "path": "Wormwood/Workstation/MixPreview.rs",
-      "sha256": "8297f208464841e08f917cc724d3e0ab54bc6b0d1bcac697ab12c672445a5324"
+      "sha256": "4b1ccf6a359cb778af996f98edebe789065126cdaca2b5995c0bf01acceec8da"
     },
     {
       "bytes": 2955,
@@ -18895,24 +19085,24 @@
       "sha256": "5de46e36fd6bdf8714a7de4beec35842f979550ef6c5344c521596d2e383564d"
     },
     {
-      "bytes": 66679,
+      "bytes": 69982,
       "path": "Wormwood/Workstation/Onboarding.rs",
-      "sha256": "6d157493eedb57082b440e3cfe0121aeb614d099fd710d237ff47ed903d71a5f"
+      "sha256": "d7c88f9dd101a32c1bdbdf4bcc920def06f659fe9f3a313b80b0ae7bde929847"
     },
     {
-      "bytes": 2720,
+      "bytes": 2694,
       "path": "Wormwood/Workstation/OnboardingAudio.rs",
-      "sha256": "c8c6149455177c0fd16e28b0075f31ef927039cbade8804eecd5e4ee46470784"
+      "sha256": "047944457a60471dc542299b48e0cd86428f0c0d1cf27427274047251d316d73"
     },
     {
-      "bytes": 3565,
+      "bytes": 3347,
       "path": "Wormwood/Workstation/OnboardingStage.rs",
-      "sha256": "c95e7c1447fdc42062f6c0c9017c6b1d774cddc546d7071d55b7aac29de25eb3"
+      "sha256": "bd3dcd39058b92d4473ba17d1c33093ce697eebec1423819540c4d93bae2932c"
     },
     {
-      "bytes": 4913,
+      "bytes": 6495,
       "path": "Wormwood/Workstation/OrigamiControl.rs",
-      "sha256": "d48617217ea4a69c1ce197eb75ebe26ddc437045748e458eb539fc8b68033497"
+      "sha256": "3706589002c40bd748a0703714d6d7858d438c188126f679d2050a4cd0b886d8"
     },
     {
       "bytes": 4205,
@@ -18930,19 +19120,19 @@
       "sha256": "decf1ef3205a6c52063e5926d290e5860e94ef0417e9142ef9121710e74af29d"
     },
     {
-      "bytes": 16082,
+      "bytes": 16080,
       "path": "Wormwood/Workstation/PanelLayoutCore.rs",
-      "sha256": "8022fb67b0041f30146613bccedb92e1124257847a2bdef77206c375bf730084"
+      "sha256": "a6cad0755aa40ea7b7a212295a841e819788020bae0393a9c9a2a85928bafee4"
     },
     {
-      "bytes": 37971,
+      "bytes": 38196,
       "path": "Wormwood/Workstation/PanelMotion.rs",
-      "sha256": "9d716d6ba6719097d70152b90b6e7d8772dbe0aaad2eb9f03761de07d1fff2ba"
+      "sha256": "d38c51d5286859155a2c232b05b80026ad5cb46dafafc134deb00dc218e26abe"
     },
     {
-      "bytes": 21957,
+      "bytes": 23078,
       "path": "Wormwood/Workstation/PanelPages.rs",
-      "sha256": "75838d7b4ab087d988856e32c10f411f7e4147e62918868e6e7e2b8dd6fdfe8b"
+      "sha256": "3ce7f7b68ace3e1b7ad51935eaa5613844d54b69cf198a09238796e8e05682eb"
     },
     {
       "bytes": 9539,
@@ -18950,14 +19140,19 @@
       "sha256": "f5c63108c5bd4e534c8ab6fdbe11d9af507d38264e81214dc4bdce20ac9c67b2"
     },
     {
-      "bytes": 1365,
+      "bytes": 1424,
       "path": "Wormwood/Workstation/PausedWorld.rs",
-      "sha256": "0da112a0a1fb7c1b0c08d07e971ec2615be642c38acc2b21c244ea1412aa3401"
+      "sha256": "66e3e04e61034372a73412471d4807d13ba08712cd64654f7c43b49d138df450"
     },
     {
-      "bytes": 6158,
+      "bytes": 14391,
+      "path": "Wormwood/Workstation/Pcm.rs",
+      "sha256": "58b2fddc8be1d85095434cfab97c95a4b53c5af482ac631d6d0ad6046fbef26c"
+    },
+    {
+      "bytes": 7299,
       "path": "Wormwood/Workstation/PianoAppearance.rs",
-      "sha256": "57a4e93eca5ace0310aefe8e0f717fe872d5833c476d80a8820c1a95811a6349"
+      "sha256": "5631e98514fed9fb3433cdcb42f2387cff72de5d2839aad0121e88e095fba74a"
     },
     {
       "bytes": 1342,
@@ -18975,19 +19170,19 @@
       "sha256": "0a6d2e7dbd3c6ff4c0ba554aca2ab2db9085ca4a1bcddd4aede5988565825970"
     },
     {
-      "bytes": 102376,
+      "bytes": 107332,
       "path": "Wormwood/Workstation/PianoRoll.rs",
-      "sha256": "55f6c8745dbad53e3ad41edf36ec8f5263929612b6b8ffdcb088d3afddb2a48d"
+      "sha256": "92d655b216a8e86e46fac9320c4adc9247c2403d98798eb89f87b9bd50630f66"
     },
     {
-      "bytes": 69501,
+      "bytes": 70164,
       "path": "Wormwood/Workstation/PianoRollIntegrationTests.rs",
-      "sha256": "96981639fb78a0f54b320b5815d79150dd8b84bc6759eecad1dd572971157f10"
+      "sha256": "e0eecacbd7ed1e813cfa3b41578b786162d5228fa778d949261581004f882399"
     },
     {
-      "bytes": 17400,
+      "bytes": 17442,
       "path": "Wormwood/Workstation/PianoRollScene.rs",
-      "sha256": "c8fc1f63e5819fb56cc8e62c37ff1a062e4ab398546d30b91f9fa9a611b18c8d"
+      "sha256": "0a88d1ae7a90242a32326c5c9270e072163ed7d2a51dad4701cc633d6aad1396"
     },
     {
       "bytes": 14846,
@@ -19000,24 +19195,24 @@
       "sha256": "8417dd32a67c181a8cc724b04dca75cefc98c95d807d60bd1a9fe416504b0cd4"
     },
     {
-      "bytes": 35757,
+      "bytes": 38345,
       "path": "Wormwood/Workstation/PianoWorkspace.rs",
-      "sha256": "e8ecd9ec7325291cc637abcf75a4d84841d90a769ae1e6518bff59dde5776359"
+      "sha256": "0603f5252630afa716d5daf679ef800f868ba9750af0baa06edd1517d9e0f8f4"
     },
     {
-      "bytes": 44191,
+      "bytes": 46541,
       "path": "Wormwood/Workstation/Playback.rs",
-      "sha256": "6636aaa8f1e523c6175d7744f5c1b3896cf33094b3d38e95042a5c3b832a9325"
+      "sha256": "b792101b711025f0dbff4d6599d58f4fe51c84557e4ec98d92c3ba93bad5d69e"
     },
     {
-      "bytes": 19952,
+      "bytes": 20022,
       "path": "Wormwood/Workstation/PlaybackTests.rs",
-      "sha256": "841c6da8d9d753f7670ac98dffcd55ffd8086f42562d9e42b43a7860d3a22c66"
+      "sha256": "f10ea8110c872757864a6a182891497468b4a95ec0af546b35f22c1a962fe998"
     },
     {
-      "bytes": 37327,
+      "bytes": 37605,
       "path": "Wormwood/Workstation/PluginBrowser.rs",
-      "sha256": "7f92cfea3e7e3cce18c5da9d63a4c613211284a8b2fd60614408255aaa549c04"
+      "sha256": "a2427e1977047766a3e140c3d1f695dee94c5110fa48d469286c6c23047ca32d"
     },
     {
       "bytes": 16313,
@@ -19035,9 +19230,9 @@
       "sha256": "97b9ca0232bf0b596279b353d1bceb6be53f193cf97005eae88a6694f73d9d78"
     },
     {
-      "bytes": 60948,
+      "bytes": 66607,
       "path": "Wormwood/Workstation/PluginInserts.rs",
-      "sha256": "339f54d1c20bda71c92dfe4f52d7ea108be2d1b381e9e1cb9e9561944db7e21b"
+      "sha256": "a32647b37ce9ca5258aa2e3d72f652bb4e4621aef980f0736f2f5f3c25eef3d7"
     },
     {
       "bytes": 18943,
@@ -19045,19 +19240,19 @@
       "sha256": "432d6009b605e93db16cde468bd92812870735ffb6752e279a5d3a75ed0cc61a"
     },
     {
-      "bytes": 16633,
+      "bytes": 19759,
       "path": "Wormwood/Workstation/PluginRender.rs",
-      "sha256": "09c49ad6b1b208191c65352dd388aa6c987ca424129d8813332c35358a1f0b31"
+      "sha256": "20ac08a3a5017d2fd69d73acd970f7c8d6a4664c60ca47ead34be7eaa9518507"
     },
     {
-      "bytes": 11027,
+      "bytes": 11401,
       "path": "Wormwood/Workstation/PluginSurface.rs",
-      "sha256": "4532f4df881346a22163217d8efd84c0857af06fe7aed26b72805711531767dd"
+      "sha256": "6671b7415203fdf5eff7fa2c780045587946f28f831c100e6c54b6ae8adf3253"
     },
     {
-      "bytes": 72861,
+      "bytes": 87519,
       "path": "Wormwood/Workstation/Project.rs",
-      "sha256": "63121d39af22ce55ac195b3853d3d008ecd5021b8ba9930e60d83ce5eb3bec94"
+      "sha256": "562462161c276895566f38cbe45ed68c5d8e73dbd349217fa66b8485e00745bd"
     },
     {
       "bytes": 15254,
@@ -19075,19 +19270,24 @@
       "sha256": "bd9a3dfe7f4b07d4eeae85aca9b9d24b1629b309b94b0e1f48289542eed91534"
     },
     {
-      "bytes": 8389,
+      "bytes": 10095,
       "path": "Wormwood/Workstation/RateImport.rs",
-      "sha256": "c131c041ce9a159af28d84bdb6f8182a1d38cdd5d5e51c73bc80c66a9d50734c"
+      "sha256": "19fec66d4f8406e6bd41e46ee1e8149310519f01eed3d5e5d6c670e0fa83e945"
     },
     {
-      "bytes": 34792,
+      "bytes": 54423,
       "path": "Wormwood/Workstation/Recording.rs",
-      "sha256": "9de554784e70c110be239420ad06665aea496d8562794e313a05853db9927429"
+      "sha256": "61b815da8db689620b662fc762dc2c835b728244b2fb5cb5d84631a8acab4571"
     },
     {
-      "bytes": 791,
+      "bytes": 6489,
+      "path": "Wormwood/Workstation/RecordingFile.rs",
+      "sha256": "fe6958ece744eddb6600c738aae63ce18bd92d4357b963b0de5990fe723f8f08"
+    },
+    {
+      "bytes": 894,
       "path": "Wormwood/Workstation/ReloadModule.rs",
-      "sha256": "a57083e3ddeae067363c5b74f0d535156856233789d13467c701ea9dfa7beed0"
+      "sha256": "a477c87e0533ab16aa50adbc84f907071579942b7990d386c3619ee16d218810"
     },
     {
       "bytes": 3700,
@@ -19095,9 +19295,9 @@
       "sha256": "e0d5a1b756d394e21fe1e1695c47c12776236f06ba5a495aaf24613c7282da8e"
     },
     {
-      "bytes": 1333,
+      "bytes": 1436,
       "path": "Wormwood/Workstation/ReloadTests.rs",
-      "sha256": "aff38453de53db11281747c9031a35934a40a37a24450b92e67f659bfbaedb2b"
+      "sha256": "cde0fb76b9d255949686d3019599713ff761ce7670e657bbc2eef5fccef0cfc3"
     },
     {
       "bytes": 4294,
@@ -19120,19 +19320,19 @@
       "sha256": "19a49b286a2597be8541b1dcc2b47def89a4c10cfe68710880a69a7da5946f11"
     },
     {
-      "bytes": 4491,
+      "bytes": 4466,
       "path": "Wormwood/Workstation/RenderDefaults.rs",
-      "sha256": "054a3d65d26ba9a9c7bde31a2e7d28ba72838a66dd475d2a98364afe23b47499"
+      "sha256": "a585807dd440e82324c56154b5f667cda2a0d64f7891c30e7d1a6372185f3962"
     },
     {
-      "bytes": 15831,
+      "bytes": 15893,
       "path": "Wormwood/Workstation/RetrospectiveBuffer.rs",
-      "sha256": "cd1ad0d67cd5d5bf2b2ca2763e5c89ca99296605f79f55e81e8896b8f3e7daa0"
+      "sha256": "a76c1f79f065241c4b3900c946938d217bfb1e77c6208d90080bf21d5746b7fe"
     },
     {
-      "bytes": 12377,
+      "bytes": 12461,
       "path": "Wormwood/Workstation/RetrospectiveInsert.rs",
-      "sha256": "b4649053889cda40d6b18937adb29f420ff6de9fd52b672afd025d9af0c46e8f"
+      "sha256": "8b9273a29069384be9cd77de2c4d74d297f594ba568c91880b3d4e8728fed7cf"
     },
     {
       "bytes": 10800,
@@ -19140,9 +19340,9 @@
       "sha256": "9afb6a33787077db0f5727add839ae643955184c3d08ece430a0ace3e67d8740"
     },
     {
-      "bytes": 17589,
+      "bytes": 17789,
       "path": "Wormwood/Workstation/RetrospectiveRuntime.rs",
-      "sha256": "9bd4b7aad63a5382607faf087f831807c9e91d63c3325a66cc989f9facde6526"
+      "sha256": "ec811465dc85e222e03bcf5283889147d0a1776b91b2f25238943fc97f708943"
     },
     {
       "bytes": 16847,
@@ -19160,14 +19360,14 @@
       "sha256": "70db5a1abd2157cef0e5b9b9c9111871f7c9c375447a4caa30562db366aa4636"
     },
     {
-      "bytes": 12395,
+      "bytes": 14624,
       "path": "Wormwood/Workstation/RoutingEditor.rs",
-      "sha256": "dddca1f6b83705af7ab1cafb9c729047198e80bef0c9708e2749aed743e5298c"
+      "sha256": "84cde1882a53e0788bccdda0e969aa7aaba01dd9cb15bcddec27cc912f67c15f"
     },
     {
-      "bytes": 29288,
+      "bytes": 31112,
       "path": "Wormwood/Workstation/RoutingRack.rs",
-      "sha256": "aeaa01cc3d3b195899aef53910a8e7e1578055eb535f2dcbbc05893ebedab136"
+      "sha256": "64dbeb9360018d7cf090fb7565b88f0db8b3c159d6ead366242acfb3dc0ef786"
     },
     {
       "bytes": 15182,
@@ -19217,12 +19417,12 @@
     {
       "bytes": 29838,
       "path": "Wormwood/Workstation/SampleGalaxyAnalysis.rs",
-      "sha256": "bec52e47193451b84969cf307e03beef58702e1cf5b5bdc2355683a5063582d3"
+      "sha256": "5f5cca79af13214d73755908899bfe2ead06f5156f3eb5af7810022a58d98732"
     },
     {
-      "bytes": 2360,
+      "bytes": 2293,
       "path": "Wormwood/Workstation/SampleRate.rs",
-      "sha256": "0880709ab476521f0cccfbf84209f9a87e9121cba9ebcf6ae7b6cf48d1e287f1"
+      "sha256": "dffb81e000b75a122a496d2684ba8aecc42422ea1dacb2f269ff03915d435ce8"
     },
     {
       "bytes": 13172,
@@ -19235,9 +19435,9 @@
       "sha256": "b1b7834aeefa6b936cad8bd5d7444b92584e7aacb62e281c1c393a8445ec7fcb"
     },
     {
-      "bytes": 112250,
+      "bytes": 131360,
       "path": "Wormwood/Workstation/Settings.rs",
-      "sha256": "8dbb64ac1f6ea6e6cdf04e06b5024a7935f8f84f2e7154f7feee530110098710"
+      "sha256": "db5b6d683ca4ea94211631a2f3c43ad5d8b736ccb0962b15a5e387f9276e0dfd"
     },
     {
       "bytes": 5321,
@@ -19245,9 +19445,9 @@
       "sha256": "dbb2491144d8ec081e45e25a5c223a87e5b71abb7f0565f33b3f9b7409199c22"
     },
     {
-      "bytes": 1552,
+      "bytes": 1901,
       "path": "Wormwood/Workstation/SharedDocument.rs",
-      "sha256": "da1cf2ee2de801c7e03f38094eb8291f7ebd35f70973cf77dfd0bf6a1ea5e38a"
+      "sha256": "41d67417cf09f30eac522058fd6060bb50ba57777d303f62565263bd3f1d62a2"
     },
     {
       "bytes": 3708,
@@ -19260,9 +19460,9 @@
       "sha256": "2f281c7d90b27a22d2f1730c23927ac1daaf4ef408d289b89b61bb668e3d7946"
     },
     {
-      "bytes": 12627,
+      "bytes": 12121,
       "path": "Wormwood/Workstation/SoundSetup.rs",
-      "sha256": "eb561f4855d4d03ea7c827abc6628bd6d7e4880b222a082d2f9e489ea17f90de"
+      "sha256": "9ad7489079301abd3af7e194fe56854e1e440645b5e8a829c05288b5fa62412e"
     },
     {
       "bytes": 5372,
@@ -19305,9 +19505,9 @@
       "sha256": "3aea73263f745fcdb111837408d2fcc31288c1188f48cc364fd68b879c7d2756"
     },
     {
-      "bytes": 1276,
+      "bytes": 1610,
       "path": "Wormwood/Workstation/StockBalancePan.rs",
-      "sha256": "f51334d0406ca427d88acca0547aa5db46954d34f52e3c6133f2595bf96a4b14"
+      "sha256": "4ad7ede65cee4cab2a3a62e1c878e106a983bd25c8df0d4d7657365bb21fa589"
     },
     {
       "bytes": 5715,
@@ -19335,9 +19535,9 @@
       "sha256": "df8a138a0f10db388f939962b67da779e16c35242e2fb2862b7d2d7611a2b6bd"
     },
     {
-      "bytes": 1341,
+      "bytes": 3410,
       "path": "Wormwood/Workstation/StockVuMeter.rs",
-      "sha256": "693667f3f059155552f4a75d7a5c701cc5bf6bdf7ce6792a82eaf6399f1afc24"
+      "sha256": "be7b2f4e7154968331b051a9bb9c6344a2f473d2fee8b92373010765010ed1f8"
     },
     {
       "bytes": 12831,
@@ -19365,9 +19565,9 @@
       "sha256": "afeda3889cea8ee5586b4666f3972f4b515f5ab0d2bb6fced5382732dc9d9a50"
     },
     {
-      "bytes": 53132,
+      "bytes": 55805,
       "path": "Wormwood/Workstation/ThemeStudio.rs",
-      "sha256": "5a57a4c1544d484d9eb99b14e17a9fdba9dd890478f695dab32d356d538f6e2b"
+      "sha256": "9a5303960c3b8fcc4861fb4be63a8f7d3036b7510cda9890d710d2c884a01447"
     },
     {
       "bytes": 2139,
@@ -19385,14 +19585,19 @@
       "sha256": "35ac312a7b4c97ff11c49176aaacef2e68c2bba94fcbc6c432a70c85b5ab28e3"
     },
     {
-      "bytes": 24801,
+      "bytes": 31158,
       "path": "Wormwood/Workstation/TimelineBars.rs",
-      "sha256": "55b0e11f516b904a58178ccd291a489cead8921fcfb544119fd8425b43dea13e"
+      "sha256": "f1f1bdb027ff0ed1a4108f95f57a0ed9ea2e79cfc5e1932a0ad5292e09d39cad"
     },
     {
-      "bytes": 7821,
+      "bytes": 7868,
       "path": "Wormwood/Workstation/TimelineControls.rs",
-      "sha256": "e94dd86f6b339a3841dc815f551899d3b4e9e1876a6a52c74f08dfe973665f8a"
+      "sha256": "8dc329a22d03971ce3a8174391e1eac8cf2db7a46fb3a5d2f414b534bf419ec8"
+    },
+    {
+      "bytes": 22666,
+      "path": "Wormwood/Workstation/TimelineEdits.rs",
+      "sha256": "a863b7c84ed285c9c0f4eacd13af43010bfd1fb120029d6cfe44297dfe4b2e14"
     },
     {
       "bytes": 10598,
@@ -19405,9 +19610,9 @@
       "sha256": "b97717bdece926dc40c48186a5b3dd3e588872333656de7b7ed9923aa1e7a019"
     },
     {
-      "bytes": 50889,
+      "bytes": 51509,
       "path": "Wormwood/Workstation/TimelineScene.rs",
-      "sha256": "189c49551f64af1e7b25e15d9fb7077ac1ca3721ecbe469555b6e49113f34f16"
+      "sha256": "3cb12b97c32e5f6ab9c0bb860c77b08777c3b6aafff608130ce37db6eb7438d7"
     },
     {
       "bytes": 6099,
@@ -19415,24 +19620,24 @@
       "sha256": "51ae20205034cadec2aa6783329e591b0353eec296782e3e91a2796b289ada2a"
     },
     {
-      "bytes": 28834,
+      "bytes": 28881,
       "path": "Wormwood/Workstation/TrackFreeze.rs",
-      "sha256": "223f96096c3d4d8cb502a308de0a39b0f6333f4f42f18ac2d110194f7ab5ef0c"
+      "sha256": "a91529b8e9a8df2c7d57a9ea049ed60531216162d0139a6c2e02929e033bfa53"
     },
     {
-      "bytes": 3575,
+      "bytes": 3701,
       "path": "Wormwood/Workstation/TrackHandles.rs",
-      "sha256": "ce7e280bf33a7dc9ae1e9aa59b7f52b2800d0552a4a02ea6e1412a32d398cdea"
+      "sha256": "42543ed794ccaac97af604760c0a0052193653fd277ae2739f38825d8831bf38"
     },
     {
-      "bytes": 3341,
+      "bytes": 4012,
       "path": "Wormwood/Workstation/TrackInputBlock.rs",
-      "sha256": "4456b3bf5b9ec32ef648d22e73f4841c506b9ff1eecbaef3ac36eb5f94b6904b"
+      "sha256": "f910c3fc86da6167650ccd886564ac341e3e7cf20d69aba78fc553b3beea6450"
     },
     {
-      "bytes": 64494,
+      "bytes": 64773,
       "path": "Wormwood/Workstation/TrackIo.rs",
-      "sha256": "e23586ce49350d44aaec849c1a1f10d0f8f4816e01a9a587aeab3fee4b409a39"
+      "sha256": "7a3b8ed4375af72075f1c0aed2a1667d099803e938fcb96717d90f53b4dacd5b"
     },
     {
       "bytes": 12141,
@@ -19450,9 +19655,9 @@
       "sha256": "3c2ca5139465e484a87c2a7d2d3e3e413b8008e7507a0a08d6f9bd4f12b2ccad"
     },
     {
-      "bytes": 25131,
+      "bytes": 25129,
       "path": "Wormwood/Workstation/Tutorial.rs",
-      "sha256": "e4108ed7f3184c6c9ee2ea04a6d7167933c902f66be116a9bfb0dbb059a8f632"
+      "sha256": "36c6e353b3df51c9ff8bcdeeeabaee9f6bba37fb4c48634acd56921ac5962199"
     },
     {
       "bytes": 13408,
@@ -19460,9 +19665,9 @@
       "sha256": "afaebf01b92161de3694253e0c3a4afaec596eaf17a8280f1a1b58d693af91da"
     },
     {
-      "bytes": 15273,
+      "bytes": 22876,
       "path": "Wormwood/Workstation/Undo.rs",
-      "sha256": "d895495f856cba0fc39121bd7acc11af1d1ff2b7f039d81fb533eb0a9c6343ae"
+      "sha256": "94fdcc887d083f67046163ab4816ab82ddf0b30bf38cd11c3c0ae86ceda05396"
     },
     {
       "bytes": 28057,
@@ -19485,14 +19690,14 @@
       "sha256": "1d8a21033d72ad0296b27cad0dd462a37681cd13fe4e862f0a5f592b7e425aa8"
     },
     {
-      "bytes": 2221,
+      "bytes": 2373,
       "path": "Wormwood/Workstation/Varispeed.rs",
-      "sha256": "978830d10470c6ec52d50eaac3a5890e2494f7d2e07acd628b027d7e1b2b06d4"
+      "sha256": "09a9c3aac548b1458635122681e52ee27bc060d6b9d375974d2fe7ef6b166223"
     },
     {
-      "bytes": 23037,
+      "bytes": 23735,
       "path": "Wormwood/Workstation/Viewports.rs",
-      "sha256": "652d9bf64c0b2e96503541e51955320bf6498033b61bf9cda2badbb1450dd3d9"
+      "sha256": "c51ea289c934ba8e5e98efd4b3bd5c94524dde296f06f3214bd1ba0439bab023"
     },
     {
       "bytes": 18807,
@@ -19515,19 +19720,19 @@
       "sha256": "944f20c0b58feef4b7b807fda1548c88afe3d8c40318cb82277aac854d52ee2b"
     },
     {
-      "bytes": 6709,
+      "bytes": 7675,
       "path": "Wormwood/Workstation/WarpTimingTests.rs",
-      "sha256": "4e7c1acc840da7f5b89374aa73401d7015ff7522193f806699085e176e36fcfd"
+      "sha256": "00f79517f9d3ff74e000f8299fb62225938d3e501514c634f081f80169b8bc2e"
     },
     {
-      "bytes": 26729,
+      "bytes": 27603,
       "path": "Wormwood/Workstation/WarpTreatment.rs",
-      "sha256": "2a6c478b08f41d1a6b15fb3a477998865bc445eecdc8eb16ea507c7315ffb60a"
+      "sha256": "3fdc02484c86ceaee761b4efd3d7115ba800fb6f87087d79ecc897f4f03b32be"
     },
     {
-      "bytes": 10917,
+      "bytes": 11968,
       "path": "Wormwood/Workstation/mod.rs",
-      "sha256": "7e27cb521d521d2543ab570623178f1502a95a4d4b10728188d06e14620d3eaa"
+      "sha256": "b177404a4e7694e780afd67883297086769b6c9de3d4e71c2d61f8453c136297"
     },
     {
       "bytes": 20685,
@@ -19535,14 +19740,14 @@
       "sha256": "8f6fc5556501b3b16734b1ccb3204225b92da6892bf0155cff70470a860569c9"
     },
     {
-      "bytes": 19298,
+      "bytes": 21591,
       "path": "Wormwood/build.rs",
-      "sha256": "3bfe34317cf9c7166703aaad21b8244ff0b0c3f00fefafa73ff6f47daf99edea"
+      "sha256": "04815e58c854ce3f14de3f0b1757d7355ec3a3f59b9f6365ce2cc96931ed0dd4"
     },
     {
-      "bytes": 2289,
+      "bytes": 2356,
       "path": "Wormwood/lib.rs",
-      "sha256": "24835edc1948ef1a81121a83b2c1754ad4d0a07544e90112ca09b809b8406696"
+      "sha256": "2dfdacce311d934814e79ca68c63bd83fb6c125c1754ed6ccf9a5b04308a01a7"
     },
     {
       "bytes": 1022,

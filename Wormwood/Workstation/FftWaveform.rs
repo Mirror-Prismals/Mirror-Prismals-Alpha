@@ -165,7 +165,7 @@ impl CardinalSummary {
 }
 fn cardinal_summary(source:&Source)->std::sync::Arc<CardinalSummary>{
  use std::sync::{Arc,Weak,Mutex};
- struct Entry{source:Weak<[f32]>,channels:usize,rate:u32,value:Arc<CardinalSummary>}
+ struct Entry{source:Weak<crate::workstation::pcm::Storage>,channels:usize,rate:u32,value:Arc<CardinalSummary>}
  static CACHE:OnceLock<Mutex<Vec<Entry>>>=OnceLock::new();
  let mut cache=CACHE.get_or_init(||Mutex::new(Vec::new())).lock().unwrap();cache.retain(|e|e.source.strong_count()>0);
  if let Some(e)=cache.iter().find(|e|e.channels==source.channels&&e.rate==source.sample_rate&&e.source.upgrade().is_some_and(|a|Arc::ptr_eq(&a,&source.samples))){return e.value.clone();}
@@ -181,7 +181,7 @@ fn cardinal_summary(source:&Source)->std::sync::Arc<CardinalSummary>{
 pub(super) fn prepare_async(source:&Source)->Result<bool,String>{
  use std::sync::{Arc,Weak,Mutex,atomic::{AtomicBool,Ordering},mpsc::{sync_channel,SyncSender,TrySendError}};
  struct Job{source:Source,ready:Arc<AtomicBool>}
- struct Entry{source:Weak<[f32]>,channels:usize,rate:u32,ready:Arc<AtomicBool>}
+ struct Entry{source:Weak<crate::workstation::pcm::Storage>,channels:usize,rate:u32,ready:Arc<AtomicBool>}
  struct Worker{sender:SyncSender<Job>,entries:Mutex<Vec<Entry>>}
  static WORKER:OnceLock<Result<Worker,String>>=OnceLock::new();
  let worker=WORKER.get_or_init(||{

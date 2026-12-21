@@ -19,3 +19,9 @@ pub(crate) fn presentation(insert:&Value,rect:[f64;4],scale:f64)->Value {
         "slope_labels":[if pan{"MODE: PAN"}else{"MODE: BALANCE"},"CENTER"],
         "title":"BALANCE / PAN","hint":"Drag position; click mode to switch"})
 }
+
+// Independent source polarity switches and a post-pan mono audition.
+pub(crate) fn switches(rect:[f64;4],scale:f64)->[(&'static str,[f64;4]);3]{
+    let [x,y,w,h]=super::stock_eq::Controls::new(rect,scale).plot;
+    std::array::from_fn(|i|(["mono","invert_left","invert_right"][i],[x+i as f64*w/3.,y+h-19.*scale,w/3.,19.*scale]))
+}

@@ -8,12 +8,6 @@
       "count": 1
     },
     {
-      "path": "Audio/ReflectionRouting.rs",
-      "kind": "expression",
-      "expression": "target_arch=\"wasm32\"",
-      "count": 1
-    },
-    {
       "path": "Audio/Transport.rs",
       "kind": "attribute",
       "expression": "target_os=\"wasi\"",
@@ -51,18 +45,6 @@
     },
     {
       "path": "BaseSystem/LayerFive/ApplicationSystem.rs",
-      "kind": "attribute",
-      "expression": "target_os=\"ios\"",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerFive/ApplicationSystem.rs",
-      "kind": "attribute",
-      "expression": "target_os=\"macos\"",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerFive/ApplicationSystem.rs",
       "kind": "expression",
       "expression": "any(target_os=\"macos\",target_os=\"ios\",target_arch=\"wasm32\")",
       "count": 1
@@ -71,18 +53,6 @@
       "path": "BaseSystem/LayerFive/ApplicationSystem.rs",
       "kind": "expression",
       "expression": "target_os=\"macos\"",
-      "count": 2
-    },
-    {
-      "path": "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
-      "kind": "attribute",
-      "expression": "all(target_os=\"macos\",not(test))",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
-      "kind": "attribute",
-      "expression": "any(not(target_os=\"macos\"),test)",
       "count": 1
     },
     {
@@ -119,7 +89,7 @@
       "path": "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
       "kind": "attribute",
       "expression": "target_os=\"macos\"",
-      "count": 17
+      "count": 15
     },
     {
       "path": "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
@@ -137,7 +107,7 @@
       "path": "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
       "kind": "expression",
       "expression": "any(target_os=\"macos\",target_os=\"ios\")",
-      "count": 2
+      "count": 1
     },
     {
       "path": "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
@@ -148,26 +118,8 @@
     {
       "path": "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
       "kind": "expression",
-      "expression": "target_arch=\"wasm32\"",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 3
-    },
-    {
-      "path": "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
-      "kind": "expression",
       "expression": "target_os=\"macos\"",
-      "count": 7
-    },
-    {
-      "path": "BaseSystem/LayerFive/CueSystem.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 2
+      "count": 4
     },
     {
       "path": "BaseSystem/LayerFive/EnvironmentAmbience.rs",
@@ -196,38 +148,14 @@
     {
       "path": "BaseSystem/LayerFive/EnvironmentAudioSystem.rs",
       "kind": "expression",
-      "expression": "target_os=\"ios\"",
+      "expression": "target_os=\"macos\"",
       "count": 2
     },
     {
-      "path": "BaseSystem/LayerFive/EnvironmentAudioSystem.rs",
-      "kind": "expression",
-      "expression": "target_os=\"macos\"",
-      "count": 3
-    },
-    {
-      "path": "BaseSystem/LayerFive/EnvironmentAudioSystem.rs",
-      "kind": "expression",
-      "expression": "target_os=\"wasi\"",
-      "count": 1
-    },
-    {
       "path": "BaseSystem/LayerFive/PhoneSystem.rs",
       "kind": "attribute",
       "expression": "target_os=\"ios\"",
       "count": 3
-    },
-    {
-      "path": "BaseSystem/LayerFive/PhoneSystem.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerFive/PlanetNavigationSystem.rs",
-      "kind": "attribute",
-      "expression": "any(target_os=\"macos\",target_os=\"ios\")",
-      "count": 1
     },
     {
       "path": "BaseSystem/LayerFive/PlanetNavigationSystem.rs",
@@ -246,12 +174,6 @@
       "kind": "attribute",
       "expression": "target_os=\"ios\"",
       "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerFive/WorkshopSystem.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 2
     },
     {
       "path": "BaseSystem/LayerFour/AppearanceSystem.rs",
@@ -280,12 +202,6 @@
     {
       "path": "BaseSystem/LayerFour/EnvironmentGeometry.rs",
       "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerFour/EnvironmentGeometry.rs",
-      "kind": "expression",
       "expression": "target_os=\"macos\"",
       "count": 1
     },
@@ -293,18 +209,6 @@
       "path": "BaseSystem/LayerFour/TerrainProjectionWorker.rs",
       "kind": "expression",
       "expression": "target_os=\"macos\"",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerFour/VegetationGeometry.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerFour/WorkstationPanelSystem.rs",
-      "kind": "expression",
-      "expression": "target_arch=\"wasm32\"",
       "count": 1
     },
     {
@@ -407,42 +311,6 @@
       "path": "BaseSystem/LayerOne/JackAudio.rs",
       "kind": "attribute",
       "expression": "unix",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerOne/JackAudio.rs",
-      "kind": "expression",
-      "expression": "any(target_os=\"macos\",target_os=\"windows\")",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerOne/JackAudio.rs",
-      "kind": "expression",
-      "expression": "any(target_os=\"windows\",target_os=\"macos\")",
-      "count": 2
-    },
-    {
-      "path": "BaseSystem/LayerOne/JackAudio.rs",
-      "kind": "expression",
-      "expression": "target_os=\"macos\"",
-      "count": 2
-    },
-    {
-      "path": "BaseSystem/LayerOne/JackAudio.rs",
-      "kind": "expression",
-      "expression": "target_os=\"windows\"",
-      "count": 2
-    },
-    {
-      "path": "BaseSystem/LayerOne/JackConnectionSystem.rs",
-      "kind": "expression",
-      "expression": "target_os=\"macos\"",
-      "count": 1
-    },
-    {
-      "path": "BaseSystem/LayerOne/JackConnectionSystem.rs",
-      "kind": "expression",
-      "expression": "target_os=\"windows\"",
       "count": 1
     },
     {
@@ -604,14 +472,8 @@
     {
       "path": "Host/Host.rs",
       "kind": "expression",
-      "expression": "target_arch=\"wasm32\"",
-      "count": 3
-    },
-    {
-      "path": "Host/Host.rs",
-      "kind": "expression",
       "expression": "target_os=\"macos\"",
-      "count": 4
+      "count": 3
     },
     {
       "path": "Host/PerformanceTelemetry.rs",
@@ -629,12 +491,6 @@
       "path": "Host/PerformanceTelemetry.rs",
       "kind": "expression",
       "expression": "any(target_os=\"macos\",target_os=\"ios\")",
-      "count": 1
-    },
-    {
-      "path": "Host/TraceOutput.rs",
-      "kind": "expression",
-      "expression": "any(test,target_arch=\"wasm32\")",
       "count": 1
     },
     {
@@ -750,12 +606,6 @@
       "kind": "attribute",
       "expression": "target_os=\"ios\"",
       "count": 4
-    },
-    {
-      "path": "Modding/mod.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 1
     },
     {
       "path": "Phone/Diagnostic.rs",
@@ -1025,7 +875,7 @@
       "path": "Render/window.rs",
       "kind": "attribute",
       "expression": "not(target_os=\"macos\")",
-      "count": 7
+      "count": 6
     },
     {
       "path": "Render/window.rs",
@@ -1037,7 +887,7 @@
       "path": "Render/window.rs",
       "kind": "expression",
       "expression": "target_os=\"macos\"",
-      "count": 17
+      "count": 4
     },
     {
       "path": "Render/window.rs",
@@ -1106,12 +956,6 @@
       "count": 1
     },
     {
-      "path": "Workstation/AudioSettings.rs",
-      "kind": "attribute",
-      "expression": "target_os=\"macos\"",
-      "count": 1
-    },
-    {
       "path": "Workstation/Background.rs",
       "kind": "attribute",
       "expression": "not(target_os=\"macos\")",
@@ -1124,12 +968,6 @@
       "count": 5
     },
     {
-      "path": "Workstation/BenchmarkMotionInput.rs",
-      "kind": "expression",
-      "expression": "target_os=\"macos\"",
-      "count": 1
-    },
-    {
       "path": "Workstation/BottomOverlay.rs",
       "kind": "attribute",
       "expression": "any(target_os=\"ios\",test)",
@@ -1140,12 +978,6 @@
       "kind": "attribute",
       "expression": "target_os=\"wasi\"",
       "count": 1
-    },
-    {
-      "path": "Workstation/Controls.rs",
-      "kind": "expression",
-      "expression": "target_os=\"macos\"",
-      "count": 2
     },
     {
       "path": "Workstation/Document.rs",
@@ -1166,40 +998,10 @@
       "count": 4
     },
     {
-      "path": "Workstation/Engraving.rs",
-      "kind": "attribute",
-      "expression": "not(target_os=\"macos\")",
-      "count": 1
-    },
-    {
-      "path": "Workstation/Engraving.rs",
-      "kind": "expression",
-      "expression": "target_arch=\"wasm32\"",
-      "count": 1
-    },
-    {
-      "path": "Workstation/Engraving.rs",
-      "kind": "expression",
-      "expression": "target_os=\"macos\"",
-      "count": 3
-    },
-    {
       "path": "Workstation/Export.rs",
       "kind": "attribute",
       "expression": "all(test,target_os=\"macos\")",
       "count": 1
-    },
-    {
-      "path": "Workstation/ExportDialog.rs",
-      "kind": "attribute",
-      "expression": "not(target_os=\"macos\")",
-      "count": 4
-    },
-    {
-      "path": "Workstation/ExportDialog.rs",
-      "kind": "attribute",
-      "expression": "target_os=\"macos\"",
-      "count": 5
     },
     {
       "path": "Workstation/ExportWave.rs",
@@ -1208,34 +1010,10 @@
       "count": 1
     },
     {
-      "path": "Workstation/ExportWave.rs",
-      "kind": "attribute",
-      "expression": "not(unix)",
-      "count": 2
-    },
-    {
-      "path": "Workstation/ExportWave.rs",
-      "kind": "attribute",
-      "expression": "unix",
-      "count": 2
-    },
-    {
-      "path": "Workstation/ExportWave.rs",
-      "kind": "expression",
-      "expression": "unix",
-      "count": 1
-    },
-    {
       "path": "Workstation/FftWaveform.rs",
       "kind": "attribute",
       "expression": "any(target_os=\"macos\",target_os=\"ios\")",
       "count": 1
-    },
-    {
-      "path": "Workstation/FilePicker.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 5
     },
     {
       "path": "Workstation/Localization.rs",
@@ -1256,18 +1034,6 @@
       "count": 1
     },
     {
-      "path": "Workstation/Onboarding.rs",
-      "kind": "expression",
-      "expression": "target_os=\"macos\"",
-      "count": 1
-    },
-    {
-      "path": "Workstation/PanelLayoutCore.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 1
-    },
-    {
       "path": "Workstation/PausedWorld.rs",
       "kind": "expression",
       "expression": "any(target_os=\"macos\",target_arch=\"wasm32\")",
@@ -1284,18 +1050,6 @@
       "kind": "attribute",
       "expression": "target_os=\"wasi\"",
       "count": 2
-    },
-    {
-      "path": "Workstation/Playback.rs",
-      "kind": "expression",
-      "expression": "target_os=\"wasi\"",
-      "count": 1
-    },
-    {
-      "path": "Workstation/PluginBrowser.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 3
     },
     {
       "path": "Workstation/PluginImport.rs",
@@ -1396,12 +1150,6 @@
     {
       "path": "Workstation/Project.rs",
       "kind": "attribute",
-      "expression": "not(target_os=\"macos\")",
-      "count": 2
-    },
-    {
-      "path": "Workstation/Project.rs",
-      "kind": "attribute",
       "expression": "target_arch=\"wasm32\"",
       "count": 1
     },
@@ -1415,25 +1163,13 @@
       "path": "Workstation/Project.rs",
       "kind": "attribute",
       "expression": "target_os=\"macos\"",
-      "count": 22
+      "count": 13
     },
     {
       "path": "Workstation/Project.rs",
       "kind": "attribute",
       "expression": "target_os=\"wasi\"",
       "count": 6
-    },
-    {
-      "path": "Workstation/Project.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 1
-    },
-    {
-      "path": "Workstation/Project.rs",
-      "kind": "expression",
-      "expression": "target_os=\"wasi\"",
-      "count": 1
     },
     {
       "path": "Workstation/RemoteControl.rs",
@@ -1445,12 +1181,6 @@
       "path": "Workstation/RemotePlugin.rs",
       "kind": "attribute",
       "expression": "all(test,target_os=\"macos\")",
-      "count": 1
-    },
-    {
-      "path": "Workstation/RenderDefaults.rs",
-      "kind": "expression",
-      "expression": "any(target_os=\"macos\",target_os=\"linux\",target_os=\"windows\")",
       "count": 1
     },
     {
@@ -1476,30 +1206,6 @@
       "kind": "attribute",
       "expression": "unix",
       "count": 1
-    },
-    {
-      "path": "Workstation/Settings.rs",
-      "kind": "expression",
-      "expression": "target_os=\"ios\"",
-      "count": 1
-    },
-    {
-      "path": "Workstation/Settings.rs",
-      "kind": "expression",
-      "expression": "target_os=\"macos\"",
-      "count": 1
-    },
-    {
-      "path": "Workstation/SoundSetup.rs",
-      "kind": "attribute",
-      "expression": "not(target_os=\"macos\")",
-      "count": 1
-    },
-    {
-      "path": "Workstation/SoundSetup.rs",
-      "kind": "attribute",
-      "expression": "target_os=\"macos\"",
-      "count": 2
     },
     {
       "path": "Workstation/TrackFreeze.rs",

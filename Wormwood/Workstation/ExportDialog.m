@@ -59,7 +59,10 @@ static BOOL MirrorExportFileName(NSString *name) {
 
 @interface MirrorExportDialog : NSWindowController <NSWindowDelegate>
 @property(nonatomic, strong) NSTextField *startField, *endField, *folderField, *destinationLabel, *statusLabel;
-@property(nonatomic, strong) NSPopUpButton *rateMenu, *modeMenu;
+@property(nonatomic) double timelineZero;
+@property(nonatomic, strong) NSPopUpButton *rateMenu, *modeMenu, *depthMenu;
+@property(nonatomic, strong) NSButton *ditherButton;
+@property(nonatomic, strong) NSTextField *modeHelp;
 @property(nonatomic, strong) NSArray<NSTextField *> *stemFields;
 @property(nonatomic, strong) NSButton *chooseButton, *exportButton, *cancelButton;
 @property(nonatomic, strong) NSProgressIndicator *progress;
@@ -107,7 +110,7 @@ static BOOL MirrorExportFileName(NSString *name) {
     panel.hidesOnDeactivate = NO;
     panel.delegate = self;
     self.requests = [NSMutableArray array];
-    [self label:@"Stereo mix includes Mix Bus processing. Stems export L/S/FF/R before it."
+    self.modeHelp = [self label:@""
           frame:NSMakeRect(20, 674, 600, 36)];
     [self label:@"Start (seconds)" frame:NSMakeRect(20, 647, 170, 18)];
     [self label:@"End (seconds)" frame:NSMakeRect(220, 647, 170, 18)];
@@ -120,15 +123,24 @@ static BOOL MirrorExportFileName(NSString *name) {
         self.rateMenu.lastItem.representedObject = rate;
     }
     [self.window.contentView addSubview:self.rateMenu];
-    self.modeMenu=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(320,580,300,27) pullsDown:NO];
-    [self.modeMenu addItemsWithTitles:@[@"Stereo mix (mix.wav)",@"Four mono stems"]];
+    self.modeMenu=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(20,582,260,27) pullsDown:NO];
+    [self.modeMenu addItemsWithTitles:@[@"Stereo mix (mix.wav)",@"Four mono stems (L/S/FF/R)",@"Individual lanes (stereo)"]];
     [self.window.contentView addSubview:self.modeMenu];
-    [self label:@"Stem file names" frame:NSMakeRect(20, 587, 260, 20)];
+    self.modeMenu.target = self;
+    self.modeMenu.action = @selector(formatChanged:);
+    self.depthMenu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(290,582,160,27) pullsDown:NO];
+    [self.depthMenu addItemsWithTitles:@[@"32-bit float",@"24-bit PCM",@"16-bit PCM"]];
+    self.depthMenu.target = self;
+    self.depthMenu.action = @selector(formatChanged:);
+    [self.window.contentView addSubview:self.depthMenu];
+    self.ditherButton = [NSButton checkboxWithTitle:@"TPDF dither" target:nil action:nil];
+    self.ditherButton.frame = NSMakeRect(462,582,158,27);
+    [self.window.contentView addSubview:self.ditherButton];
     NSArray *labels = @[@"Left", @"Sub", @"Front Fill", @"Right"];
     NSArray *names = @[@"master_L", @"master_S", @"master_F", @"master_R"];
     NSMutableArray *fields = [NSMutableArray array];
     for (NSUInteger i = 0; i < labels.count; ++i) {
-        CGFloat y = 556 - 34 * i;
+        CGFloat y = 550 - 32 * i;
         [self label:labels[i] frame:NSMakeRect(20, y + 2, 130, 22)];
         [fields addObject:[self field:names[i] frame:NSMakeRect(160, y, 460, 25)]];
     }
@@ -172,12 +184,27 @@ static BOOL MirrorExportFileName(NSString *name) {
     [self.window center];
     return self;
 }
+-(void)formatChanged:(id)sender {
+    (void)sender;
+    NSInteger mode = self.modeMenu.indexOfSelectedItem;
+    BOOL integer = self.depthMenu.indexOfSelectedItem != 0;
+    self.ditherButton.enabled = !self.active && integer;
+    if (!integer) self.ditherButton.state = NSControlStateValueOff;
+    for (NSTextField *field in self.stemFields) field.enabled = !self.active && mode == 1;
+    NSArray *tips = @[@"Stereo mix includes Mix Bus processing.",
+                      @"Choose names for the four mono outputs before Mix Bus processing.",
+                      @"Each audio and MIDI lane exports after inserts and fader, before the matrix."];
+    self.modeHelp.stringValue = [tips[mode] stringByAppendingString:integer
+        ? @"\nPCM clips at full scale. Enable dither when reducing bit depth."
+        : @"\n32-bit float preserves headroom above full scale."];
+}
 -(void)setControlsEnabled:(BOOL)enabled {
     self.startField.enabled = enabled;
     self.endField.enabled = enabled;
     self.rateMenu.enabled = enabled;
     self.folderField.enabled = enabled;
-    for (NSTextField *field in self.stemFields) field.enabled = enabled;
+    self.depthMenu.enabled = enabled;
+    [self formatChanged:nil];
     self.modeMenu.enabled=enabled;
     self.chooseButton.enabled = enabled && !self.chooser;
     self.exportButton.enabled = enabled && !self.chooser;
@@ -195,11 +222,13 @@ static BOOL MirrorExportFileName(NSString *name) {
 -(void)configure:(NSDictionary *)defaults {
     self.dismissed = NO;
     if (!self.active) {
+        id zero = defaults[@"timeline_zero_seconds"];
+        self.timelineZero = [zero isKindOfClass:NSNumber.class] ? [zero doubleValue] : 0;
         for (NSString *key in @[@"start_seconds", @"end_seconds"]) {
             id value = defaults[key];
             if ([value isKindOfClass:NSNumber.class] && isfinite([value doubleValue]) && [value doubleValue] >= 0) {
                 NSTextField *field = [key isEqualToString:@"start_seconds"] ? self.startField : self.endField;
-                field.stringValue = [NSString stringWithFormat:@"%.17g", [value doubleValue]];
+                field.stringValue = [NSString stringWithFormat:@"%.17g", [value doubleValue] - self.timelineZero];
             }
         }
         NSNumber *rate = @48000;
@@ -208,7 +237,7 @@ static BOOL MirrorExportFileName(NSString *name) {
             double value = [suppliedRate doubleValue];
             if (isfinite(value) && value >= 8000 && value <= 192000 && value == floor(value)) rate = @((NSInteger)value);
         }
-        // The renderer does not resample. Retain an exact valid source rate,
+        // Default to an exact source rate to avoid unnecessary conversion,
         // including rates outside the four common choices, on every opening.
         while (self.rateMenu.numberOfItems > 4) [self.rateMenu removeItemAtIndex:4];
         NSInteger selected = -1;
@@ -263,16 +292,19 @@ static BOOL MirrorExportFileName(NSString *name) {
     if (self.active || self.chooser || self.requests.count) return;
     [self.window makeFirstResponder:nil];
     double start = 0, end = 0;
-    if (!MirrorExportNumber(self.startField, &start) || !MirrorExportNumber(self.endField, &end) || start < 0 || end <= start) {
-        [self showError:@"Enter a finite start at or after zero and an end later than the start, in seconds."];
+    if (!MirrorExportNumber(self.startField, &start) || !MirrorExportNumber(self.endField, &end) || start < -self.timelineZero || end <= start) {
+        [self showError:[NSString stringWithFormat:@"Enter a start at or after %.6g s and an end later than the start.", -self.timelineZero]];
         return;
     }
+    // The renderer accepts absolute storage times. Fields use the ruler.
+    start += self.timelineZero;
+    end += self.timelineZero;
     NSMutableArray<NSString *> *names = [NSMutableArray array];
     NSMutableSet<NSString *> *unique = [NSMutableSet set];
     for (NSTextField *field in self.stemFields) {
         NSString *name = field.stringValue;
         NSString *key = name.precomposedStringWithCanonicalMapping.lowercaseString;
-        if (!MirrorExportFileName(name) || [unique containsObject:key]) {
+        if (self.modeMenu.indexOfSelectedItem == 1 && (!MirrorExportFileName(name) || [unique containsObject:key])) {
             [self showError:@"Use four distinct file names, each at most 128 UTF-8 bytes, without slashes, colons or control characters."];
             return;
         }
@@ -293,7 +325,9 @@ static BOOL MirrorExportFileName(NSString *name) {
         return;
     }
     [self.requests addObject:@{@"action":@"start", @"start_seconds":@(start), @"end_seconds":@(end),
-        @"mode":self.modeMenu.indexOfSelectedItem==0 ? @"stereo" : @"stems", @"sample_rate":self.rateMenu.selectedItem.representedObject, @"stem_names":names, @"destination":destination}];
+        @"mode":@[@"stereo",@"stems",@"lanes"][self.modeMenu.indexOfSelectedItem],
+        @"bit_depth":@[@32,@24,@16][self.depthMenu.indexOfSelectedItem],
+        @"dither":@(self.depthMenu.indexOfSelectedItem!=0 && self.ditherButton.state==NSControlStateValueOn), @"sample_rate":self.rateMenu.selectedItem.representedObject, @"stem_names":names, @"destination":destination}];
     self.active = YES;
     self.cancelRequested = NO;
     self.progress.doubleValue = 0;
@@ -506,4 +540,10 @@ int ww_project_confirm_quit(void) {
     [alert addButtonWithTitle:@"Cancel"];
     NSModalResponse result=[alert runModal];
     return result==NSAlertFirstButtonReturn?1:result==NSAlertSecondButtonReturn?2:0;
+}
+
+// A hidden window must release the shared timeline's command guard even if
+// it closed with no export request waiting in its queue.
+int ww_export_dialog_visible(void) {
+    return NSThread.isMainThread && MirrorExportWindow.window.visible;
 }

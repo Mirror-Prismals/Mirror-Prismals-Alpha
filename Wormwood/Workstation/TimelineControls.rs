@@ -34,7 +34,7 @@ pub(crate) fn packets(t:&Value,bottom:&Value)->(Value,Value){
    if f[2]{controls.push(json!({"key":"arm","text":"","rect":arm,"crosswalk":true,"crosswalk_palette":super::track_io::crosswalk_palette(track["arm_mode"].as_u64().unwrap_or(0) as u8,t["lane_recording"]==true && t["lane_record_tracks"].as_array().is_some_and(|a|a.iter().any(|id|*id==track["id"])),if t["lane_time"]==true{0.}else{0.5})}));}
   }
  }
- (json!({"page":0,"panel":panel,"content":panel,"faders":faders,"master_meters":[],"meter_housing":bottom["meter_housing"]!=false}),json!({"page":0,"panel":panel,"controls":controls}))
+ (json!({"page":0,"panel":panel,"content":panel,"faders":faders,"master_meters":[],"meter_housing":bottom["meter_housing"]!=false,"fader_housing":bottom["fader_housing"]!=false}),json!({"page":0,"panel":panel,"controls":controls}))
 }
 pub(crate) fn append(rows:&mut Vec<[f32;4]>,view:Viewport,t:&Value,bottom:&Value,faders:&fader_components::Kit,io:&track_io_scene::Kit)->Result<(),String>{
  let (f,i)=packets(t,bottom);let old_f=rows[fader_components::BASE..fader_components::BASE+fader_components::ROWS].to_vec();let old_i=rows[track_io_scene::HEADER..track_io_scene::END].to_vec();

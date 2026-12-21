@@ -13,26 +13,55 @@ const SCALE: f64 = 1.2;
 /// Shared page-two grid for both independently handled control groups.
 /// Slots read left-to-right, then top-to-bottom, like Cardinal's option rows.
 pub(crate) fn option_rect(panel: Rect, slot: usize) -> Rect {
-    let columns = if panel.width >= 2.*78.*SCALE+48. { 2 } else { 1 };
-    let width = (78. * SCALE).min(((panel.width - 24. - (columns - 1) as f64 * 24.) / columns as f64).max(1.));
-    let grid_width = columns as f64 * width + (columns - 1) as f64 * 24.;
+    // Panel width is already in unscaled layout units. The default page is
+    // ~200 units wide. Height only controls scrolling, never icon size.
+    let (columns, growth, gap) = if panel.width < 160. { (1, 1., 24.) }
+        else if panel.width < 340. { (2, 1.18, 8.) }
+        else if panel.width < 500. { (3, 1.45, 12.) }
+        else {
+            // Three-quarter and full extensions share the same row order.
+            // Let the artwork grow continuously across the last stretch.
+            (5, (panel.width / 510.).clamp(1.5, 2.65), 16.)
+        };
+    let width = (78. * SCALE * growth).min(((panel.width - 24. - (columns - 1) as f64 * gap) / columns as f64).max(1.));
+    let grid_width = columns as f64 * width + (columns - 1) as f64 * gap;
     Rect {
-        x: panel.x + (panel.width - grid_width) * 0.5 + (slot % columns) as f64 * (width + 24.),
-        y: panel.y + 34. + (slot / columns) as f64 * 62.,
+        x: panel.x + (panel.width - grid_width) * 0.5 + (slot % columns) as f64 * (width + gap),
+        y: panel.y + 34. + (slot / columns) as f64 * 62. * growth,
         width,
-        height: 36. * SCALE,
+        height: 36. * SCALE * growth,
     }
 }
 pub(crate) fn visible(panel:Rect, r:Rect)->bool { r.y >= panel.y && r.y+r.height <= panel.y+panel.height }
-fn scaled_layout(panel: Rect, page: usize, scroll: f64, scale: f64) -> (Vec<(Action,Rect)>,f64) {
-    let (targets,limit)=layout(Rect{x:panel.x/scale,y:panel.y/scale,width:panel.width/scale,height:panel.height/scale},page,scroll/scale);
+/// Both input owners must use the same visible sequence. Never reserve
+/// space for a missing scene control or for the global settings gear.
+#[derive(Default,Clone,Copy)]
+pub(crate) struct OptionsGrid {
+    pub theatre:bool,
+    pub headset:bool,
+}
+impl OptionsGrid {
+    fn keys(self)->impl Iterator<Item=&'static str> {
+        ["follow","learn","loop","drum_rack","audio_rays","keyboard",
+         "input_monitoring","meters","faders","arming","theatre","headset_view",
+         "load","save","origami","fit_panels","noise_canceling","panel_animations",
+         "lane_layout"].into_iter().filter(move |key| match *key {
+             "theatre"=>self.theatre,
+             "headset_view"=>self.headset,
+             _=>true,
+         })
+    }
+    pub(crate) fn cell(self,panel:Rect,key:&str)->Option<Rect>{
+        self.keys().position(|k|k==key).map(|slot|option_rect(panel,slot))
+    }
+}
+fn scaled_layout(grid:OptionsGrid,panel: Rect, page: usize, scroll: f64, scale: f64) -> (Vec<(Action,Rect)>,f64) {
+    let (targets,limit)=layout(grid,Rect{x:panel.x/scale,y:panel.y/scale,width:panel.width/scale,height:panel.height/scale},page,scroll/scale);
     (targets.into_iter().map(|(a,r)|(a,Rect{x:r.x*scale,y:r.y*scale,width:r.width*scale,height:r.height*scale})).collect(),limit*scale)
 }
 /// Shared geometry for the controls formerly on right page three.
 pub(crate) fn settings_rect(panel: Rect, text: &str) -> Option<Rect> {
-    let slot = match text { "SETTINGS" => 12, "LOAD" => 13, "SAVE" => 14, "ORIGAMI" => 15, _ => return None };
-    let rect = option_rect(panel, slot);
-    Some(rect)
+    OptionsGrid::default().cell(panel,&text.to_ascii_lowercase())
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -47,6 +76,7 @@ enum Action {
 }
 #[derive(Default)]
 pub(crate) struct Ui {
+    pub grid: OptionsGrid,
     pub chord_mode: bool,
     pub window_open: bool,
     pub ui_scale: f64,
@@ -69,19 +99,19 @@ fn contains(rect: Rect, p: [f64; 2]) -> bool {
         && p[1] >= rect.y
         && p[1] <= rect.y + rect.height
 }
-fn layout(panel: Rect, page: usize, scroll: f64) -> (Vec<(Action, Rect)>, f64) {
+fn layout(grid: OptionsGrid, panel: Rect, page: usize, scroll: f64) -> (Vec<(Action, Rect)>, f64) {
     let mut targets = vec![];
     if page == 1 {
-        for (action, slot) in [(Action::Keyboard, 5), (Action::Meters, 7),
-            (Action::Faders, 8), (Action::Arming, 9), (Action::FitPanels, 16)] {
-            let mut rect = option_rect(panel, slot);
+        for (action,key) in [(Action::Keyboard,"keyboard"),(Action::Meters,"meters"),
+            (Action::Faders,"faders"),(Action::Arming,"arming"),(Action::FitPanels,"fit_panels")] {
+            let Some(mut rect)=grid.cell(panel,key) else {continue};
             rect.y -= scroll;
             if visible(panel, rect) {
                 targets.push((action, rect));
             }
         }
     }
-    let last = option_rect(panel, 20);
+    let last = option_rect(panel, grid.keys().count()-1);
     let max_scroll = (last.y + last.height + 12. - panel.y - panel.height).max(0.);
     (targets, max_scroll)
 }
@@ -139,12 +169,12 @@ impl Ui {
             .as_f64()
             .filter(|v| v.is_finite())
             .unwrap_or(0.);
-        let (_, max_scroll) = scaled_layout(panel, *page, self.scroll, if self.ui_scale>0. {self.ui_scale} else {1.});
+        let (_, max_scroll) = scaled_layout(self.grid,panel, *page, self.scroll, if self.ui_scale>0. {self.ui_scale} else {1.});
         self.scroll=self.scroll.min(max_scroll);
         if *page == 1 && !blocked && point.is_some_and(|p| contains(panel, p)) {
             self.scroll = (self.scroll - wheel * 30. * SCALE).clamp(0., max_scroll);
         }
-        self.targets = scaled_layout(panel, *page, self.scroll, if self.ui_scale>0. {self.ui_scale} else {1.}).0;
+        self.targets = scaled_layout(self.grid,panel, *page, self.scroll, if self.ui_scale>0. {self.ui_scale} else {1.}).0;
         let activate = self
             .pending
             .take()
@@ -305,13 +335,13 @@ mod tests {
     #[test]
     fn short_panel_scrolls_to_fit_without_scaling_icons() {
         let full=panel();
-        let short=Rect{height:220.,..full};
-        let (start,limit)=layout(short,1,0.);
+        let short=Rect{height:250.,..full};
+        let (start,limit)=layout(OptionsGrid::default(),short,1,0.);
         assert!(limit>0.);
         let key=start.iter().find(|(a,_)|*a==Action::Keyboard).unwrap().1;
         assert_eq!(key.height,option_rect(full,5).height);
-        let scrolled=option_rect(short,16).y-short.y-16.;
-        let (end,_)=layout(short,1,scrolled.min(limit));
+        let scrolled=OptionsGrid::default().cell(short,"fit_panels").unwrap().y-short.y-16.;
+        let (end,_)=layout(OptionsGrid::default(),short,1,scrolled.min(limit));
         assert!(end.iter().any(|(a,r)|*a==Action::FitPanels && visible(short,*r)));
     }
     fn panel() -> Rect {
@@ -358,13 +388,13 @@ mod tests {
     }
     #[test]
     fn keyboard_keeps_its_option_grid_without_footer_page_selectors() {
-        let (cells, _) = layout(panel(), 1, 0.);
+        let (cells, _) = layout(OptionsGrid::default(),panel(), 1, 0.);
         let r = cells.iter().find(|(action,_)|*action==Action::Keyboard).unwrap().1;
-        assert_eq!(r.width, 78. * 1.2);
+        assert!(r.width > 78. * SCALE);
         assert_eq!(r, option_rect(panel(), 5));
-        assert!(layout(panel(), 0, 0.).0.is_empty());
+        assert!(layout(OptionsGrid::default(),panel(), 0, 0.).0.is_empty());
         assert_eq!(cells.len(),5);
-        assert!(layout(panel(), 2, 0.).0.is_empty());
+        assert!(layout(OptionsGrid::default(),panel(), 2, 0.).0.is_empty());
     }
     #[test]
     fn retired_footer_targets_neither_draw_nor_switch_pages() {
@@ -392,10 +422,24 @@ mod tests {
         assert!(ui.presentation(false)["controls"].as_array().unwrap().iter().all(|c|c["text"]!="3"));
     }
     #[test]
+    fn width_drives_grid_even_when_the_bottom_editor_is_open() {
+        let mut height = 0.;
+        for (width, columns) in [(100.,1), (200.,2), (400.,3), (900.,5), (1120.,5)] {
+            let panel=Rect{width,height:200.,..panel()};
+            let first=option_rect(panel,0);
+            assert!(first.height>height);
+            height=first.height;
+            if columns==1 { assert_eq!(height,36.*SCALE); }
+            assert_eq!(first.y,option_rect(panel,columns-1).y);
+            assert!(option_rect(panel,columns).y>first.y+height);
+            assert_eq!(option_rect(panel,20).height,height);
+        }
+    }
+    #[test]
     fn page_two_settings_buttons_fit_without_overlapping_switches() {
         for (width,height) in [(256.,680.),(320.,900.),(384.,1100.)] {
             let panel=Rect{x:0.,y:0.,width,height};
-            let mut rects:Vec<_>=(0..12).map(|i|option_rect(panel,i)).collect();
+            let mut rects:Vec<_>=(0..10).map(|i|option_rect(panel,i)).collect();
             for text in ["LOAD","SAVE","ORIGAMI"] {
                 let rect=settings_rect(panel,text).expect("visible settings button");
                 for other in &rects {

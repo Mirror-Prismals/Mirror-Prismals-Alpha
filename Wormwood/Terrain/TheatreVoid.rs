@@ -34,6 +34,10 @@ mod tests {
     fn configured_caves_and_acoustic_earth_agree_on_basement_air() {
         let profile=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
         let cave=crate::terrain::underground::Field::parse(&profile).unwrap().unwrap();
+        assert!(cave.formations.is_empty());
+        assert!(!cave.affected([500.,crate::terrain::RADIUS,500.],32.));
+        assert!(cave.geological_distance(underground_point(),0.) < -40.);
+        fn underground_point()->V {super::super::underground::world([-51.,-44.,16.])}
         let origin=crate::theatre::foundation_origin();
         for local in [[22.,-4.,12.],[38.,-4.,0.],[0.,-1.,62.]] {
             let p=add(origin,local);

@@ -23,12 +23,22 @@ impl Block {
         let get=|channel:usize|self.physical.get(channel).map_or(0.,|s|s[frame]);
         if io.desktop_audio {self.desktop.as_ref().map_or([0.;2],|d|[d[0][frame],d[1][frame]])}
         else if io.use_virtual_input {let sample=self.virtual_mic.as_ref().map_or(0.,|s|s[frame]);[sample,sample]}
+        else if let Some([l,r])=io.stereo_pair {[get(l),get(r)]}
         else if io.stereo_input_pair_12 {[get(0),get(if self.physical.len()>1 {1}else{0})]}
         else {let sample=get(io.physical_input_index);[sample,sample]}
     }
 }
 #[cfg(test)] mod tests {
     use super::*;use serde_json::json;
+    #[test] fn ordered_non_adjacent_pair_and_mono_roundtrip(){
+        let b=Block::parse(&json!({"physical":[[1.],[2.],[3.]]}),1).unwrap().unwrap();
+        let route=|old,pair| TrackIo::from_patch(&json!({"physical_input_index":1,"stereo_pair":pair}),old,"audio");
+        let io=route(TrackIo::new("audio"),json!([2,0])).unwrap();
+        assert_eq!(b.sample(io,0),[3.,1.]);
+        assert_eq!(TrackIo::from_patch(&io.snapshot(), TrackIo::new("audio"),"audio").unwrap(),io);
+        assert!(route(io,json!([1,1])).is_err());
+        assert_eq!(b.sample(route(io,Value::Null).unwrap(),0),[2.,2.]);
+    }
     #[test] fn physical_mono_stereo_and_virtual_routing(){
         let b=Block::parse(&json!({"physical":[[1.,2.],[3.,4.]],"virtual_mic":[5.,6.]}),2).unwrap().unwrap();
         let mut io=TrackIo::new("audio");assert_eq!(b.sample(io,0),[1.,1.]);

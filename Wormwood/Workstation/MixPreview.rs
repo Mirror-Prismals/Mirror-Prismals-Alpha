@@ -188,7 +188,7 @@ pub(crate) fn step(s: &mut Document, input: &Value) -> Result<Value, String> {
                 s.buses
                     .rows
                     .iter()
-                    .filter(|b| b.kind == "mix" || b.kind == "channel")
+                    .filter(|b| s.buses.connected_mix(b) || b.kind == "channel")
                     .map(|b| (b.id.as_str(), "audio")),
             );
             match s
@@ -224,9 +224,8 @@ pub(crate) fn step(s: &mut Document, input: &Value) -> Result<Value, String> {
                 super::channels::latency_for_state(&copy, rate)?
             };
             if track.is_none() {
-                let mix = copy.buses.rows.iter().filter(|b| b.kind == "mix" && b.output == "monitor")
-                    .map(|b| copy.plugins.latency_frames(&b.id, "playback", rate))
-                    .collect::<Result<Vec<_>, _>>()?.into_iter().max().unwrap_or(0);
+                let mix = super::buses::monitor_latencies(&copy, rate)?
+                    .into_values().max().unwrap_or(0);
                 latency = latency.checked_add(mix).ok_or("Preview compensation overflow")?;
             }
             let latency = latency as u64;
@@ -441,6 +440,7 @@ mod tests {
     }
     fn fixture() -> Document {
         let mut s = Document::default();
+        super::super::buses::patch_test_mix(&mut s,"mix-1",&["matrix-L","matrix-S","matrix-FF","matrix-R"]);
         edit(
             &mut s,
             "PutTrack",
@@ -639,6 +639,13 @@ mod tests {
         let mut s = fixture();
         edit(&mut s, "SetClipWarp", json!({"id":"c","enabled":true}));
         edit(&mut s, "SetMusicalTime", json!({"bpm":80.}));
+        // An identity map is independent of the project clock. Use a real
+        // non-identity stretch so the copied preview has work to prepare.
+        assert!(super::super::warp_treatment::ready_for_export(&s).is_ok());
+        edit(&mut s, "SetWarpMap", json!({"id":"c","markers":[
+            {"source_frame":0,"destination_seconds":0.0},
+            {"source_frame":24000,"destination_seconds":0.75}
+        ]}));
         let revision = s.revision;
         assert!(super::super::warp_treatment::ready_for_export(&s).is_err());
         let began = std::time::Instant::now();
@@ -709,6 +716,7 @@ mod tests {
    let mut samples=vec![0.;8000];samples[2500]=1.;
    edit(&mut s,"PutSource",json!({"id":"src","sample_rate":8000,"channels":1,"samples":samples}));
    edit(&mut s,"PutClip",json!({"id":"c","kind":"audio","track":"a","source":"src","start_seconds":0.,"source_offset_seconds":0.,"duration_seconds":1.}));
+   super::super::buses::patch_test_mix(&mut s,"mix-1",&["matrix-L"]);
    s.plugins.test_install_delay("a",0);s.plugins.test_install_delay("mix-1",0);
    let request=if selected{json!({"track":"a"})}else{json!({})};
    let before=complete(&mut s,request.clone());

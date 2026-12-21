@@ -290,6 +290,12 @@ impl State {
     }
 
     /// Explicit candidate opt-in. Does not alter targets or opening ownership.
+    pub(crate) fn onboarding_defaults(&mut self) {
+        let canonical = self.canonical_left.is_some();
+        *self = Self::default();
+        self.enable_canonical_left(canonical);
+        self.set_all_open(true);
+    }
     pub(crate) fn enable_canonical_left(&mut self, enabled: bool) {
         if enabled {
             if self.canonical_left.is_none() {

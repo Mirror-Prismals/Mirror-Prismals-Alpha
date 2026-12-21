@@ -140,9 +140,18 @@ fn load_material_atlas(root:&Path,data:&Value)->Result<Option<Vec<u8>>,String>{
  Ok(Some(bytes))
 }
 
+// The authored site lives in the sibling mod checkout. Tests pass its asset
+// root just as TheatreSystem passes the selected package's root at runtime.
+// Never populate the base game or consult a player's installed mods here.
+#[cfg(test)]
+pub(crate) fn test_assets() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("workspace root")
+        .join("Prismals").join("Assets")
+}
+
 #[cfg(test)] mod tests {
  use super::*;
- fn site()->Site{Site::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap()}
+ fn site()->Site{Site::load(&test_assets()).unwrap()}
  #[test] fn nightworld_blender_platforms_support_landings_without_auto_climbing(){
   let site=site();let c=realm::shaft();let eye=1.84;
   let place=|x,y,z|realm::world([c[0]+x,y,c[2]+z]);
@@ -156,7 +165,7 @@ fn load_material_atlas(root:&Path,data:&Value)->Result<Option<Vec<u8>>,String>{
   assert!(normals.iter().any(|n|n[1].abs()<0.8));
  }
  #[test] fn nightworld_secret_passage_and_arrival_have_geological_clearance(){
-  let data:Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+  let data:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
   let f=crate::terrain::underground::Field::parse(&data).unwrap().unwrap();let c=realm::shaft();
   let origin=super::super::waterpark::theatre_origin();let off=super::super::waterpark::site_offset(origin);
   let top=origin[1]-RADIUS+off[1]-86.;
@@ -172,7 +181,7 @@ fn load_material_atlas(root:&Path,data:&Value)->Result<Option<Vec<u8>>,String>{
 #[cfg(test)] mod nightworld_route_tests {
  use super::*;
  #[test] fn nightworld_parkour_route_reaches_above_the_tube_rim(){
-  let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+  let root=test_assets();
   let data:Value=serde_json::from_slice(&std::fs::read(root.join("Procedures/Assets/Nightworld/site.json")).unwrap()).unwrap();
   let blocks:Vec<_>=data["boxes"].as_array().unwrap().iter().filter(|b|b["name"].as_str().is_some_and(|s|s.starts_with("Suspended parkour block"))).collect();
   assert_eq!(blocks.len(),222);

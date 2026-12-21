@@ -5,6 +5,10 @@ use super::{retrospective_buffer::Buffer,loopback_history::{History,Source,Copy 
 use crate::host::Host;
 use super::capture_listeners::{Source as ListenerSource, Copy as ListenerCopy};
 use serde_json::{Value,json};
+// Temporary release switch. Keep saved page IDs and listener preferences intact.
+// Ordinary armed recording uses CaptureInput independently of this service.
+pub(crate) const ENABLED: bool = false;
+
 struct RecallJob {copy:ListenerCopy,upload:Value,revision:Value,output_frames:u64,output_at:u64,rate:u32}
 #[derive(Default)]pub(crate) struct Service{pub buffer:Buffer, listeners:super::capture_listeners::Listeners, pub inputs:Vec<String>, job:Option<RecallJob>, completion:Option<Value>, error:Option<String>, settings_path:Option<std::path::PathBuf>, capture_head:u64, legacy_requested:bool }
 impl Service{

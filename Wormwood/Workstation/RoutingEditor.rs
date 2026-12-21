@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub(crate) struct Editor {
     buses: Vec<Value>,
-    devices: Vec<Value>,
+    destinations: Vec<(String, String, String)>,
+    target_scroll: usize,
     selected: Option<String>,
     disconnect: Option<String>,
     patches: Vec<Value>,
@@ -27,10 +28,20 @@ impl Editor {
             .filter(|b| b["kind"] == "matrix")
             .cloned()
             .collect();
-        self.devices = doc["physical_outputs"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        self.destinations.clear();
+        for device in doc["physical_outputs"].as_array().into_iter().flatten() {
+            let Some(id) = device["id"].as_str() else { continue };
+            for channel in device["channels"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                self.destinations.push((id.into(), channel.into(),
+                    format!("{} / {channel}", device["name"].as_str().unwrap_or("Direct Out"))));
+            }
+        }
+        for mix in doc["buses"].as_array().into_iter().flatten().filter(|b| b["kind"]=="mix") {
+            if let Some(id) = mix["id"].as_str() {
+                self.destinations.push((id.into(), String::new(), mix["name"].as_str().unwrap_or(id).into()));
+            }
+        }
+        self.target_scroll = self.target_scroll.min(self.destinations.len().saturating_sub(6));
         if self
             .selected
             .as_ref()
@@ -65,28 +76,11 @@ impl Editor {
             .collect()
     }
     fn targets(&self, r: Rect, s: f64) -> Vec<Port> {
-        self.devices
-            .iter()
-            .flat_map(|d| {
-                d["channels"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(move |c| (d, c))
-            })
-            .take(6)
-            .enumerate()
-            .map(|(i, (d, c))| Port {
+        self.destinations.iter().skip(self.target_scroll).take(6).enumerate()
+            .map(|(i, (id, channel, name))| Port {
                 rect: Self::rect(r, s, 432., 151. + i as f64 * 42., 20., 20.),
-                id: d["id"].as_str().unwrap_or("").into(),
-                channel: c.as_str().unwrap_or("").into(),
-                name: format!(
-                    "{} / {}",
-                    d["name"].as_str().unwrap_or("Device"),
-                    c.as_str().unwrap_or("")
-                ),
-            })
-            .collect()
+                id: id.clone(), channel: channel.clone(), name: name.clone(),
+            }).collect()
     }
     fn disconnect_rect(p: &Port, s: f64) -> Rect {
         [p.rect[0] - 36. * s, p.rect[1], 20. * s, 20. * s]
@@ -107,6 +101,13 @@ impl Editor {
                 self.scroll = (self.scroll + 1).min(self.buses.len().saturating_sub(6));
             } else {
                 self.scroll = self.scroll.saturating_sub(1);
+            }
+        }
+        if contains(Self::rect(r, s, 426., 130., 254., 280.), point) && input.wheel[1].is_finite() {
+            if input.wheel[1] < 0. {
+                self.target_scroll = (self.target_scroll + 1).min(self.destinations.len().saturating_sub(6));
+            } else if input.wheel[1] > 0. {
+                self.target_scroll = self.target_scroll.saturating_sub(1);
             }
         }
         let sources = self.sources(r, s);
@@ -132,7 +133,9 @@ impl Editor {
                 }
             } else if let Some(p) = self.targets(r, s).iter().find(|p| contains(p.rect, point)) {
                 if let Some(id) = self.selected.take() {
-                    self.patches.push(json!({"id":id,"output":p.id,"output_channel":p.channel,"undo_label":"Connect matrix output"}));
+                    let mut patch = json!({"id":id,"output":p.id,"undo_label":"Connect matrix output"});
+                    if !p.channel.is_empty() { patch["output_channel"] = json!(p.channel); }
+                    self.patches.push(patch);
                 }
             }
         }
@@ -156,12 +159,12 @@ impl Editor {
         ));
         labels.push(label(
             Self::rect(r, s, 436., 108., 230., 22.),
-            "PHYSICAL OUTPUTS",
+            if self.destinations.iter().any(|(_, c, _)| c.is_empty()) { "DIRECT OUT / MIX BUSES" } else { "PHYSICAL OUTPUTS" },
             14. * s,
         ));
         labels.push(label(
             Self::rect(r, s, 20., 414., 660., 20.),
-            "Drag an output port to a device channel, or click the two ports.",
+            "Drag to a direct channel or mix bus, or click the two ports.",
             12. * s,
         ));
         labels.push(label(
@@ -194,7 +197,7 @@ impl Editor {
             let b = self.buses.iter().find(|b| b["id"] == p.id).unwrap();
             if let Some(target) = targets
                 .iter()
-                .find(|t| b["output"] == t.id && b["output_channel"] == t.channel)
+                .find(|t| b["output"] == t.id && (t.channel.is_empty() || b["output_channel"] == t.channel))
             {
                 wire(
                     [p.rect[0] + 10. * s, p.rect[1] + 10. * s],
@@ -239,15 +242,9 @@ impl Editor {
             let route = if b["output"] == "OFF" {
                 "Disconnected".to_string()
             } else {
-                format!(
-                    "{} / {}",
-                    self.devices
-                        .iter()
-                        .find(|d| d["id"] == b["output"])
-                        .and_then(|d| d["name"].as_str())
-                        .unwrap_or("Unavailable"),
-                    b["output_channel"].as_str().unwrap_or("")
-                )
+                self.destinations.iter()
+                    .find(|(id,c,_)| b["output"] == *id && (c.is_empty() || b["output_channel"] == *c))
+                    .map(|(_,_,name)| name.clone()).unwrap_or_else(|| "Unavailable".into())
             };
             labels.push(label(
                 [r[0] + 30. * s, p.rect[1] + 12. * s, 168. * s, 18. * s],
@@ -276,6 +273,11 @@ impl Editor {
                 "No physical outputs available.",
                 12. * s,
             ));
+        }
+        if self.destinations.len() > 6 {
+            labels.push(label(Self::rect(r,s,436.,390.,220.,20.),
+                &format!("{}-{} of {}  (scroll)", self.target_scroll+1, self.target_scroll+6, self.destinations.len()),
+                10.*s));
         }
         if self.buses.len() > 6 {
             labels.push(label(
@@ -325,6 +327,31 @@ mod tests {
         input.left = false;
         e.update(&input, r, 1., false, true);
         assert_eq!(e.take_patches()[0]["output"], "OFF");
+    }
+    #[test]
+    fn mix_is_a_scrollable_destination_and_preserves_the_direct_channel() {
+        let mut e = Editor::default();
+        let mut d=doc();
+        for i in 2..=4 {
+            d["buses"].as_array_mut().unwrap().push(json!({"id":format!("mix-{i}"),"kind":"mix","name":format!("Mix Bus {i}")}));
+        }
+        e.sync(&d);
+        let r=[0.,0.,700.,520.];
+        let mut input=Input{pointer:Some([254.,161.]),left:true,..Default::default()};
+        e.update(&input,r,1.,true,false);
+        input.pointer=Some([442.,371.]);
+        input.wheel=[0.,-1.];
+        for _ in 0..2 {e.update(&input,r,1.,false,false);}
+        input.left=false;
+        e.update(&input,r,1.,false,true);
+        assert_eq!(e.take_patches(),vec![json!({"id":"matrix-L","output":"mix-4","undo_label":"Connect matrix output"})]);
+        d["buses"][0]["output"]=json!("mix-4");
+        e.sync(&d);
+        let mut labels=vec![];
+        let mut faces=vec![];
+        e.draw(r,1.,None,&mut faces,&mut labels);
+        assert_eq!(labels.iter().filter(|l|l["text"]=="Mix Bus 4").count(),2);
+        assert!(faces.len()>=64,"connection cable missing");
     }
     #[test]
     fn cancellation_and_removed_sources_never_emit_routes() {

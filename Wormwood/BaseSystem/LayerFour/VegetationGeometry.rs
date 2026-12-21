@@ -156,7 +156,7 @@ fn draw(
         }
         let distance = length(sub(site.origin, camera));
         let preferred = tree_detail(distance);
-        let baked_fallback=!cfg!(target_os="ios") && (2..6).contains(&site.profile)
+        let baked_fallback=crate::platform_profile::CURRENT.desktop_tree_atlas() && (2..6).contains(&site.profile)
             && state.plant(site).broken_branches.is_empty()
             && state.mechanics.rooted_tree(site.id).is_none();
         let mut selected = None;

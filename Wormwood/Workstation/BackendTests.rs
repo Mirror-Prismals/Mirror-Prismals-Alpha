@@ -741,7 +741,7 @@ fn range_clips_invalid_or_stale_requests_and_audio_only_do_not_mutate() {
     let mut s=State::default();track(&mut s,"m","midi");track(&mut s,"a","audio");
     let valid=json!({"first_track":"m","last_track":"m","start_seconds":0.,"end_seconds":1.});
     for (key,value) in [("first_track",Value::Null),("first_track",json!("unknown")),("last_track",json!("")),
-        ("last_track",json!(1)),("start_seconds",json!(-1.)),("start_seconds",json!("0")),
+        ("last_track",json!(1)),("start_seconds",json!(-86400.1)),("start_seconds",json!("0")),
         ("end_seconds",Value::Null),("end_seconds",json!(86400.1)),("end_seconds",json!(0.)),("end_seconds",json!(0.0000005))] {
         let mut request=valid.clone();request[key]=value;rejected_without_change(&mut s,"CreateRangeClips",request);
     }
@@ -750,17 +750,29 @@ fn range_clips_invalid_or_stale_requests_and_audio_only_do_not_mutate() {
     let before=snapshot(&mut s);let mut stale=valid;stale["document_revision"]=json!(before["revision"].as_u64().unwrap()-1);
     assert!(dispatch(&mut s,"CreateRangeClips",&stale).is_err());assert_eq!(snapshot(&mut s),before);
     stale.as_object_mut().unwrap().remove("document_revision");assert!(dispatch(&mut s,"CreateRangeClips",&stale).is_err());assert_eq!(snapshot(&mut s),before);
+    // A negative start is valid inside the document's time budget.
+    edit(&mut s,"CreateRangeClips",json!({"first_track":"m","last_track":"m","start_seconds":-1.,"end_seconds":1.})).unwrap();
+    let doc=snapshot(&mut s);
+    assert_eq!(doc["clips"][0]["start_seconds"],doc["timeline_zero_seconds"].as_f64().unwrap()-1.);
+    assert_eq!(doc["clips"][0]["duration_seconds"],2.);
 }
 
 #[test]
 fn range_clips_capacity_preflight_prevents_partial_same_kind_and_allows_other_kind() {
     let mut s=State::default();for id in ["m1","m2","m3"]{track(&mut s,id,"midi");}track(&mut s,"c","cc");
-    for i in 0..510 {let request=json!({"document_revision":s.revision,"id":format!("old-{i}"),"track":"m1","kind":"midi","start_seconds":0.,"bpm":120.,"length_quarters":2.,"notes":[]});dispatch(&mut s,"PutClip",&request).unwrap();}
+    // Leave exactly two slots. The three MIDI rows must fail together,
+    // while the CC row still fits. Avoid thousands of undo checkpoints
+    // merely setting up this capacity boundary.
+    let used=super::limits::CLIPS-2;
+    for i in 0..used {
+        let request=json!({"document_revision":s.revision,"id":format!("old-{i}"),"track":"m1","kind":"midi","start_seconds":0.,"bpm":120.,"length_quarters":2.,"notes":[]});
+        super::document::dispatch_inner(&mut s,"PutClip",&request).unwrap();
+    }
     let before=snapshot(&mut s);let result=create_range(&mut s,"m1","c",10.,11.);let after=snapshot(&mut s);
     assert_eq!(result["rejected"][0]["kind"],"midi");assert_eq!(result["created"].as_array().unwrap().len(),1);
-    assert_eq!(after["clips"].as_array().unwrap().len(),511);assert_eq!(after["revision"].as_u64().unwrap(),before["revision"].as_u64().unwrap()+1);
+    assert_eq!(after["clips"].as_array().unwrap().len(),used+1);assert_eq!(after["revision"].as_u64().unwrap(),before["revision"].as_u64().unwrap()+1);
     assert_eq!(find(&after,"clips",result["created"][0].as_str().unwrap())["track"],"c");
-    assert_eq!(&after["clips"].as_array().unwrap()[..510],before["clips"].as_array().unwrap().as_slice());
+    assert_eq!(&after["clips"].as_array().unwrap()[..used],before["clips"].as_array().unwrap().as_slice());
     let full=create_range(&mut s,"c","c",12.,13.);assert_eq!(full["created"].as_array().unwrap().len(),1);
     let before=snapshot(&mut s);let rejected=create_range(&mut s,"m1","c",14.,15.);
     assert_eq!(rejected["created"],json!([]));assert_eq!(rejected["rejected"].as_array().unwrap().len(),2);assert_eq!(snapshot(&mut s),before);

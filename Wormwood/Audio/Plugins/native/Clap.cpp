@@ -827,6 +827,8 @@ bool ProcessInstrument(Vst3Context& ctx, ClapPlugin& plugin,
     };
     Microtonal::Dispatch(plugin.tuningVoices, plugin.nextTuningVoiceId, tunedNotes,
         tuningOutput, bypassed, nativeEvent, midiEvent, &plugin.tuningMpeZoneActive);
+    if(ctx.processModulation>=0 && (plugin.supportedNoteDialects&(CLAP_NOTE_DIALECT_MIDI|CLAP_NOTE_DIALECT_MIDI_MPE)))
+        midiEvent(0xb0,1,ctx.processModulation);
     if (ctx.processPitchBend >= 0.) {
         const double semitones=bypassed?0.:(ctx.processPitchBend-0.5)*4.;
         if(plugin.noteDialect==CLAP_NOTE_DIALECT_CLAP){

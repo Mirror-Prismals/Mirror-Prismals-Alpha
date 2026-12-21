@@ -41,6 +41,13 @@ impl Ui {
         self.snapshot=snapshot["drum_rack"].clone();self.adding=false;
         self.selected=self.selected.min(15);
     }
+    pub fn open_pattern(&mut self,index:usize) {
+        self.open=true;
+        self.selected=index.min(15);
+        self.steps=true;
+        self.stroke=None;
+        self.drag=None;
+    }
     pub fn select_pad(&mut self,index:usize){self.selected=index.min(15);}
     pub fn editor_tool(&mut self,tool:u8,index:usize)->Option<Value>{
         self.selected=index.min(15);
@@ -108,6 +115,25 @@ impl Ui {
         if !self.open||canvas.width<=1.||canvas.height<22. {return Vec::new();}
         let pads=self.pad_rects();
         let mut out=Vec::new();
+        // Keep sample editing in Waveform. The short strip above the pads
+        // switches modes and places an explicit instance of the active bank.
+        if let Some(first)=pads.first(){
+            let h=(first[1]-canvas.top-3.).min(23.);
+            if h>=12. && canvas.width>=90. {
+                let page=self.snapshot["page"].as_u64().unwrap_or(0) as usize%4;
+                let count=if !self.steps {1}else if canvas.width<190. {2}else{3};
+                let width=((canvas.width-6.*count as f64)/count as f64).min(96.);
+                let x=canvas.left+(canvas.width-(width+6.)*count as f64)*0.5+3.;
+                let rect=|i:f64|[x+i*(width+6.),first[1]-h-3.,width,h];
+                out.push(Control{rect:rect(0.),label:if self.steps{"PADS"}else{"STEPS"}.into(),active:false,hit:Hit::Mode});
+                if count==3 {
+                    out.push(Control{rect:rect(1.),label:format!("BANK {}",page+1),active:false,hit:Hit::Page((page+1)%4)});
+                }
+                if self.steps {
+                    out.push(Control{rect:rect((count-1)as f64),label:format!("DRAG P{}",page+1),active:self.drag.is_some(),hit:Hit::Pattern});
+                }
+            }
+        }
         out.extend(pads.into_iter().enumerate().map(|(i,rect)|Control{rect,label:String::new(),active:false,hit:Hit::Pad(i)}));
         out.push(Control{rect:[canvas.left,canvas.top,canvas.width,canvas.height],label:String::new(),active:false,hit:Hit::Body});
         out
@@ -376,11 +402,23 @@ mod drum_rack_ui_tests {
         assert_eq!(ui.editor_tool(1,13).unwrap(),json!({"action":"page","page":1}));
     }
     #[test]
-    fn groovebox_controls_do_not_offer_timeline_pattern_dragging() {
+    fn steps_offer_an_explicit_drag_out_to_the_timeline(){
+        let mut ui=fixture(1);let bounds=ui.canvas;
+        click(&mut ui,Hit::Mode);
+        assert!(ui.steps);
+        assert_eq!(click(&mut ui,Hit::Page(1))[0]["page"],1);
+        let p=center(ui.controls().into_iter().find(|c|matches!(c.hit,Hit::Pattern)).unwrap().rect);
+        let down=Input{left:true,pointer:Some(p),..Default::default()};
+        assert!(ui.update(&down,bounds,false).0);
+        let point=[p[0],bounds.top-20.];
+        assert_eq!(ui.update(&Input{pointer:Some(point),..Default::default()},bounds,false).2,Some((0,point)));
+    }
+    #[test]
+    fn launcher_has_no_pattern_handle() {
         let ui=fixture(1);
         assert!(!ui.controls().iter().any(|c|matches!(c.hit,Hit::Pattern|Hit::Add)));
         assert_eq!(ui.controls().iter().filter(|c|matches!(c.hit,Hit::Navigate(..))).count(),0);
-        assert!(ui.packet().as_array().unwrap().is_empty());
+        assert_eq!(ui.packet()[0]["label"],"STEPS");
     }
     #[test]
     fn pads_remain_centered_and_screen_only_uses_spare_space() {
@@ -390,7 +428,7 @@ mod drum_rack_ui_tests {
             assert!(((first[0]+last[0]+last[2])*0.5-610.).abs()<1e-9);
             assert!(!ui.packet().as_array().unwrap().iter().any(|c|c["text_only"]==true));
             let right=pads.iter().map(|p|p[0]+p[2]).fold(0.,f64::max);
-            for control in ui.controls().iter().filter(|c|!matches!(c.hit,Hit::Body|Hit::Pad(_))){assert!(control.rect[0]>=right+16.);}
+            for control in ui.controls().iter().filter(|c|!matches!(c.hit,Hit::Body|Hit::Pad(_))){assert!(control.rect[1]+control.rect[3]<first[1]||control.rect[0]>=right+16.);}
             if height<180.{assert!(!ui.controls().iter().any(|c|matches!(c.hit,Hit::Navigate(..))));}
         }
     }

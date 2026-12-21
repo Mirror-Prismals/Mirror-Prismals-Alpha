@@ -193,8 +193,10 @@ static NSImage *WWDragCompose(NSString *root,NSDictionary *payload,NSFont *font)
  NSString *kind=payload[@"preview"];BOOL track=[@[@"audio",@"midi",@"cc",@"cc3d",@"meter",@"mida",@"varispeed",@"comp"] containsObject:kind];
  BOOL meter=[@[@"matrix",@"mix",@"channel"] containsObject:kind],eq=[kind isEqual:@"eq"],tape=[kind isEqual:@"tape"];
  NSString *name=track?([kind isEqual:@"comp"]?@"CompLaneIvory":@"Panel0"):meter?@"GemMeter_Ivory":eq?@"StockEQ0":tape?(([payload[@"clip_finish"] isEqual:@"liquid-ink"]||[payload[@"clip_finish"] isEqual:@"porcelain"]||[payload[@"clip_finish"] isEqual:@"porcelain-bare"])?@"LiquidInkClip":([payload[@"clip_finish"] isEqual:@"black-aluminum"]?@"BlackAluminumClip":@"AluminumClip")):@"Edison";
+ BOOL flatSocket=[kind isEqual:@"plugin"]&&[payload[@"edison_style"] isEqual:@"2d"];
+ if(flatSocket)name=@"Edison2D";
  NSImage *source=[payload[@"clip_finish"] isEqual:@"porcelain-bare"]?WWWhitePorcelain(root):[name isEqual:@"LiquidInkClip"]?ww_workstation_liquid_image(root,payload[@"liquid_ink_color"]):WWDragImage(root,name);if(!source)return nil;
- NSSize size=track?NSMakeSize(24,[kind isEqual:@"audio"]?96:64):meter?NSMakeSize(22,160):eq?NSMakeSize(300,252):tape?([payload[@"waveform_rows"] isKindOfClass:NSArray.class]?NSMakeSize(440,100):NSMakeSize(220,72)):NSMakeSize(220,130);
+ NSSize size=track?NSMakeSize(24,[kind isEqual:@"audio"]?96:64):meter?NSMakeSize(22,160):eq?NSMakeSize(300,252):tape?([payload[@"waveform_rows"] isKindOfClass:NSArray.class]?NSMakeSize(440,100):NSMakeSize(220,72)):NSMakeSize(130,130);
  NSImage *result=[[NSImage alloc]initWithSize:size];[result lockFocusFlipped:YES];
  if(track){
   // Match the timeline's nine-slice ruby/ivory handle rather than stretch bevels.
@@ -212,7 +214,16 @@ static NSImage *WWDragCompose(NSString *root,NSDictionary *payload,NSFont *font)
   CGFloat hh=fmin(5.,fmax(2.8,rail*.5)),hw=fmin(7.2,fmax(4.2,hh*1.45)),pitch=fmin(17.,fmax(10.,hw*2.25));[[NSColor colorWithCalibratedRed:.55*.43 green:.38*.43 blue:.24*.43 alpha:1]setFill];
   for(CGFloat cx=pitch*.55;cx+hw*.5<size.width-1;cx+=pitch)for(int row=0;row<2;row++){CGFloat cy=row?size.height-rail*.5:rail*.5;CGFloat x=cx-hw*.5,y=cy-hh*.5,c=fmin(1.5,hh*.28);NSBezierPath *p=[NSBezierPath bezierPath];[p moveToPoint:NSMakePoint(x+c,y)];[p lineToPoint:NSMakePoint(x+hw-c,y)];[p lineToPoint:NSMakePoint(x+hw,y+c)];[p lineToPoint:NSMakePoint(x+hw,y+hh-c)];[p lineToPoint:NSMakePoint(x+hw-c,y+hh)];[p lineToPoint:NSMakePoint(x+c,y+hh)];[p lineToPoint:NSMakePoint(x,y+hh-c)];[p lineToPoint:NSMakePoint(x,y+c)];[p closePath];[p fill];}
  }else if(tape&&[payload[@"clip_finish"] isEqual:@"porcelain-bare"]){[source drawInRect:NSMakeRect(0,0,size.width,size.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];}
- else{WWDragDraw(source,NSMakeRect(0,0,size.width,eq?300.*168./230.:size.height));}
+ else{
+  NSRect dst=NSMakeRect(0,0,size.width,eq?300.*168./230.:size.height);
+  NSArray *crop=payload[@"edison_crop"];
+  if([name isEqual:@"Edison"]&&[crop isKindOfClass:NSArray.class]&&crop.count==2){
+   // Match the shared top-left crop. The preview canvas clips the rest of the cable.
+   dst.size.width/=fmin(1.,fmax(.01,[crop[0]doubleValue]));
+   dst.size.height/=fmin(1.,fmax(.01,[crop[1]doubleValue]));
+  }
+  WWDragDraw(source,dst);
+ }
  if(eq){[NSGraphicsContext saveGraphicsState];NSAffineTransform *t=[NSAffineTransform transform];[t scaleBy:300./230.];[t concat];ww_workstation_drag_eq(font,payload[@"eq"]);[NSGraphicsContext restoreGraphicsState];}
  if(tape){
   NSArray *rows=payload[@"waveform_rows"];

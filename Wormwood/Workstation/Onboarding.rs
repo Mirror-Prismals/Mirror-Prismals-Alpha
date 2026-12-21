@@ -4,7 +4,7 @@ use super::{panel_layout::Viewport, settings::{self,Settings}};
 use serde_json::{json,Value};
 type Rect=[f64;4];
 #[derive(Clone,Copy,PartialEq)]
-enum Action { SystemVst, Language(usize),LanguagePage(bool),Reader,Speech,Keyboard,FeedbackSound(usize), BackgroundModern, BackgroundPinwheel, PageLocation(usize),PagePreset(usize), PianoStyle(usize),PianoBackground(usize),PianoPage(usize), Sound(usize), Background(usize),BackgroundPage(usize),EditBackground,ReloadBackground,Video,AudioInput,OutputInput, Next, Skip, SkipAll, KeepSkip, Music, NoFuture, Back, Preset(usize), PresetPage, PresetPrevious, Custom, ClipStyle(usize), Waveform(usize), ColorTarget(usize), IndicatorTarget(usize), StyleTarget(usize), Style(usize), TextStyle(usize), Gradient, Anchor, AnchorStart, Panel(usize), GradientColor(usize), AddLight, RemoveLight, Light(usize), LightShape, LightGobo, LightRotate, LightAzimuth, LightElevation, LightScale, WorkspaceChoice(bool), Audio, Midi }
+enum Action { SystemVst, Language(usize),LanguagePage(bool),Reader,Speech,Keyboard,FeedbackSound(usize), BackgroundModern, BackgroundPinwheel, PianoStyle(usize),Camera(bool),PianoBackground(usize),PianoPage(usize), Sound(usize), Background(usize),BackgroundPage(usize),EditBackground,ReloadBackground,Video,AudioInput,OutputInput, Next, Skip, SkipAll, KeepSkip, Music, NoFuture, Back, Preset(usize), PresetPage, PresetPrevious, Custom, ClipStyle(usize), Waveform(usize), ColorTarget(usize), IndicatorTarget(usize), StyleTarget(usize), Style(usize), TextStyle(usize), Gradient, Anchor, AnchorStart, Panel(usize), GradientColor(usize), AddLight, RemoveLight, Light(usize), LightShape, LightGobo, LightRotate, LightAzimuth, LightElevation, LightScale, WorkspaceChoice(bool), Audio, Midi }
 
 #[derive(Clone)]
 struct PaintLight { color:[u8;3],position:[f64;2],size:[f64;2],strength:f64,shape:usize,gobo:usize,rotation:f64,azimuth:f64,elevation:f64,gobo_scale:f64 }
@@ -19,7 +19,7 @@ pub(crate) struct Onboarding {
     dont_show_again:bool,
     stage_age:f64,last_hint:Option<super::onboarding_stage::Hint>,
     sounds:super::sound_setup::Setup, piano_page:usize,
-    background:String, background_page:usize,background_slider:Option<usize>, pub reset_background:bool,
+    background:String, background_page:usize,background_slider:Option<usize>,
     loaded:bool, pub open:bool, page:usize, custom:Option<usize>, preset_page:usize,
     presets:Vec<String>,
     base_theme:Value,
@@ -30,7 +30,7 @@ pub(crate) struct Onboarding {
     indicator_colors:[[u8;3];4], indicator_target:usize,
     selection:Option<String>, colors:[[u8;3];4], clip_color:[u8;3], color_target:usize, styles:[usize;8], style_target:usize, panels:[PanelLook;4],panel_target:usize,gradient_color:usize,light_target:usize,
     picker:super::theme_picker::Picker, effects:[f64;4], gradient:bool, anchor:usize, text_style:usize, slider:Option<usize>,
-    pub fit:bool, pub follow:bool, pub inputs:bool, pub restore_preferences:bool,
+    pub reset_workspace:bool, pub fit:bool, pub follow:bool, pub inputs:bool, pub restore_preferences:bool,
     saved_preferences:[bool;3],
     origami:usize,saved_origami:usize,pub origami_request:Option<usize>,
     workspace_step:usize,
@@ -43,9 +43,37 @@ impl Onboarding {
     pub(crate) fn sounds_cancel_for_world(&mut self,settings:&mut Settings){
         if self.loaded {self.sounds.cancel(settings);if let Err(e)=settings.restore_preview(){settings.notice=Some(e);}}
     }
+    /// Called each frame. Only a new world that actually opens the guide
+    /// changes theme. Returning to the DAW keeps any choice made in setup.
+    pub fn start_if_needed(&mut self, settings: &mut Settings) -> bool {
+        if self.loaded { return false; }
+        self.load();
+        if !self.open { return false; }
+        self.start_defaults(settings);
+        true
+    }
+    fn start_defaults(&mut self, settings: &mut Settings) {
+        // Start once per guide, before the first spotlight saves panel state.
+        // Skip should return to these defaults or a choice accepted this run.
+        self.fit = true;
+        self.follow = false;
+        self.inputs = false;
+        self.saved_preferences = [self.fit, self.follow, self.inputs];
+        self.origami = super::origami_control::Mode::default() as usize;
+        self.saved_origami = self.origami;
+        self.origami_request = Some(self.origami);
+        self.restore_preferences = true;
+        self.reset_workspace = true;
+        self.preset_page = 0;
+        self.selection = None;
+        if let Err(error) = settings.start_onboarding_theme() {
+            self.preview_error(error);
+        }
+    }
     pub fn load(&mut self) {
         if self.loaded{return;} self.loaded=true;
-        if !cfg!(target_os="macos"){return;}
+        // Desktop onboarding uses the same theme, skip flag and settings on every native host.
+        if !crate::platform_profile::CURRENT.native_desktop(){return;}
         let root=super::cardinal_theme::root();
         self.base_theme=std::fs::read(root.join("Art/AudioWorkstation/CardinalThemes/July.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
         self.indicator_colors=super::cardinal_theme::INDICATOR_DEFAULTS;
@@ -72,7 +100,7 @@ impl Onboarding {
         if value["onboarding_preferences"]["origami_mode"].is_u64(){self.origami_request=Some(self.origami);}
         self.saved_preferences=[self.fit,self.follow,self.inputs];
     }
-    pub fn reopen(&mut self,fit:bool,follow:bool,inputs:bool,origami:usize){self.origami=origami.min(2);self.saved_origami=self.origami;self.plugins_page=false;self.intro=true;self.language_page=0;self.fit=fit;self.follow=follow;self.inputs=inputs;self.saved_preferences=[fit,follow,inputs];self.open=true;self.music=true;self.music_request=Some(true);self.page=0;self.background=super::background::selected();self.background_page=0;self.workspace_step=0;self.workspace_time=0.;self.custom=None;self.selection=None;self.notice=None;self.captured=None;self.sounds=Default::default();}
+    pub fn reopen(&mut self,settings:&mut Settings){self.plugins_page=false;self.intro=true;self.language_page=0;self.open=true;self.music=true;self.music_request=Some(true);self.page=0;self.background=super::background::selected();self.background_page=0;self.workspace_step=0;self.workspace_time=0.;self.custom=None;self.selection=None;self.notice=None;self.captured=None;self.sounds=Default::default();self.start_defaults(settings);}
     pub fn view_hint(&self)->Option<super::onboarding_stage::Hint>{
         use super::{onboarding_stage::Hint,panel_motion::Edge};
         if !self.open{return None;}
@@ -84,7 +112,6 @@ impl Onboarding {
             match self.custom{Some(0) if self.style_target==4=>hint.page=Some(0),Some(0) if self.style_target==5=>hint.page=Some(1),Some(6)=>hint.page=Some(0),Some(7)=>{hint.key[2]=self.indicator_target;if self.indicator_target==2{hint.page=Some(8);}},_=>{}}
         }
         if self.page==2{hint.key[1]=self.workspace_step;}
-        if self.page==3{hint.dim=true;}
         if let Some(page)=hint.page{hint.panel=Some(Edge::ALL[super::panel_pages::config().location[page]]);}
         Some(hint)
     }
@@ -102,11 +129,10 @@ impl Onboarding {
     fn advance_workspace(&mut self,skip:bool)->Result<(),String>{
         if skip{if self.workspace_step==0{self.fit=self.saved_preferences[0];}else if self.workspace_step==1{self.origami=self.saved_origami;self.origami_request=Some(self.origami);}else{super::track_handles::restore();}}
         if self.workspace_step==2{super::track_handles::save()?;}
-        if self.workspace_step==3{if skip{super::panel_pages::restore();}super::panel_pages::save()?;}
         self.persist(false)?;
         self.saved_origami=self.origami;
         self.saved_preferences=[self.fit,self.follow,self.inputs];self.restore_preferences=true;
-        if self.workspace_step<3{self.workspace_step+=1;}else{self.page=3;}
+        if self.workspace_step<2{self.workspace_step+=1;}else{self.page=3;}
         self.workspace_time=0.;Ok(())
     }
     fn persist(&self,complete:bool)->Result<(),String>{
@@ -186,7 +212,7 @@ impl Onboarding {
             self.theme_labels=self.presets.iter().map(|name|super::cardinal_theme::display_label(&super::cardinal_theme::root(),name)).collect();
             self.notice=Some(format!("Saved {} — available in Settings > Themes",theme.name));
             Ok(())
-        }else{settings.onboarding_theme(self.selection.as_deref().unwrap_or("July"))}
+        }else{settings.onboarding_theme(self.selection.as_deref().unwrap_or(super::cardinal_theme::DEFAULT_THEME))}
     }
     fn choosing_theme(&self)->bool{self.page==1&&self.custom.is_none()}
     fn geometry(&self,view:Viewport)->(Rect,f64){
@@ -268,11 +294,9 @@ impl Onboarding {
             if self.background_page>0{add(24.,404.,144.,"Previous".into(),Action::BackgroundPage(self.background_page-1));}if (self.background_page+1)*18<entries.len(){add(482.,404.,144.,"Next".into(),Action::BackgroundPage(self.background_page+1));}
             let edit_y=if super::background::parameter_sliders(&self.background).is_empty(){456.}else{558.};
             if super::background::is_pinwheel(&self.background){add(24.,438.,294.,format!("[{}] Modern style",if self.background=="pinwheel"{"x"}else{" "}),Action::BackgroundModern);add(332.,438.,294.,format!("[{}] Show pinwheel",if super::background::parameters()[0]>0.5{"x"}else{" "}),Action::BackgroundPinwheel);}
+            if self.background=="passthrough"{add(24.,edit_y,500.,super::piano_appearance::camera_label(false),Action::Camera(false));}
             if self.background!="plain"&&self.background!="passthrough"{add(24.,edit_y,190.,"Edit shader".into(),Action::EditBackground);add(234.,edit_y,190.,"Reload shader".into(),Action::ReloadBackground);if super::background::source().is_some_and(|s|s.contains("video_at(")){add(444.,456.,182.,"Choose video".into(),Action::Video);}}
         if super::background::source().is_some_and(|code|code.contains("audio_at(")||code.contains("simulation:")){add(24.,506.,294.,"Choose audio file".into(),Action::AudioInput);add(332.,506.,294.,"Use DAW output".into(),Action::OutputInput);}
-        }else if self.page==2 && self.workspace_step==3 {
-            for(i,label)in ["Default","Mixer left","Mixer right"].iter().enumerate(){add(24.+i as f64*204.,122.,194.,(*label).into(),Action::PagePreset(i));}
-            let c=super::panel_pages::config();for(i,name)in super::panel_pages::NAMES.iter().enumerate(){add(24.+(i%2)as f64*308.,168.+(i/2)as f64*43.,294.,format!("{} → {}",name,super::panel_pages::EDGES[c.location[i]]),Action::PageLocation(i));}
         }else if self.page==2 {
             add(24.,340.,294.,if self.workspace_step==2{"Thin"}else{"Off"}.into(),Action::WorkspaceChoice(false));
             add(332.,340.,294.,if self.workspace_step==2{"Fixed square"}else{"On"}.into(),Action::WorkspaceChoice(true));
@@ -280,6 +304,7 @@ impl Onboarding {
             for(i,(_,name))in super::piano_appearance::STYLES.iter().enumerate(){add(24.+(i%3)as f64*204.,132.+(i/3)as f64*44.,194.,format!("{}{}",if super::piano_appearance::style_code()==i{"[x] "}else{""},name),Action::PianoStyle(i));}
             let config=super::piano_appearance::config();let entries=super::piano_appearance::backgrounds();
             for(i,e)in entries.iter().enumerate().skip(self.piano_page*18).take(18){let n=i%18;add(24.+(n%3)as f64*204.,276.+(n/3)as f64*40.,194.,format!("{}{}",if config.background==e.id{"[x] "}else{""},e.name),Action::PianoBackground(i));}
+            if super::piano_appearance::passthrough(){add(176.,528.,298.,super::piano_appearance::camera_label(true),Action::Camera(true));}
             if self.piano_page>0{add(24.,528.,144.,"Previous".into(),Action::PianoPage(self.piano_page-1));}if(self.piano_page+1)*18<entries.len(){add(482.,528.,144.,"Next".into(),Action::PianoPage(self.piano_page+1));}
         }else if self.page==4{for(r,label,id)in self.sounds.buttons(){add(r[0],r[1],r[2],label,Action::Sound(id));}}else {add(24.,162.,294.,"Audio basics".into(),Action::Audio);add(332.,162.,294.,"MIDI basics".into(),Action::Midi);}
         for (rect,_,action) in &mut out{if matches!(action,Action::Preset(_)){rect[3]=154.*s;}}
@@ -303,9 +328,8 @@ impl Onboarding {
             Action::Speech=>{let c=super::localization::config();super::localization::set(None,None,Some(!c.spoken_guidance),None)?;},
             Action::BackgroundModern=>{self.background=super::background::modern_pinwheel(self.background!="pinwheel")?;},
             Action::BackgroundPinwheel=>{let mut values=super::background::parameters();values[0]=if values[0]>0.5{0.}else{1.};super::background::set_parameters(values);super::background::save_parameters(&self.background)?;},
-            Action::PageLocation(page)=>super::panel_pages::cycle(page),
-            Action::PagePreset(index)=>super::panel_pages::preset(index),
             Action::PianoStyle(i)=>super::piano_appearance::preview_style(i),
+            Action::Camera(piano)=>super::piano_appearance::cycle_camera(piano),
             Action::PianoBackground(i)=>{if let Some(e)=super::piano_appearance::backgrounds().get(i){super::piano_appearance::preview_background(&e.id)?;}},
             Action::PianoPage(i)=>self.piano_page=i,
             Action::Sound(id)=>{if self.sounds.action(id,settings)?{self.page=5;}},
@@ -317,8 +341,8 @@ impl Onboarding {
             Action::AudioInput=>super::background::choose_audio()?,
             Action::OutputInput=>super::background::use_output_audio()?,
             Action::Skip=>{match self.page{0=>{settings.save_background("plain")?;self.background="plain".into();self.page=1;},1=>{settings.restore_preview()?;settings.onboarding_theme("July")?;self.selection=Some("July".into());self.custom=None;self.page=2;self.workspace_step=0;},2=>self.advance_workspace(true)?,3=>{super::piano_appearance::restore();self.page=4;self.music=false;self.music_request=Some(false);},4=>{if self.sounds.advance(true,settings)?{self.page=5;}},_=>self.finish(None,settings)?,}},
-            Action::Next=>{match self.page{0=>{if !super::background::parameter_sliders(&self.background).is_empty(){super::background::save_parameters(&self.background)?;}settings.save_background(&self.background)?;self.page=1;},1=>{if let Some(step)=self.custom{if step<8{self.custom=Some(step+1);if step+1==1{self.picker.set(self.colors[self.color_target]);}else if step+1==2{self.picker.set(self.panels[self.panel_target].colors[self.gradient_color]);}else if step+1==6{self.picker.set(self.colors[3]);}self.sync_picker();return Ok(());}}self.save_theme(settings)?;self.page=2;self.workspace_step=0;},3=>{super::piano_appearance::save()?;self.page=4;self.music=false;self.music_request=Some(false);},4=>{if self.sounds.advance(false,settings)?{self.page=5;}},_=>self.advance_workspace(false)?,}},
-            Action::Back=>{if self.page==2&&self.workspace_step==1{self.origami=self.saved_origami;self.origami_request=Some(self.origami);}if self.page==2&&self.workspace_step==2{super::track_handles::restore();}if self.page==4{if self.sounds.back(settings){return Ok(());}self.sounds.cancel(settings);self.page=3;return Ok(());}if self.page==2&&self.workspace_step>0{self.workspace_step-=1;}else if self.page==1&&self.custom.is_some(){let step=self.custom.unwrap();self.custom=if step>0{Some(step-1)}else{None};}else if self.page>0{self.page-=1;if self.page==2{self.workspace_step=3;}}if self.custom==Some(1){self.picker.set(self.colors[self.color_target]);}else if self.custom==Some(6){self.picker.set(self.colors[3]);}self.workspace_time=0.;self.sync_picker();},
+            Action::Next=>{match self.page{0=>{if !super::background::parameter_sliders(&self.background).is_empty(){super::background::save_parameters(&self.background)?;}settings.save_background(&self.background)?;super::piano_appearance::save()?;self.page=1;},1=>{if let Some(step)=self.custom{if step<8{self.custom=Some(step+1);if step+1==1{self.picker.set(self.colors[self.color_target]);}else if step+1==2{self.picker.set(self.panels[self.panel_target].colors[self.gradient_color]);}else if step+1==6{self.picker.set(self.colors[3]);}self.sync_picker();return Ok(());}}self.save_theme(settings)?;self.page=2;self.workspace_step=0;},3=>{super::piano_appearance::save()?;self.page=4;self.music=false;self.music_request=Some(false);},4=>{if self.sounds.advance(false,settings)?{self.page=5;}},_=>self.advance_workspace(false)?,}},
+            Action::Back=>{if self.page==2&&self.workspace_step==1{self.origami=self.saved_origami;self.origami_request=Some(self.origami);}if self.page==2&&self.workspace_step==2{super::track_handles::restore();}if self.page==4{if self.sounds.back(settings){return Ok(());}self.sounds.cancel(settings);self.page=3;return Ok(());}if self.page==2&&self.workspace_step>0{self.workspace_step-=1;}else if self.page==1&&self.custom.is_some(){let step=self.custom.unwrap();self.custom=if step>0{Some(step-1)}else{None};}else if self.page>0{self.page-=1;if self.page==2{self.workspace_step=2;}}if self.custom==Some(1){self.picker.set(self.colors[self.color_target]);}else if self.custom==Some(6){self.picker.set(self.colors[3]);}self.workspace_time=0.;self.sync_picker();},
             Action::Preset(i)=>{self.selection=self.presets.get(i).cloned();if let Some(name)=&self.selection{super::cardinal_theme::select(&super::cardinal_theme::root(),name)?;}},
             Action::PresetPage=>{let n=self.presets.len().div_ceil(6).max(1);self.preset_page=(self.preset_page+1)%n;},
             Action::PresetPrevious=>self.preset_page=self.preset_page.saturating_sub(1),
@@ -357,9 +381,9 @@ impl Onboarding {
     fn keep_and_skip(&mut self,settings:&mut Settings)->Result<(),String>{
         // Commit the active step as well as preserving every completed step.
         if !self.intro&&!self.plugins_page{match self.page{
-            0=>{if !super::background::parameter_sliders(&self.background).is_empty(){super::background::save_parameters(&self.background)?;}settings.save_background(&self.background)?;},
+            0=>{if !super::background::parameter_sliders(&self.background).is_empty(){super::background::save_parameters(&self.background)?;}settings.save_background(&self.background)?;super::piano_appearance::save()?;},
             1=>self.save_theme(settings)?,
-            2=>{super::track_handles::save()?;super::panel_pages::save()?;self.restore_preferences=true;},
+            2=>{super::track_handles::save()?;self.restore_preferences=true;},
             3=>super::piano_appearance::save()?,
             4=>{self.sounds.advance(false,settings)?;settings.clear_sound_choices_preview();},
             _=>{},
@@ -369,7 +393,7 @@ impl Onboarding {
     fn skip_all(&mut self,settings:&mut Settings)->Result<(),String>{
         // Keep completed choices; discard only the active step's unsaved previews.
         settings.restore_preview()?;self.sounds.cancel(settings);
-        super::piano_appearance::restore();super::track_handles::restore();super::panel_pages::restore();
+        super::piano_appearance::restore();super::track_handles::restore();
         self.fit=self.saved_preferences[0];self.follow=self.saved_preferences[1];self.inputs=self.saved_preferences[2];
         self.origami=self.saved_origami;self.origami_request=Some(self.origami);self.restore_preferences=true;
         self.persist(true)?;self.dismiss_all();
@@ -498,8 +522,7 @@ impl Onboarding {
             (2,_)=>match self.workspace_step{
                 0=>("1. Fit Timeline","Keep clips visible between panels as you open and close them."),
                 1=>("2. Origami panels","Let panels share corners and adapt as you open and close them."),
-                2=>("3. Track handles","Thin handles follow track height. Squares stay fixed while you resize the track."),
-                _=>("4. Arrange your pages","Click a page to choose its panel. Wide editors stay on top or bottom."),
+                _=>("3. Track handles","Thin handles follow track height. Squares stay fixed while you resize the track."),
             },
             _=>("Learn by making something","Choose a hands-on lesson in your current project, or skip for now."),
         };
@@ -538,13 +561,13 @@ impl Onboarding {
                 _=>"Resize a track: the square stays the same size, and the timeline makes room for it.",
             };
             text(24.,298.,602.,caption,12.,[218,231,239]);
-            text(24.,380.,602.,&format!("Preference {} of 4 · choose, continue, or skip this setting",self.workspace_step+1),12.,[186,210,224]);
+            text(24.,380.,602.,&format!("Preference {} of 3 · choose, continue, or skip this setting",self.workspace_step+1),12.,[186,210,224]);
         }
         if self.page==5{text(24.,224.,602.,"Audio: import, move, mix and listen. MIDI: draw and edit notes.",14.,[219,224,230]);text(24.,262.,602.,"Every lesson step can be skipped. Your project stays yours.",14.,[219,224,230]);text(24.,300.,602.,"Open LEARN on right-panel page 2 to revisit setup and lessons.",13.,[186,197,209]);}
         if self.choosing_theme(){text(332.,494.,294.,&format!("Page {} of {}",self.preset_page+1,self.presets.len().div_ceil(6).max(1)),11.,[186,197,209]);}
         if self.page!=2{text(24.,if self.choosing_theme(){520.}else{380.},300.,"Komiku - Morning's chill / Cardinal",11.,[186,197,209]);}
         for (r,t,action) in self.buttons(view){
-            let selected=match action{Action::Preset(i)=>self.presets.get(i).is_some_and(|name|name==self.selection.as_deref().unwrap_or("July")),Action::WorkspaceChoice(value)=>value==self.workspace_choice(),_=>false};
+            let selected=match action{Action::Preset(i)=>self.presets.get(i).is_some_and(|name|name==self.selection.as_deref().unwrap_or(super::cardinal_theme::DEFAULT_THEME)),Action::WorkspaceChoice(value)=>value==self.workspace_choice(),_=>false};
             faces.push(json!({"rect":r,"color":if selected{[101,159,180]}else{[62,86,99]},"alpha":0.55,"radius":4.}));
             let mut label_rect=[r[0]+7.*s,r[1]+7.*s,r[2]-14.*s,r[3]];
             let card=matches!(action,Action::Preset(_));
@@ -639,8 +662,62 @@ mod new_world_onboarding_tests {
    guide.load();assert!(!guide.open,"Re-entering the DAW in this world must not restart setup");
   }
  }
+ #[test]
+ #[ignore="Run alone with an isolated WORMWOOD_SETTINGS_PATH (shared theme renderer)"]
+ fn onboarding_starts_with_july_once_and_respects_opt_out() {
+     let path = settings::preferences_path().unwrap();
+     assert!(path.starts_with(std::env::temp_dir()) && !path.exists());
+     let root = super::super::cardinal_theme::root();
+     let current = || super::super::cardinal_theme::label(&root);
+     let mut prefs = Settings::default();
+     prefs.load();
+     prefs.onboarding_theme("January").unwrap();
+     let mut old:Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+     old["onboarding_preferences"]=json!({"fit_timeline":false,"follow_playhead":true,"input_monitoring":true,"origami_mode":0});
+     std::fs::write(&path,serde_json::to_vec(&old).unwrap()).unwrap();
+     let saved = std::fs::read(&path).unwrap();
+     let mut guide = Onboarding::default();
+     assert!(guide.start_if_needed(&mut prefs));
+     assert_eq!(guide.saved_preferences,[true,false,false]);
+     assert_eq!(guide.origami_request,Some(2));
+     assert!(std::mem::take(&mut guide.reset_workspace));
+     guide.fit=false;
+     assert!(!guide.start_if_needed(&mut prefs));
+     assert!(!guide.fit && !guide.reset_workspace);
+     assert_eq!(current(), "July");
+     assert_eq!(std::fs::read(&path).unwrap(), saved);
+     guide.intro = false;
+     guide.page = 1;
+     let january = guide.presets.iter().position(|s| s == "January").unwrap();
+     guide.activate(Action::Preset(january), &mut prefs).unwrap();
+     assert!(!guide.start_if_needed(&mut prefs));
+     assert_eq!(current(), "January");
+     guide.activate(Action::Next, &mut prefs).unwrap();
+     guide.dismiss_all();
+     assert!(!guide.start_if_needed(&mut prefs));
+     assert_eq!(current(), "January");
+     write_opt_out(&path, true).unwrap();
+     let mut skipped = Onboarding::default();
+     assert!(!skipped.start_if_needed(&mut prefs));
+     assert_eq!(current(), "January");
+     assert!(!skipped.reset_workspace);
+     assert!(!skipped.fit);
+     super::super::panel_pages::preset(2);
+     super::super::panel_pages::onboarding_defaults();
+     let pages = super::super::panel_pages::config();
+     assert_eq!(pages.active,[0,1,6,8]);
+     assert_eq!(pages.hidden,[false;4]);
+     skipped.reopen(&mut prefs);
+     assert!(skipped.fit && skipped.reset_workspace);
+     assert_eq!(current(), "July");
+     assert!(skipped.dont_show_again);
+     write_opt_out(&path, false).unwrap();
+     prefs.onboarding_theme("January").unwrap();
+     assert!(Onboarding::default().start_if_needed(&mut prefs));
+     assert_eq!(current(), "July");
+ }
  #[test]fn manual_redo_remains_available_with_automatic_onboarding_disabled(){
   let mut guide=Onboarding::default();guide.loaded=true;guide.dont_show_again=true;
-  guide.reopen(true,false,false,2);assert!(guide.open&&guide.intro&&guide.dont_show_again);assert_eq!(guide.page,0);
+  guide.reopen(&mut Settings::default());assert!(guide.open&&guide.intro&&guide.dont_show_again);assert_eq!(guide.page,0);
  }
 }

@@ -2,7 +2,7 @@
 #[path="GameFrameTiming.rs"]
 mod frame_timing;
 use crate::host::Host;
-use crate::platform_profile::{CURRENT, Target};
+use crate::platform_profile::{CURRENT, Residency};
 use serde_json::{Value, json};
 
 // Anchor deadlines to a 120 Hz clock, so loop bookkeeping does not accumulate
@@ -149,7 +149,7 @@ pub(crate) fn save_world(host:&mut Host)->Result<Value,String>{
     if let Err(e)=&result{crate::worlds::save_notice(format!("World could not be saved: {e}"));}result
 }
 pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
-    if !matches!(CURRENT, Target::MacOS | Target::Windows | Target::Ios | Target::Web) {
+    if !CURRENT.interactive_shell() {
         return Err("interactive application is unavailable on this platform; use the standalone workstation".into());
     }
     let environment = input["procedure"] == "planet_surface";
@@ -158,15 +158,13 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
     if benchmark_request.is_some() && !environment { return Err("combined benchmark requires the real planet scene".into()); }
     let mut combined_workstation = Value::Null;
     let startup_computer = opens_theatre_workstation(environment, host.verify_session, host.close_after_frames().is_some(), benchmark_request.is_some());
-    #[cfg(target_os = "macos")]
-    let startup_computer = startup_computer && match &host.world {
-        Some(world) => super::environment_system::saved_at_computer(&world.world_dir)?
-            .unwrap_or(world.start_at_computer),
-        None => true,
-    };
-    #[cfg(target_os = "ios")]
-    let startup_computer = startup_computer
-        && super::environment_system::saved_at_computer(host.world_save_root())?.unwrap_or(false);
+    // The saved pose belongs to the world. Every desktop host must honor
+    // a player who walked away from the workstation before saving. A new
+    // Theatre world falls back to the authored spawn, just like a reload.
+    let startup_computer = startup_computer && if host.is_saved_world() {
+        let default = host.world.as_ref().is_some_and(|world| world.start_at_computer);
+        super::environment_system::saved_at_computer(host.world_save_root())?.unwrap_or(default)
+    } else { true };
     let mut environment_audio=environment && host.system_enabled("EnvironmentAudioSystem");
     let step = if environment {
         "PlanetNavigationSystem.Step"
@@ -202,13 +200,15 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
     let mut focus_reports=Vec::new();
     let execution = (|| -> Result<Value, String> {
         if environment && host.system_enabled("VegetationSystem") {load_vegetation(host)?;vegetation_loaded=true;}
-        if cfg!(target_os="macos") && environment && host.system_enabled("AudioWorkstationSystem")
-            && std::env::var("WORMWOOD_WORKSTATION_PREWARM").as_deref()!=Ok("0") {
+        // Prewarm and parking share one policy. Never infer a launch
+        // destination, document or enabled control from allocation timing.
+        if environment && host.system_enabled("AudioWorkstationSystem")
+            && CURRENT.residency(host.backend()) == Residency::Prewarm {
             host.invoke("AudioWorkstationSystem.Prewarm",Value::Null)?;
         }
         host.invoke("CueSystem.Begin", input.clone())?;
         if environment && host.system_enabled("PhoneSystem") {host.invoke("PhoneSystem.Configure",Value::Null)?;}
-        if environment_audio && !(cfg!(target_os="macos") && startup_computer) {
+        if environment_audio && !(CURRENT.devices().deferred_access() && startup_computer) {
             let start = host.invoke("EnvironmentAudioSystem.Begin", Value::Null);
             let (started, error) = super::audio_workstation_system::finish_optional_audio_start(
                 start,
@@ -602,7 +602,14 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
                 let update_started=std::time::Instant::now();
                 flight_state=host.invoke(step,json!({"entity":status["visual"]["entity"],"dt":dt,"capture":capture_frames.contains(&frames),"move":movement,"axis":axis,"mobile":window["flight"]["mobile"],"touch":touch,"tool_input":tool_input,"tools":tools,"water_edit":water_edit,"npc_talk":environment&&!phone_blocks_tools&&window["flight"]["npc_talk"]==true,"sit":environment&&window["flight"]["sit"]==true,"chair_interact":environment&&!phone_blocks_tools&&window["flight"]["phone"]["interact"]==true,"park_gate":environment&&window["flight"]["park_gate"]==true,"cheats":cheats,"diagnostic_route_frame":if game_replay.as_deref()==Some("area-soak"){json!(frames)}else{Value::Null},"time_override_minutes":menu_settings["time_override_minutes"],"cheat_keys":window["flight"]["cheat_keys"],"look":look,"reset":reset,"dig":environment&&!phone_blocks_tools&&(if host.verify_session{game_replay.is_none()&&frames==4}else{window["flight"]["dig"]==true}),"mode_request":window["flight"]["mode_request"],"boost":environment&&(host.verify_session||window["flight"]["boost"]==true),"aspect":window["aspect"]}))?;
                 frame_timing.update(update_started.elapsed().as_secs_f64()*1000.);
-                if environment && host.system_enabled("AudioWorkstationSystem") {
+                // Only the in-world texture is parked. Transport, recording,
+                // plugin processing and input capture continue independently.
+                if environment && host.system_enabled("AudioWorkstationSystem")
+                    && host.theatre.computer_position().is_none_or(|p|{
+                        let view=host.environment.view();
+                        let aspect=window["aspect"].as_f64().or_else(||view["aspect"].as_f64()).unwrap_or(0.);
+                        crate::workstation::computer_screen::monitor_in_view(view,p,aspect)
+                    }) {
                     host.invoke("AudioWorkstationSystem.Background",Value::Null)?;
                 }
                 if game_replay.as_deref()==Some("area-soak") && frames%60==0 {

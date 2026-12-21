@@ -1,6 +1,7 @@
 //! One application producer and one native callback consumer for real L/S/FF/R PCM.
 //! All allocation, project rendering and JSON stay on the producer side.
 use super::line_array::{Mixer, Routes};
+use crate::workstation::metronome::CountIn;
 use std::{
     cell::UnsafeCell,
     sync::{
@@ -84,6 +85,7 @@ struct Shared {
     preview_position:AtomicU64,
     preview_length:AtomicU64,
     pcm: Queue<Frame, CAP>,
+    count_requests:Queue<(u64,CountIn),16>,
     routes: Queue<Routes, 8>,
     microphone_routes: Queue<Routes, 8>,
     plate_routes: Queue<super::plate_room::RoutesPair, 8>,
@@ -139,6 +141,7 @@ pub(crate) struct Output {
     preview_generation:u64,preview_fade_left:u64,preview_fade_total:u64,
     generation: u64,
     pending: Option<Frame>,
+    count:Option<(u64,CountIn,u64)>,
     speed_current: Option<Frame>,
     speed_next: Option<Frame>,
     speed_phase: f64,
@@ -155,6 +158,7 @@ pub(crate) fn prepare(rate: u32) -> Result<(Producer, Output), String> {
     let shared = Arc::new(Shared {
         preview:Queue::new(PreviewFrame::default()),preview_active:AtomicBool::new(false),preview_fade:AtomicU64::new(0),preview_generation:AtomicU64::new(0),preview_position:AtomicU64::new(0),preview_length:AtomicU64::new(0),
         pcm: Queue::new(Frame::default()),
+        count_requests:Queue::new((0,CountIn::default())),
         routes: Queue::new(Routes::default()),
         microphone_routes: Queue::new(Routes::default()),
         plate_routes: Queue::new(super::plate_room::RoutesPair::default()),
@@ -203,6 +207,7 @@ pub(crate) fn prepare(rate: u32) -> Result<(Producer, Output), String> {
             preview_generation:0,preview_fade_left:0,preview_fade_total:0,
             generation: 1,
             pending: None,
+            count:None,
             speed_current: None, speed_next: None, speed_phase: 0.,
             playing: false,
             monitoring:false,recording:false,loop_range:None,
@@ -272,6 +277,13 @@ impl Producer {
         }
         self.shared.gain.store(gain.to_bits(), Ordering::Release);
         Ok(())
+    }
+    /// Tag a one-shot count with the exact seek that starts this take.
+    /// A later seek, pause or stop cancels it without resetting the device.
+    pub(crate) fn seek_with_count_in(&mut self,frame:u64,plan:CountIn)->Result<(),String>{
+        let generation=self.generation.checked_add(1).ok_or("transport generation exhausted")?;
+        if !self.shared.count_requests.push((generation,plan)){return Err("Too many pending metronome starts".into());}
+        self.seek(frame)
     }
     pub fn seek(&mut self, frame: u64) -> Result<(), String> {
         self.seek_inner(frame, false)
@@ -355,6 +367,26 @@ impl Producer {
         self.seek(frame)?;self.timeline_zero=frame;Ok(())
     }
     pub fn timeline_zero(&self)->u64{self.timeline_zero}
+    /// Edits can prepend time, and undo can take it back. Keep the same
+    /// musical position and loop, then invalidate PCM from the old clock.
+    pub(crate) fn align_document_zero(&mut self, zero: u64) -> Result<(), String> {
+        if zero == self.timeline_zero { return Ok(()); }
+        let end = u64::from(self.rate) * 86400;
+        if zero > end { return Err("timeline origin exceeds one day".into()); }
+        let old = self.timeline_zero;
+        let shift = |frame: u64| (frame + zero).saturating_sub(old).min(end);
+        let position = shift(self.position());
+        let (a, b) = self.loop_range.unwrap_or((old, old + 10 * u64::from(self.rate)));
+        let range = (shift(a), shift(b));
+        self.timeline_zero = zero;
+        if range.0 < range.1 {
+            self.loop_range = Some(range);
+        } else {
+            self.loop_enabled = false;
+            self.loop_range = None;
+        }
+        self.seek(position)
+    }
     pub fn next_frame(&self) -> u64 { self.next }
     /// Production preparation targets two observed native blocks. The legacy
     /// default remains for callers that do not own a device clock.
@@ -533,6 +565,13 @@ impl Output {
             self.plate_microphone_mixer.reset();
         }
         if generation != self.generation {
+            // A newer command may already be in the queue while the audio
+            // callback still sees an older generation. Leave it pending.
+            for _ in 0..16 {
+                if self.count.is_some_and(|(id,_,_)|id>=generation){break;}
+                self.count=self.shared.count_requests.pop().map(|(id,plan)|(id,plan,0));
+                if self.count.is_none(){break;}
+            }
             self.speed_current=None;self.speed_next=None;self.speed_phase=0.;
             for _ in 0..CAP {
                 let Some(frame) = self.pending.take().or_else(|| self.shared.pcm.pop()) else {
@@ -591,6 +630,9 @@ impl Output {
         self.speed_phase+=if self.recording||!frame.advance {1.}else{speed};
         Some(frame)
     }
+    pub fn counting_in(&self)->bool {
+        self.playing && self.recording && self.count.is_some_and(|(id,plan,at)|id==self.generation&&at<plan.frames)
+    }
     pub fn capture_generation(&self)->u64{self.generation}
     pub fn capture_recording(&self)->bool{self.recording}
     pub fn capture_sequence(&self)->u64{if self.shared.played_generation.load(Ordering::Acquire)==self.generation{self.shared.consumed_sequence.load(Ordering::Acquire)}else{self.shared.generation_sequence.load(Ordering::Acquire)}}
@@ -602,6 +644,13 @@ impl Output {
     fn output_frame(&mut self) -> [f32; 2] {
         self.microphone_sample=0.;
         self.capture_matrix=[0.; 4];
+        if self.counting_in() && let Some((_,plan,at))=&mut self.count {
+            // The device keeps running. No song samples, clip tails, capture
+            // buses or timeline frames are consumed until the count finishes.
+            let sample=plan.sample(*at as i64)*self.gain;
+            *at+=1;
+            return [sample;2];
+        }
         let step = 1. / (self.rate * 0.01);
         self.reflection_gain += (self.reflection_target-self.reflection_gain).clamp(-step,step);
         let mut preview=[0.;2];

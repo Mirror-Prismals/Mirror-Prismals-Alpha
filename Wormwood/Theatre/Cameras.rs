@@ -84,12 +84,22 @@ struct Page {
 }
 #[derive(Default)]
 pub(crate) struct State {
+    preferences: std::collections::BTreeMap<String,usize>,
     pages: std::collections::BTreeMap<String, Page>,
     cycle_down: bool,
     pub(crate) retained_key:Value,
     pub(crate) retained_view:Value,
 }
 impl State {
+    // A preference is an initial view. Reapplying it every frame would undo
+    // the user's live camera cycling and pan on that page.
+    pub fn prefer(&mut self,page:&str,index:usize) {
+        if !matches!(page,"timeline"|"piano_roll") || index>=CAMERA_IDS.len()
+            || self.preferences.get(page)==Some(&index){return;}
+        self.preferences.insert(page.into(),index);
+        self.pages.insert(page.into(),Page{camera:index,yaw:outdoor_site(index).map_or(90.,|s|s.yaw),pitch:-8.});
+    }
+
     pub fn update(
         &mut self,
         page: &str,
@@ -349,4 +359,18 @@ mod scenic_camera_tests {
  #[test] fn released_taps_cycle_all_thirteen(){let mut s=State::default();
   for index in 1..=13 {let v=s.update("timeline",[0.;3],[0.;3],&json!({"cycle":false,"cycle_pressed":true}),0.,false,1.6).unwrap();assert_eq!(v["index"],index%13);}
  }
+}
+
+#[test]
+fn piano_independent_camera_preserves_live_pan() {
+    let mut state=State::default();
+    state.prefer("timeline",0);
+    state.pages.get_mut("timeline").unwrap().yaw=17.;
+    state.prefer("piano_roll",3);
+    state.prefer("timeline",0);
+    assert_eq!(state.pages["timeline"].yaw,17.);
+    assert_eq!(state.pages["timeline"].camera,0);
+    assert_eq!(state.pages["piano_roll"].camera,3);
+    state.prefer("piano_roll",1);
+    assert_eq!(state.pages["piano_roll"].camera,1);
 }

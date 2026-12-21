@@ -362,6 +362,18 @@ mod tests {
         assert!(!s.visible("audio"));
         assert_eq!(s.status()["viewports"][0]["locked"], true);
     }
+    // Page switching is owned by the common tab bar. Hidden Properties
+    // panels intentionally reject all pointer and scroll input.
+    struct PropertiesPage([usize; 4]);
+    impl Drop for PropertiesPage {
+        fn drop(&mut self) { super::super::panel_pages::restore_active(self.0); }
+    }
+    fn show_properties(s: &mut State) -> PropertiesPage {
+        let saved=PropertiesPage(super::super::panel_pages::config().active);
+        super::super::panel_pages::activate(7);
+        s.properties=super::super::panel_pages::shown(7);
+        saved
+    }
     fn click(s: &mut State, action: Action) {
         let m = motion();
         let l = s.layout(view(), &m, Options::default()).unwrap();
@@ -391,7 +403,9 @@ mod tests {
     fn viewports_queued_clicks_drive_pages_checkboxes_and_selection() {
         let mut s = State::default();
         s.sync(&tracks());
-        click(&mut s, Action::Page(true));
+        let _page = show_properties(&mut s);
+        click(&mut s, Action::TakesPage(true));
+        click(&mut s, Action::TakesPage(false));
         click(&mut s, Action::Track("audio".into()));
         assert!(!s.visible("audio"));
         click(&mut s, Action::Add);
@@ -410,7 +424,7 @@ mod tests {
     #[test]
     fn viewports_cancelled_release_does_not_toggle() {
         let mut s = State::default();
-        s.properties = true;
+        let _page = show_properties(&mut s);
         s.sync(&tracks());
         let m = motion();
         let l = s.layout(view(), &m, Options::default()).unwrap();
@@ -451,7 +465,7 @@ mod tests {
     #[test]
     fn viewports_scroll_lists_independently_and_keep_packet_valid() {
         let mut s = State::default();
-        s.properties = true;
+        let _page = show_properties(&mut s);
         s.sync(
             &(0..200)
                 .map(|i| json!({"id":format!("t{i}"),"name":format!("Track {i}")}))
@@ -539,7 +553,7 @@ mod mix_preview_tests {
     use super::super::{arrangement::Arrangement,piano_roll::{Input,Rect}};
     #[test]
     fn mix_preview_viewports_default_hidden_preserve_choice_and_refuse_edits() {
-        let doc=json!({"revision":1,"tracks":[],"clips":[],"buses":[{"id":"mix-1","kind":"mix"}]});
+        let doc=json!({"revision":1,"tracks":[],"clips":[],"buses":[{"id":"matrix-L","kind":"matrix"}]});
         let mut a=Arrangement::default();a.sync(&doc).unwrap();
         let id=super::super::mix_preview::ID;
         assert!(!a.viewports.visible(id));assert_eq!(a.viewports.status()["tracks"][0]["id"],id);

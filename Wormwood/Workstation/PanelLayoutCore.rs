@@ -20,7 +20,7 @@ impl Viewport {
     /// Control dimensions follow the same height-based projection as the panels.
     /// Keep overview zoom separate from window sizing: it also drives navigation.
     pub(crate) fn ui_scale(self) -> f64 {
-        if cfg!(target_os="ios") {self.canvas_scale}
+        if super::TOUCH_LAYOUT {self.canvas_scale}
         else {self.canvas_scale * self.height / 720.}
     }
 }

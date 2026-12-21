@@ -20,16 +20,30 @@ fn run(h: &mut Host, hook: &str, v: Value) -> Value {
 fn command(p: V, f: bool, click: bool) -> Value {
     json!({"view":{"position":add(p,[0.,1.,0.]),"forward":[0.,-1.,0.],"up":[0.,0.,1.],"right":[1.,0.,0.]},"window":{"flight":{"focused":true,"phone":{"interact":f},"select":click,"workstation":{"editor":{"shift":true}}}}})
 }
+// Exercise the mod's authored cave content independently of installed mods.
+fn configure_cave_fixture(h:&mut Host)->Value{
+    run(h,"Configure",Value::Null);
+    let data:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
+    h.caves.configure_profile(&data).unwrap();
+    crafting_system::place_jars(&mut h.crafting,&data).unwrap();
+    run(h,"Status",Value::Null)
+}
+#[test]
+fn base_theatre_does_not_spawn_cave_jars(){
+    let mut h=host("base-no-jars");
+    run(&mut h,"Configure",Value::Null);
+    assert!(h.crafting.items.is_empty());
+}
 #[test]
 fn crafting_cave_jars_are_supported_and_models_render() {
     let mut h = host("jars");
-    let status = run(&mut h, "Configure", Value::Null);
+    let status = configure_cave_fixture(&mut h);
     assert!(
         !h.crafting.items.is_empty(),
         "must actually spawn cave jars: {status}"
     );
     let data: Value =
-        serde_json::from_slice(&std::fs::read(h.root().join("Procedures/caves.json")).unwrap())
+        serde_json::from_slice(&std::fs::read(h.root().join("Terrain/Fixtures/caves.json")).unwrap())
             .unwrap();
     let field = crate::terrain::underground::Field::parse(&data)
         .unwrap()
@@ -122,8 +136,7 @@ fn crafting_actual_recipe_requires_tree_counts_time_and_makes_individual_planks(
 #[test]
 fn crafting_f_opens_cave_jar_places_plan_and_close_cancels_job() {
     let mut h = host("f-input");
-    h.invoke("CaveSystem.Configure", Value::Null).unwrap();
-    run(&mut h, "Configure", Value::Null);
+    configure_cave_fixture(&mut h);
     let p = h.crafting.items[0].position;
     assert_eq!(run(&mut h, "Input", command(p, true, false))["held"], true);
     let id = h.crafting.held.unwrap();

@@ -37,10 +37,19 @@ impl Disk {
             self.file.as_mut().unwrap().flush()?;
             self.file.take();
             let previous = self.path.with_extension("previous.jsonl");
-            if previous.exists() {
-                std::fs::remove_file(&previous)?;
+            // A Windows log reader can deny rename/delete while still allowing
+            // writes. Keep both logs intact and continue in a process-local pair.
+            if let Err(e) = std::fs::rename(&self.path, previous) {
+                if !crate::platform_runtime::log_rotation_blocked(&e) {
+                    return Err(e);
+                }
+                let pid = crate::platform_runtime::process_id();
+                let spill = self.path.with_file_name(format!("execution-{pid}.jsonl"));
+                self.path = if spill == self.path {
+                    self.path.with_file_name(format!("execution-{pid}-alt.jsonl"))
+                } else { spill };
+                eprintln!("Diagnostic log rotation blocked, continuing at {}",self.path.display());
             }
-            std::fs::rename(&self.path, previous)?;
             self.file = Some(File::create(&self.path)?);
             self.bytes = 0;
         }
@@ -149,7 +158,7 @@ pub(crate) struct Writer {
 }
 impl Writer {
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        Self::with_mode(path, !cfg!(any(test,target_arch="wasm32")))
+        Self::with_mode(path, !cfg!(test) && !crate::platform_profile::CURRENT.browser_host())
     }
     fn with_mode(path: &Path, asynchronous: bool) -> io::Result<Self> {
         let disk = Disk::open(path)?;
@@ -209,6 +218,21 @@ impl Drop for Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_segment_rotates_over_existing_history() {
+        let path = std::env::temp_dir().join(format!("mirror-rotate-{}.jsonl",crate::platform_runtime::process_id()));
+        let previous = path.with_extension("previous.jsonl");
+        std::fs::write(&previous,b"old").unwrap();
+        std::fs::write(&path,b"current").unwrap();
+        let mut disk = Disk::open(&path).unwrap();
+        disk.bytes = SEGMENT;
+        disk.write(b"next").unwrap();
+        drop(disk);
+        assert_eq!(std::fs::read(&previous).unwrap(),b"current");
+        assert_eq!(std::fs::read(&path).unwrap(),b"next");
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(previous).unwrap();
+    }
     #[test]
     fn asynchronous_trace_preserves_order_complete_records_and_join() {
         let path =

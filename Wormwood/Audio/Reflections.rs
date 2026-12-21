@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 pub(crate) const MAX_TAPS: usize = 24;
 const MAX_PLANES: usize = 40;
+const ROOM_PLANES: usize = 10;
 const MAX_VISIBILITY_PATHS: usize = 96;
 const MAX_PATH_METRES: f64 = 512.;
 const END_EPSILON: f64 = 0.003;
@@ -37,7 +38,7 @@ impl Material {
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Patch { pub triangle: [V;3], pub material: Material }
-struct Plane { normal:V, offset:f64, patches:Vec<Patch>, center:V, radius:f64 }
+struct Plane { normal:V, offset:f64, patches:Vec<Patch>, center:V, radius:f64, area:f64 }
 impl Plane {
     fn signed(&self,p:V)->f64 { dot(self.normal,p)-self.offset }
     fn image(&self,p:V)->V { sub(p,mul(self.normal,2.*self.signed(p))) }
@@ -85,7 +86,13 @@ impl Prepared {
             let mut min=[f64::INFINITY;3];let mut max=[f64::NEG_INFINITY;3];
             for p in patches.iter().flat_map(|p|p.triangle){for i in 0..3{min[i]=min[i].min(p[i]);max[i]=max[i].max(p[i]);}}
             let center=mul(add(min,max),0.5);let radius=length(sub(max,center));
-            Plane{normal,offset,patches,center,radius}
+            // Use the actual patches. A pair of narrow rails on opposite
+            // sides of the room can have an enormous bounding sphere.
+            let area = patches.iter().map(|patch| {
+                let [a,b,c] = patch.triangle;
+                0.5 * length(cross(sub(b,a), sub(c,a)))
+            }).sum();
+            Plane{normal,offset,patches,center,radius,area}
         }).collect();
         Self{planes}
     }
@@ -96,7 +103,17 @@ impl Prepared {
             let score=p.near(source)+p.near(listener);
             (score<MAX_PATH_METRES).then_some((score,p))
         }).collect();
-        nearby.sort_by(|a,b|a.0.total_cmp(&b.0));nearby.truncate(MAX_PLANES);
+        nearby.sort_by(|a,b|a.0.total_cmp(&b.0));
+        if nearby.len() > MAX_PLANES {
+            // Stairs and trim can consume every nearby slot, excluding the
+            // ceiling and back wall needed to reach a shadowed listener.
+            // Reserve part of the same budget for large room surfaces.
+            // The soft distance term is only a search priority. Actual taps
+            // still require exact finite intersections and clear legs.
+            let priority = |(d, p): &(f64, &Plane)| p.area / (32. + d).powi(2);
+            nearby[MAX_PLANES - ROOM_PLANES..].sort_by(|a,b| priority(b).total_cmp(&priority(a)));
+            nearby.truncate(MAX_PLANES);
+        }
         let mut candidates=Vec::new();
         for (_,a) in &nearby {
             if a.signed(source)*a.signed(listener)<=1e-8{continue;}
@@ -125,32 +142,6 @@ impl Prepared {
         }
         accepted.sort_by(|a,b|a.delay_seconds.total_cmp(&b.delay_seconds));accepted
     }
-    /// Statistical late-decay estimate from bounded isotropic observations.
-    /// Unmapped hits are not assigned an invented material. Open/unmapped scenes
-    /// have no tail estimate. This is not a low-frequency room-mode simulation.
-    pub fn decay<G:Geometry+?Sized>(&self,geometry:&G,listener:V)->Option<[f32;3]> {
-        if self.planes.is_empty() || listener.iter().any(|v|!v.is_finite()){return None;}
-        let mut hits=0usize;let mut classified=0usize;let mut length_sum=0.;let mut energy=[0.;3];
-        for i in 0..32 {
-            let z=1.-2.*(i as f64+0.5)/32.;let r=(1.-z*z).sqrt();let phi=i as f64*2.399963229728653;
-            let direction=[r*phi.cos(),r*phi.sin(),z];
-            if let Some(hit)=geometry.trace(listener,direction,128.) {
-                hits+=1;
-                if let Some(material)=self.planes.iter().filter(|p|p.signed(hit.position).abs()<0.01).find_map(|p|p.material_at(hit.position)) {
-                    classified+=1;length_sum+=hit.distance;
-                    for k in 0..3{energy[k]+=material.reflectance()[k];}
-                }
-            }
-        }
-        if hits<24||classified<24{return None;}
-        // Isotropic mean wall distance estimates half a mean free path.
-        // Escape directions contribute zero survival, reducing decay at openings.
-        let mean_flight=2.*length_sum/classified as f64;
-        Some(std::array::from_fn(|k|{
-            let survival=(energy[k]/32.).clamp(0.001,0.995);
-            ((-6.*std::f64::consts::LN_10/survival.ln())*mean_flight/343.).clamp(0.08,5.) as f32
-        }))
-    }
 }
 struct Candidate {tap:Tap,first:V,second:Option<V>,strength:f64}
 impl Candidate {
@@ -166,7 +157,7 @@ fn clear_segment<G:Geometry+?Sized>(geometry:&G,a:V,b:V)->bool {
     let delta=sub(b,a);let distance=length(delta);
     if distance<END_EPSILON*2. {return false;}
     let direction=mul(delta,1./distance);
-    geometry.trace(add(a,mul(direction,END_EPSILON)),direction,distance-END_EPSILON*2.).is_none()
+    geometry.clear_ray(add(a,mul(direction,END_EPSILON)),direction,distance-END_EPSILON*2.)
 }
 pub(crate) fn solve<G:Geometry+?Sized>(geometry:&G,source:V,listener:V)->Vec<Tap>{Prepared::new(geometry).solve(geometry,source,listener)}
 
@@ -208,15 +199,6 @@ mod tests {
         assert!(soft[0].bands[2]<hard[0].bands[2]*0.4);
         assert!(soft[0].bands[0]>soft[0].bands[2]);
     }
-    #[test]fn enclosure_decay_uses_material_absorption(){
-        let hard=Snapshot::parse(&serde_json::json!({"revision":1,"origin":[0.,0.,0.],"triangles":[],"solids":[{"min":[-5.,-5.,-5.],"max":[5.,5.,5.]}]})).unwrap();
-        let prepared=Prepared::new(&hard);let hard_decay=prepared.decay(&hard,[0.;3]).unwrap();
-        assert!(hard_decay.iter().all(|t|t.is_finite()&&*t>0.));
-        let triangles:Vec<_>=hard.reflection_patches().into_iter().map(|p|p.triangle).collect();
-        let soft=scene(triangles.clone(),vec!["cloth";triangles.len()],serde_json::json!([]));
-        let soft_decay=Prepared::new(&soft).decay(&soft,[0.;3]).unwrap();
-        assert!(soft_decay[2]<hard_decay[2]);assert!(soft_decay[2]<soft_decay[0]);
-    }
     #[test]fn translated_scene_keeps_path_length_and_material(){
         let origin=[0.,6_371_000.,0.];
         let g=Snapshot::parse(&serde_json::json!({"revision":1,"origin":origin,"triangles":wall(0.),"triangle_materials":["cloth","cloth"],"solids":[]})).unwrap();
@@ -224,5 +206,4 @@ mod tests {
         assert_eq!(taps.len(),1);assert!((taps[0].delay_seconds-6./343.).abs()<1e-7);
         assert!(taps[0].bands[2]<taps[0].bands[0]);
     }
-    #[test]fn open_scene_has_no_late_tail(){let g=scene(wall(0.),vec!["stone";2],serde_json::json!([]));assert!(Prepared::new(&g).decay(&g,[2.,0.,0.]).is_none());}
 }

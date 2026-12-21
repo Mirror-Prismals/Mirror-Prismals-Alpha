@@ -88,6 +88,10 @@ fn amplitude(kind:i32)->f32 {
 fn facing(n:vec3<f32>,ray:vec3<f32>)->vec3<f32>{return select(n,-n,dot(n,-ray)<0.0);}
 @fragment fn fs_main(input:Varying)->@location(0) vec4<f32> {
     let uv_dx=dpdx(input.uv_flow.xy);let uv_dy=dpdy(input.uv_flow.xy);
+    // Evaluate quad derivatives before divergence, then skip ripple, refraction
+    // and lighting work for fragments already hidden by the opaque scene.
+    let opaque_depth=textureLoad(scene_depth,vec2<i32>(input.clip.xy),0);
+    if((input.clip.z-opaque_depth)*u.micro_phase.w>0.0){discard;}
     let ray=normalize(input.position-u.camera_time.xyz);var base=normalize(input.shading_normal);
     let slope=optical_gradient(input.uv_flow.xy,uv_dx,uv_dy,i32(round(input.class_flags.x))<5)*amplitude(i32(round(input.class_flags.x)));
     if(abs(dot(normalize(input.geometric_normal),normalize(u.up_ripple_count.xyz)))>0.05){
@@ -102,8 +106,6 @@ fn facing(n:vec3<f32>,ray:vec3<f32>)->vec3<f32>{return select(n,-n,dot(n,-ray)<0
     let absorption=exp(-depth*clamp(u.resolution_murkiness.z,0.0,1.0)*vec3<f32>(0.5,0.25,0.1));
     let resolution=max(u.resolution_murkiness.xy,vec2<f32>(1.0));
     let base_uv=clamp(input.clip.xy/resolution,vec2<f32>(0.001),vec2<f32>(0.999));
-    let opaque_depth=textureLoad(scene_depth,vec2<i32>(input.clip.xy),0);
-    if((input.clip.z-opaque_depth)*u.micro_phase.w>0.0){discard;}
     let flags=u32(max(0.0,round(input.class_flags.y)));let covered=(flags&1u)!=0u;
     var local:vec3<f32>;
     if(covered){local=textureSampleLevel(scene_color,scene_sampler,base_uv,0.0).rgb;}

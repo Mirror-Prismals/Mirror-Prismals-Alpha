@@ -66,6 +66,7 @@ struct Vst3Plugin {
     int nextTuningVoiceId = 1024;
     bool tuningMpeZoneActive = false;
     bool supportsNoteTuning = false;
+    Steinberg::Vst::ParamID channelModulation = Steinberg::Vst::kNoParamId;
     Steinberg::Vst::ParamID channelPitchBend = Steinberg::Vst::kNoParamId;
     bool supportsMpeMapping = false;
 NormalizedParameterMailbox pending;
@@ -124,6 +125,7 @@ struct Vst3Context {
     int blockSize = 2048;
     int64_t continuousSamples = 0;
     double processClockBpm = 120, processClockQuarterNotes = 0;
+    int processModulation = -1; // MIDI CC1 0..127, -1 when unchanged
     double processPitchBend = -1; // normalized channel-1 wheel, -1 skips unchanged zero state
     int processClockNumerator = 4, processClockDenominator = 4;
     bool browserCacheBuilt = false;

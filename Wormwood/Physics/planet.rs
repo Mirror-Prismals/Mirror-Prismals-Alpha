@@ -40,7 +40,7 @@ pub(crate) fn collision_numeric(host:&mut Host,position:D)->Result<crate::water:
     {let mut material=input.material;material.extend_from_slice(&input.architecture);host.planet.water_collision.capture_numeric_material(input.position,&input.frame,&Value::Null,material)}
 }
 pub(crate) fn collision_async(host:&mut Host,position:D)->Result<crate::water::types::Snapshot,String>{
-    if cfg!(target_arch="wasm32"){return collision_numeric(host,position);}
+    if crate::platform_profile::CURRENT.browser_host(){return collision_numeric(host,position);}
     let input=collision_input(host,position)?;
     if host.water_collision_preparation.is_none(){host.water_collision_preparation=Some(collision_worker::Worker::start()?);}
     host.water_collision_preparation.as_mut().unwrap().advance(input)

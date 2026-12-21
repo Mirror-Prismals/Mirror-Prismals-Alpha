@@ -25,6 +25,10 @@ pub const LOAD_DECK_B: u32 = 4;
 pub const EDITOR_SIZE: u32 = 5;
 pub const EDITOR_ATTACH: u32 = 6;
 pub const EDITOR_DETACH: u32 = 7;
+// Optional v1 control query from the UI thread. A little-endian u32 parameter
+// ID returns one little-endian normalized f64. The host can still enumerate
+// PARAMETERS on older modules. No new entry or layout change in Api.
+pub const READ_PARAMETER: u32 = 8;
 
 // Optional timeline mixer supplied by stock packages. All calls are serialized
 // on Mirror's control/preparation side. UI toggles run on its main thread.

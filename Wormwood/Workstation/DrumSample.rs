@@ -1,78 +1,108 @@
 //! Bounded WAV loading on the control thread. No audio callback filesystem work.
 use super::playback::Source;
-use std::{io::Read, path::Path};
+use std::{
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+};
 pub(super) fn read(path: &Path) -> Result<Source, String> {
-    read_limit(path,8_388_608)
+    read_limit(path, 8_388_608)
 }
-// Shared decoded-song/document ceiling: 256 MiB of f32 samples.
+// Resident-only PCM budget. Long songs use the disk-backed decoder.
 pub(crate) const MAX_TIMELINE_VALUES: usize = 67_108_864;
-pub(crate) fn read_timeline(path:&Path)->Result<Source,String>{read_limit(path,MAX_TIMELINE_VALUES*4+65_536)}
-fn read_limit(path:&Path,limit:usize)->Result<Source,String>{
-    let mut b = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|e| e.to_string())?
-        .take(limit as u64+1)
-        .read_to_end(&mut b)
-        .map_err(|e| e.to_string())?;
-    decode_limit(&b,limit)
+pub(crate) fn read_timeline(path: &Path) -> Result<Source, String> {
+    read_limit(path, usize::MAX)
 }
-fn decode(b: &[u8]) -> Result<Source, String> {decode_limit(b,8_388_608)}
-fn decode_limit(b:&[u8],limit:usize)->Result<Source,String>{
-    if b.len() > limit || b.len() < 12 || &b[..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+fn read_limit(path: &Path, limit: usize) -> Result<Source, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    decode_reader(file, limit)
+}
+#[cfg(test)]
+fn decode(b: &[u8]) -> Result<Source, String> {
+    decode_reader(std::io::Cursor::new(b), 8_388_608)
+}
+// Seek across metadata (including data-before-fmt files) and decode aligned
+// blocks. No temporary whole-file byte buffer for large imports.
+fn decode_reader(mut file: impl Read + Seek, limit: usize) -> Result<Source, String> {
+    let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+    let mut header = [0; 12];
+    file.rewind()
+        .and_then(|_| file.read_exact(&mut header))
+        .map_err(|e| e.to_string())?;
+    if len > limit as u64 || &header[..4] != b"RIFF" || &header[8..] != b"WAVE" {
         return Err("WAV file exceeds the selected loader budget or has an invalid header".into());
     }
-    let u16le = |p: usize| u16::from_le_bytes(b[p..p + 2].try_into().unwrap());
-    let u32le = |p: usize| u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
-    let declared = u32le(4);
-    let end = if declared == u32::MAX { b.len() } else { declared as usize + 8 };
-    if end > b.len() || end < 12 {
+    let declared = u32::from_le_bytes(header[4..8].try_into().unwrap());
+    let end = if declared == u32::MAX {
+        len
+    } else {
+        8 + declared as u64
+    };
+    if end > len || end < 12 {
         return Err("truncated WAV".into());
     }
     let (mut format, mut data) = (None, None);
-    let mut p = 12;
+    let mut p = 12u64;
     while p + 8 <= end {
-        let declared = u32le(p + 4);
+        let mut chunk = [0; 8];
+        file.seek(SeekFrom::Start(p))
+            .and_then(|_| file.read_exact(&mut chunk))
+            .map_err(|e| e.to_string())?;
+        let declared = u32::from_le_bytes(chunk[4..].try_into().unwrap());
         let start = p + 8;
-        let size = if &b[p..p + 4] == b"data" && declared == u32::MAX {
+        let size = if &chunk[..4] == b"data" && declared == u32::MAX {
             end - start
-        } else { declared as usize };
-        let finish = start
-            .checked_add(size)
-            .filter(|n| *n <= end)
-            .ok_or("truncated WAV chunk")?;
-        match &b[p..p + 4] {
+        } else {
+            declared as u64
+        };
+        if size > end - start {
+            return Err("truncated WAV chunk".into());
+        }
+        match &chunk[..4] {
             b"fmt " => {
                 if size < 16 {
                     return Err("short WAV format".into());
                 }
+                let mut b = [0; 16];
+                file.read_exact(&mut b).map_err(|e| e.to_string())?;
+                let u16le = |p: usize| u16::from_le_bytes(b[p..p + 2].try_into().unwrap());
                 format = Some((
-                    u16le(start),
-                    u16le(start + 2) as usize,
-                    u32le(start + 4),
-                    u16le(start + 12) as usize,
-                    u16le(start + 14) as usize,
+                    u16le(0),
+                    u16le(2) as usize,
+                    u32::from_le_bytes(b[4..8].try_into().unwrap()),
+                    u16le(12) as usize,
+                    u16le(14) as usize,
                 ));
             }
-            b"data" => data = Some(&b[start..finish]),
+            b"data" => data = Some((start, size)),
             _ => {}
         }
-        p = finish + size % 2;
+        p = start + size + size % 2;
     }
     let (encoding, channels, sample_rate, align, bits) = format.ok_or("WAV format missing")?;
-    let data = data.ok_or("WAV data missing")?;
+    let (start, size) = data.ok_or("WAV data missing")?;
     if !(1..=2).contains(&channels)
         || !(8000..=192000).contains(&sample_rate)
         || !matches!((encoding, bits), (1, 8 | 16 | 24 | 32) | (3, 32))
         || align != channels * (bits / 8)
-        || data.is_empty()
-        || data.len() % align != 0
+        || size == 0
+        || size % align as u64 != 0
+        || size / align as u64 > 86400 * sample_rate as u64
     {
-        return Err("WAV needs mono/stereo PCM8/16/24/32 or float32 at 8–192 kHz".into());
+        return Err(
+            "WAV needs mono/stereo PCM8/16/24/32 or float32 at 8–192 kHz within one day".into(),
+        );
     }
-    if data.len()/(bits/8)>MAX_TIMELINE_VALUES{return Err("decoded source memory capacity reached".into());}
-    let samples: Result<Vec<f32>, String> = data
-        .chunks_exact(bits / 8)
-        .map(|v| {
+    file.seek(SeekFrom::Start(start))
+        .map_err(|e| e.to_string())?;
+    let mut samples = super::pcm::Decoder::default();
+    let mut block = vec![0u8; 8192 * align];
+    let mut remaining = size;
+    while remaining > 0 {
+        let n = remaining.min(block.len() as u64) as usize;
+        file.read_exact(&mut block[..n])
+            .map_err(|e| e.to_string())?;
+        remaining -= n as u64;
+        for v in block[..n].chunks_exact(bits / 8) {
             let x = match (encoding, bits) {
                 (1, 8) => (v[0] as f32 - 128.) / 128.,
                 (1, 16) => i16::from_le_bytes(v.try_into().unwrap()) as f32 / 32768.,
@@ -84,16 +114,16 @@ fn decode_limit(b:&[u8],limit:usize)->Result<Source,String>{
                 _ => f32::from_le_bytes(v.try_into().unwrap()),
             };
             if x.is_finite() && x.abs() <= 64. {
-                Ok(x)
+                samples.push(x)?;
             } else {
-                Err("non-finite/out-of-range WAV sample".into())
+                return Err("non-finite/out-of-range WAV sample".into());
             }
-        })
-        .collect();
+        }
+    }
     Ok(Source {
         sample_rate,
         channels,
-        samples: samples?.into(),
+        samples: samples.finish()?,
     })
 }
 #[cfg(test)]

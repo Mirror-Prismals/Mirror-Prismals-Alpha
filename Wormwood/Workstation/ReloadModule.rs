@@ -3,6 +3,8 @@
 //! asks to use hot reloading. Ordinary changes use ./Build.command.
 #![allow(dead_code)]
 #[path="PanelMotion.rs"] mod panel_motion;
+// This isolated development harness exercises the desktop protocol.
+const TOUCH_LAYOUT: bool = false;
 #[path="PanelLayoutCore.rs"] mod panel_layout_core;
 #[path="ReloadProtocol.rs"] mod reload_protocol;
 

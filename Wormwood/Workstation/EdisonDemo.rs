@@ -169,7 +169,9 @@ impl Kit {
         if rows.len() < POSE + 64 || rows[12][0] != 13. {
             return Err("Edison inserts require the complete workstation frame".into());
         }
-        rows[232] = [POSE as f32, 0., 0., 0.];
+        // Both appearances share slot bounds, state flags and hit testing.
+        // Only the compositor chooses different pixels for a physical socket.
+        rows[232] = [POSE as f32, 0., 0., if presentation["edison_style"]=="2d" {1.} else {0.}];
         rows[POSE..POSE + 64].fill([0.; 4]);
         if presentation["hide_mixer"] == true {for instance in 4..10 {rows[192+2*instance][3]=0.;}}
         if presentation["navigation"] != true && presentation["enabled"] != true {
@@ -327,5 +329,42 @@ impl Kit {
             rows[POSE + 42][0] = (layout.depth + 0.001) as f32;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn edison_style_and_editor_changes_preserve_both_insert_poses() {
+        let kit = Kit::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let view = Viewport {width:1440.,height:900.,canvas_scale:1.};
+        let mut motion = crate::workstation::panel_motion::State::default();
+        motion.set_all_open(true);
+        motion.advance(1.);
+        let render = |style: &str, open: bool| {
+            let mut rows = vec![[0.;4];POSE+64];
+            rows[12][0] = 13.;
+            let presentation = json!({
+                "enabled":true,"selected":1,"edison_style":style,
+                "inserts":[{"id":1,"editor_open":open,"bypassed":true},{"id":2}],
+                "slots":[{"id":1,"rect":[400.,620.,112.,112.]},
+                         {"id":2,"rect":[640.,620.,112.,112.]}]
+            });
+            kit.append(&mut rows,view,&motion.snapshot(),Options::default(),&presentation).unwrap();
+            assert_eq!(rows[232][1],2.);
+            assert_eq!(rows[232][3],if style=="2d" {1.} else {0.});
+            assert_eq!(rows[POSE+1][2],6.);
+            assert_eq!(rows[POSE+1][3] as usize, if open {PLUG_BASE} else {BASE});
+            assert_eq!(rows[POSE+3][3] as usize, BASE);
+            [rows[POSE],rows[POSE+2],rows[POSE+44],rows[POSE+45]]
+        };
+        let reference = render("3d",false);
+        assert!(reference[0][3]>0. && reference[1][0]>reference[0][0]);
+        for (style,open) in [("2d",false),("2d",true),("3d",true)] {
+            assert_eq!(render(style,open),reference);
+        }
     }
 }

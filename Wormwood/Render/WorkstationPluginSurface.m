@@ -94,6 +94,7 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){return WWBakedKeyboar
 @property(nonatomic,strong) NSFont *font;
 @property(nonatomic,strong) NSFont *iconFont;
 @property(nonatomic,strong) NSCache *previewImages;
+@property(nonatomic,strong) NSDictionary<NSString *,NSImage *> *pianoKeys;
 @property(nonatomic,strong) NSString *assetRoot;
 @end
 @implementation MirrorPluginSurface
@@ -143,7 +144,7 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){return WWBakedKeyboar
   NSPoint tip=NSMakePoint(pivot.x+.94*76.*cos(angle)*scale,pivot.y-.94*69.55*sin(angle)*scale);
   [self lineFrom:pivot to:tip width:1.5*scale color:[NSColor colorWithSRGBRed:156./255. green:22./255. blue:18./255. alpha:1.]];
   [[NSColor darkGrayColor]setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pivot.x-2.6*scale,pivot.y-2.6*scale,5.2*scale,5.2*scale)]fill];
-  [self label:g[@"reading"] rect:NSMakeRect(r.origin.x,NSMaxY(r)-23*c,r.size.width,20*c) size:11*c centered:YES color:glyph];
+  // VU, LUFS, true peak, and clip reset use the shared workstation labels.
  }else if([g[@"sidechain"]boolValue]){
   for(NSDictionary *control in g[@"controls"]){
    NSRect box=WWPluginRect(control[@"rect"]);
@@ -341,10 +342,27 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){return WWBakedKeyboar
   }
   for(NSDictionary *graph in g[@"graphs"])[self stock:graph];
   for(NSDictionary *preview in g[@"preview_images"]){
-   NSString *key=preview[@"png"];if(![key isKindOfClass:NSString.class])continue;
-   if(!self.previewImages){self.previewImages=[NSCache new];self.previewImages.totalCostLimit=32*1024*1024;}
-   NSImage *image=preview[@"liquid_color"]?ww_workstation_liquid_image(self.assetRoot,preview[@"liquid_color"]):[self.previewImages objectForKey:key];
-   if(!image){NSData *data=[[NSData alloc]initWithBase64EncodedString:key options:0];image=[[NSImage alloc]initWithData:data];if(image)[self.previewImages setObject:image forKey:key cost:data.length];}
+   NSImage *image=nil;
+   if([preview[@"keyboard_key"] isKindOfClass:NSString.class]){
+    // Load both states once when the piano opens. Payloads can select
+    // only these four dictionary entries and never supply a file path.
+    if(!self.pianoKeys){
+     NSString *root=[self.assetRoot stringByAppendingPathComponent:@"Art/AudioWorkstation/KeyboardPopout"];
+     NSMutableDictionary *keys=[NSMutableDictionary dictionary];
+     for(NSString *name in @[@"white",@"white_down",@"black",@"black_down"]){
+      NSString *path=[root stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"png"]];
+      NSImage *art=[[NSImage alloc] initWithContentsOfFile:path];
+      if(art)keys[name]=art;
+     }
+     self.pianoKeys=[keys copy];
+    }
+    image=self.pianoKeys[preview[@"keyboard_key"]];
+   }else{
+    NSString *key=preview[@"png"];if(![key isKindOfClass:NSString.class])continue;
+    if(!self.previewImages){self.previewImages=[NSCache new];self.previewImages.totalCostLimit=32*1024*1024;}
+    image=preview[@"liquid_color"]?ww_workstation_liquid_image(self.assetRoot,preview[@"liquid_color"]):[self.previewImages objectForKey:key];
+    if(!image){NSData *data=[[NSData alloc]initWithBase64EncodedString:key options:0];image=[[NSImage alloc]initWithData:data];if(image)[self.previewImages setObject:image forKey:key cost:data.length];}
+   }
    if(!image)continue;NSRect box=WWPluginRect(preview[@"rect"]);NSSize size=image.size;
    if(size.width<=0||size.height<=0)continue;double scale=fmin(box.size.width/size.width,box.size.height/size.height);
    NSRect target=NSMakeRect(NSMidX(box)-size.width*scale*.5,NSMidY(box)-size.height*scale*.5,size.width*scale,size.height*scale);

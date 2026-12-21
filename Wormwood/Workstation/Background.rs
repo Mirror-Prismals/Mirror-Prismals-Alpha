@@ -144,7 +144,7 @@ pub(crate) fn parameters()->[f32;3]{std::array::from_fn(|i|f32::from_bits(PARAME
 fn load_parameters(id:&str){set_parameters(parameters_for(id));}
 pub(crate) fn set_parameters(values:[f32;3]){for(i,v)in values.into_iter().enumerate(){if v.is_finite(){PARAMETERS[i].store(v.clamp(0.,1.).to_bits(),Ordering::Relaxed);}}}
 pub(crate) fn save_parameters(id:&str)->Result<(),String>{
- let values=parameters();let dir=directory()?;let ids=if is_pinwheel(id){vec!["pinwheel","pinwheel-classic"]}else{vec![id]};
+ let values=parameters();let dir=directory()?;std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;let ids=if is_pinwheel(id){vec!["pinwheel","pinwheel-classic"]}else{vec![id]};
  for id in ids{if !valid_id(id){return Err("Invalid background id".into());}let path=dir.join(format!("{id}.params.json"));let temp=path.with_extension("json.tmp");std::fs::write(&temp,serde_json::to_vec(&values).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(temp,path).map_err(|e|e.to_string())?;}Ok(())
 }
 pub(crate) fn is_pinwheel(id:&str)->bool{matches!(id,"pinwheel"|"pinwheel-classic")}

@@ -110,6 +110,12 @@ if env::var("CARGO_CFG_TARGET_OS").as_deref()==Ok("macos") {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }
+    // A Windows x64 build can use the same MinGW toolchain prefix as
+    // BuildSupport/Windows/build_vst2_worker.py from a non-Windows host.
+    // Keep host tools (libclang, Python, shader compiler) separate from
+    // target tools and headers (MinGW, windres, ChucK and stock inserts).
+    let cross_windows = env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu")
+        && !env::var("HOST").unwrap().contains("-windows-");
     let prefix = env::var("WORMWOOD_NATIVE_PREFIX").unwrap_or_else(|_| "/opt/homebrew".into());
     println!("cargo:rerun-if-env-changed=WORMWOOD_NATIVE_PREFIX");
     println!("cargo:rerun-if-env-changed=LIBCLANG_PATH");
@@ -126,6 +132,8 @@ if env::var("CARGO_CFG_TARGET_OS").as_deref()==Ok("macos") {
         println!("cargo:rerun-if-changed={plants}");
         let mut code = format!("{}\n{}\n{}", std::fs::read_to_string(source).unwrap(), std::fs::read_to_string(helper).unwrap(), std::fs::read_to_string(plants).unwrap());
         if name == "wgpu" {
+            println!("cargo:rerun-if-changed=Render/MonitorTransfer.rs");
+            code.push_str(&std::fs::read_to_string("Render/MonitorTransfer.rs").unwrap());
             println!("cargo:rerun-if-changed=Render/DesktopOverlay.rs");
             code.push_str(&std::fs::read_to_string("Render/DesktopOverlay.rs").unwrap());
         }
@@ -151,7 +159,17 @@ if env::var("CARGO_CFG_TARGET_OS").as_deref()==Ok("macos") {
         };
         println!("cargo:rerun-if-changed={}", input.display());
         let mut builder = bindgen::Builder::default().header(input.to_str().unwrap());
-        if cfg!(target_os = "macos") {
+        if cross_windows {
+            let gcc = Command::new("x86_64-w64-mingw32-gcc").arg("-print-sysroot")
+                .output().expect("MinGW cross compiler required");
+            assert!(gcc.status.success(), "cannot locate MinGW headers");
+            let root = String::from_utf8(gcc.stdout).unwrap();
+            builder = builder.clang_arg("--target=x86_64-w64-mingw32");
+            if !root.trim().is_empty() {
+                builder = builder.clang_arg(format!("--sysroot={}",root.trim()))
+                    .clang_arg(format!("-isystem{}/x86_64-w64-mingw32/include",root.trim()));
+            }
+        } else if cfg!(target_os = "macos") {
             let sdk = Command::new("xcrun")
                 .args([
                     "--sdk",
@@ -234,6 +252,7 @@ if env::var("CARGO_CFG_TARGET_OS").as_deref()==Ok("macos") {
     // No network access, package installation or external audio service is involved.
     if matches!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("macos" | "ios" | "linux" | "windows")) {
         println!("cargo:rerun-if-changed=Audio/native");
+        println!("cargo:rerun-if-changed=Audio/Plugins/native");
         let native = out.join("chuck-native");
         let mut configure = Command::new("cmake");
         let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
@@ -241,7 +260,21 @@ if env::var("CARGO_CFG_TARGET_OS").as_deref()==Ok("macos") {
         configure.args(["-S", "Audio/native", "-B"]).arg(&native)
             .args(["-G", generator, "-DCMAKE_BUILD_TYPE=Release"]);
         if windows {
-            configure.args(["-DCMAKE_C_COMPILER=gcc", "-DCMAKE_CXX_COMPILER=g++"]);
+            println!("cargo:rerun-if-changed=Art/AppIcon/Windows");
+            println!("cargo:rerun-if-changed=BuildSupport/Windows/app_icon.py");
+            let mut icon = Command::new(if cross_windows { "python3" } else { "python" });
+            icon.arg("BuildSupport/Windows/app_icon.py").arg(&out);
+            if cross_windows { icon.arg("x86_64-w64-mingw32-windres"); }
+            let icon = icon.status().expect("Windows icon build requires Python and windres");
+            assert!(icon.success(), "Could not build the Mirror app icon");
+            println!("cargo:rustc-link-arg-bin=wormwood={}", out.join("MirrorIcon.o").display());
+            if cross_windows {
+                configure.args(["-DCMAKE_SYSTEM_NAME=Windows", "-DCMAKE_SYSTEM_PROCESSOR=x86_64",
+                    "-DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc", "-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++",
+                    "-DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres"]);
+            } else {
+                configure.args(["-DCMAKE_C_COMPILER=gcc", "-DCMAKE_CXX_COMPILER=g++"]);
+            }
         }
         if matches!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("macos" | "ios")) {
             let arch = if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") { "arm64" } else { "x86_64" };

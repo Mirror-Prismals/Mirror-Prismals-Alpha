@@ -1,5 +1,5 @@
-//! Cardinal's listener-driven Fibonacci batches and transmission estimator.
-use super::geometry::Geometry;
+//! Listener-driven Fibonacci batches with shared material transmission.
+use super::geometry::{Connection, Geometry};
 use super::*;
 use std::collections::BTreeMap;
 pub(crate) const RAYS: usize = 20;
@@ -31,7 +31,7 @@ pub(crate) struct Response {
     pub echo_gain: f64,
     pub escape: f64,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Listener {
     pub position: V,
     pub forward: V,
@@ -39,15 +39,116 @@ pub(crate) struct Listener {
 }
 #[derive(Default, Clone)]
 struct Accum {
-    green: usize,
     checks: usize,
-    visible_wall: f64,
-    visible_checks: usize,
-    hidden_wall: f64,
-    hidden_checks: usize,
+    clear_probes: usize,
+    pressure: V,
+    initial: V,
     direction: V,
     directions: usize,
 }
+
+impl Accum {
+    fn observe(&mut self, bands: V) {
+        self.checks += 1;
+        self.pressure = add(self.pressure, bands);
+    }
+
+    // Average actual connections, not wall lengths. An open connection
+    // survives even when the other rays cross metres of masonry. Escape
+    // into sky informs room statistics but says nothing about a source.
+    fn sample_probe(&mut self, g: &impl Geometry, point: V, source: V) {
+        if g.clear_connection(point,source) { self.clear_probes += 1; }
+    }
+
+    fn transmission(&self, probes: usize) -> V {
+        let probe = ratio(self.clear_probes as f64, probes);
+        self.pressure.map(|sum| (probe + (1. - probe) * ratio(sum, self.checks)).clamp(0.,1.))
+    }
+}
+
+/// Visibility samples in real openings help a sparse ray set find them
+/// even when they subtend less than the angle between two listener rays.
+/// Store the shortest clear distance from the listener to each sample.
+/// No source receives credit until its final connection is also clear.
+fn reachable_openings(g: &impl Geometry, listener: V) -> Vec<(V, f64)> {
+    let points = g.openings();
+    let mut reached = Vec::with_capacity(points.len());
+    for &p in points {
+        if g.clear_connection(listener,p) {
+            reached.push((p, length(sub(p,listener))));
+        }
+    }
+    // A pair of successive openings can lead around a corner. Only use
+    // points reached directly for the first leg to keep this work bounded.
+    let direct = reached.len();
+    for &p in points {
+        if reached[..direct].iter().any(|(q,_)| *q == p) { continue; }
+        let best = reached[..direct].iter().filter_map(|&(q,dist)| {
+            g.clear_connection(q,p).then(|| dist + length(sub(p,q)))
+        }).min_by(f64::total_cmp);
+        if let Some(dist) = best { reached.push((p,dist)); }
+    }
+    reached
+}
+
+fn initial_connection(g: &impl Geometry, listener: V, source: V, openings: &[(V,f64)]) -> Connection {
+    let mut result = g.connection(listener,source);
+    if result.obstruction.is_some() {
+        let direct = length(sub(source,listener)).max(4.);
+        // Spend one of the repeated centre samples per verified opening.
+        // Account for the excess path length relative to cabinet falloff.
+        let mut contribution = 0.;
+        for &(point, travel) in openings {
+            if g.clear_connection(point,source) {
+                contribution += direct / (travel + length(sub(source,point))).max(4.);
+            }
+        }
+        let fraction = (contribution / RAYS as f64).min(1.);
+        result.bands = result.bands.map(|wall| wall + fraction * (1. - wall));
+    }
+    result
+}
+
+fn probes(listener: Listener) -> [V; 6] {
+    let right = unit(cross(listener.forward, listener.up));
+    let up = unit(cross(right, listener.forward));
+    [right, mul(right, -1.), listener.forward, mul(listener.forward, -1.), up, mul(up, -1.)]
+        .map(|axis| add(listener.position, mul(axis, 0.4)))
+}
+
+/// Cabinet identity is independent of ChucK channel numbers and source IDs.
+/// A blocked centre ray terminates the diagnostic ribbon only. Never use it
+/// to gate the estimated level when rendering a cabinet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CabinetResponse {
+    pub id: u64,
+    pub source: V,
+    pub obstruction: Option<V>,
+    pub pre_falloff: [f32;3],
+}
+impl CabinetResponse {
+    pub fn matches(&self, c: &line_array::Cabinet) -> bool {
+        self.id == c.id && self.source == c.position
+    }
+}
+
+struct CabinetProbe {
+    response: CabinetResponse,
+    accum: Accum,
+}
+
+impl CabinetProbe {
+    fn new(g: &impl Geometry, listener: Listener, c: &line_array::Cabinet, openings: &[(V,f64)]) -> Self {
+        let path = initial_connection(g,listener.position,c.position,openings);
+        Self {
+            response: CabinetResponse {
+                id: c.id, source: c.position, obstruction: path.obstruction, pre_falloff: [0.;3],
+            },
+            accum: Accum { initial: path.bands, ..Default::default() },
+        }
+    }
+}
+
 struct Ray {
     position: V,
     direction: V,
@@ -65,6 +166,9 @@ struct Batch {
     sources: Vec<Source>,
     rays: Vec<Ray>,
     accum: Vec<Accum>,
+    rig: Vec<CabinetProbe>,
+    probes: [V; 6],
+    probes_done: usize,
     next: usize,
     finished: usize,
     published: usize,
@@ -84,6 +188,9 @@ struct VisibilityCache {
 struct VisibleGeometry<'a,G> { geometry:&'a G, cache:std::cell::RefCell<VisibilityCache> }
 impl<G:Geometry> Geometry for VisibleGeometry<'_,G> {
     fn revision(&self)->u64 {self.geometry.revision()}
+    fn connection(&self,a:V,b:V)->Connection {self.geometry.connection(a,b)}
+    fn openings(&self)->&[V] {self.geometry.openings()}
+    fn clear_connection(&self,a:V,b:V)->bool {self.geometry.clear_connection(a,b)}
     fn trace(&self,o:V,d:V,n:f64)->Option<super::geometry::Hit> {self.geometry.trace(o,d,n)}
     fn wall_distance(&self,a:V,b:V,n:f64)->f64 {self.geometry.wall_distance(a,b,n)}
     fn visible(&self,a:V,b:V,n:f64)->bool {
@@ -102,6 +209,8 @@ pub(crate) struct State {
     batch: Option<Batch>,
     last_complete: Option<f64>,
     pub responses: BTreeMap<u64, Response>,
+    pub rig: Vec<CabinetResponse>,
+    settled_rig: Option<(u64, Listener)>,
     pub version: u64,
     pub escape: Option<f64>,
     pub debug: Vec<Segment>,
@@ -116,7 +225,8 @@ fn fibonacci(i: usize) -> V {
     [r * phi.cos(), r * phi.sin(), z]
 }
 impl Batch {
-    fn new(listener: Listener, sources: &[Source], revision: u64) -> Self {
+    fn new(listener: Listener, sources: &[Source], g: &impl Geometry, cabinets: &[line_array::Cabinet]) -> Self {
+        let openings = reachable_openings(g, listener.position);
         Self {
             listener,
             sources: sources.to_vec(),
@@ -134,7 +244,10 @@ impl Batch {
                     last: vec![None; sources.len()],
                 })
                 .collect(),
-            accum: vec![Accum::default(); sources.len()],
+            accum: sources.iter().map(|s| Accum {
+                initial: initial_connection(g,listener.position,s.position,&openings).bands,
+                ..Default::default()
+            }).collect(),
             next: 0,
             finished: 0,
             published: 0,
@@ -142,7 +255,10 @@ impl Batch {
             blue_sum: 0.,
             blue_count: 0,
             blue_max: 0.,
-            revision,
+            revision: g.revision(),
+            probes: probes(listener),
+            probes_done: 0,
+            rig: cabinets.iter().map(|c| CabinetProbe::new(g, listener, c, &openings)).collect(),
         }
     }
     fn finish(&mut self, i: usize) {
@@ -182,11 +298,22 @@ impl Batch {
             }
             let ray = &mut self.rays[i];
             if !ray.initialized {
-                for (s, source) in self.sources.iter().enumerate() {
-                    self.accum[s].checks += 1;
-                    if g.visible(ray.position, source.position, 64.) {
-                        self.accum[s].green += 1;
+                for a in &mut self.accum { a.observe(a.initial); }
+                for c in &mut self.rig { c.accum.observe(c.accum.initial); }
+                // Sample one offset per ray. A probe on the other side of
+                // a thin wall cannot make that surface disappear.
+                if self.probes_done < self.probes.len() {
+                    let point = &mut self.probes[self.probes_done];
+                    if !g.clear_connection(self.listener.position,*point) {
+                        *point = self.listener.position;
                     }
+                    for (a, source) in self.accum.iter_mut().zip(&self.sources) {
+                        a.sample_probe(g,*point,source.position);
+                    }
+                    for c in &mut self.rig {
+                        c.accum.sample_probe(g,*point,c.response.source);
+                    }
+                    self.probes_done += 1;
                 }
                 ray.initialized = true;
             }
@@ -212,50 +339,37 @@ impl Batch {
                 ray.blue_count += 1;
                 ray.blue_max = ray.blue_max.max(n);
             }
+            // Start on the incident side of the hit. Starting on the
+            // mathematical surface lets a zero-thickness face see through
+            // itself when the source is behind it.
+            let normal = if dot(ray.direction,hit.normal) > 0. {
+                mul(hit.normal,-1.)
+            } else { hit.normal };
+            let point = add(hit.position, mul(normal, 0.0001));
             for (s, source) in self.sources.iter().enumerate() {
-                let visible = g.visible(hit.position, source.position, 64.);
-                let a = &mut self.accum[s];
-                a.checks += 1;
-                let wall = g.wall_distance(hit.position, source.position, 64.);
-                if visible {
-                    a.green += 1;
-                    a.visible_wall += wall;
-                    a.visible_checks += 1;
-                    if blue {
-                        ray.last[s] = Some(blue_dir)
-                    }
-                    if debug.len() < 16384 {
-                        debug.push(Segment {
-                            from: source.position,
-                            to: hit.position,
-                            source: Some(source.id),
-                            kind: "visible",
-                        });
-                    }
-                } else {
-                    a.hidden_wall += wall;
-                    a.hidden_checks += 1;
-                    if debug.len() < 16384 {
-                        let delta = sub(hit.position, source.position);
-                        let distance = length(delta);
-                        if let Some(first) =
-                            g.trace(source.position, unit(delta), distance.min(64.))
-                        {
-                            debug.push(Segment {
-                                from: source.position,
-                                to: first.position,
-                                source: Some(source.id),
-                                kind: "blocked",
-                            });
-                        }
-                    }
+                let path = g.connection(point,source.position);
+                self.accum[s].observe(path.bands);
+                if path.obstruction.is_none() && blue { ray.last[s] = Some(blue_dir); }
+                if debug.len() < 16384 {
+                    debug.push(Segment {
+                        from: hit.position,
+                        to: path.obstruction.unwrap_or(source.position),
+                        source: Some(source.id),
+                        kind: if path.obstruction.is_none() { "visible" } else { "blocked" },
+                    });
                 }
+            }
+            // Full direct coverage gives the indirect term zero weight.
+            for cabinet in &mut self.rig {
+                if cabinet.accum.clear_probes == self.probes.len() { continue; }
+                let path = g.connection(point, cabinet.response.source);
+                cabinet.accum.observe(path.bands);
             }
             ray.direction = unit(sub(
                 ray.direction,
                 mul(hit.normal, 2. * dot(ray.direction, hit.normal)),
             ));
-            ray.position = add(hit.position, mul(hit.normal, 0.02));
+            ray.position = point;
             ray.bounce += 1;
             work += 1;
         }
@@ -276,7 +390,6 @@ impl Batch {
             0.
         };
         let right = unit(cross(listener.forward, listener.up));
-        let up = unit(cross(right, listener.forward));
         self.sources
             .iter()
             .enumerate()
@@ -287,27 +400,10 @@ impl Batch {
                     .iter()
                     .filter(|offset| g.visible(add(p, mul(right, **offset)), source.position, 64.))
                     .count();
-                let probe = [
-                    right,
-                    mul(right, -1.),
-                    listener.forward,
-                    mul(listener.forward, -1.),
-                    up,
-                    mul(up, -1.),
-                ]
-                .iter()
-                .filter(|axis| g.visible(add(p, mul(**axis, 0.4)), source.position, 64.))
-                .count() as f64
-                    / 6.;
-                let green = ratio(a.green as f64, a.checks);
-                let open = green * (-0.05 * ratio(a.visible_wall, a.visible_checks)).exp();
-                let leak =
-                    (1. - green) * 0.5 * (-0.05 * ratio(a.hidden_wall, a.hidden_checks)).exp();
-                let transmission = (probe + (1. - probe) * (open + leak)).clamp(0., 1.);
-                let mut gain = transmission;
-                if probe == 0. {
-                    gain = gain.max((escape * 0.3).clamp(0., 0.3));
-                }
+                // The ambient VM takes one broadband gain. The cabinet
+                // mixer has three real bands and consumes all three.
+                let gain = a.transmission(self.probes_done)[1];
+                let occluded = gain < 0.2;
                 let average = if a.directions > 0 {
                     mul(a.direction, 1. / a.directions as f64)
                 } else {
@@ -353,7 +449,7 @@ impl Batch {
                         source: source.position,
                         gain,
                         pre_falloff: gain,
-                        occluded: transmission < 0.2,
+                        occluded,
                         direction,
                         pan: 0.,
                         hf_alpha: 0.,
@@ -387,17 +483,26 @@ impl State {
         &mut self, g: &G, listener: Listener, sources: &[Source],
         now: f64, metres_per_unit: f64, work_limit: usize,
     ) -> Result<(), String> {
+        self.advance_with_cabinets(g, listener, sources, &[], now, metres_per_unit, work_limit)
+    }
+
+    pub fn advance_with_cabinets<G: Geometry>(
+        &mut self, g: &G, listener: Listener, sources: &[Source], cabinets: &[line_array::Cabinet],
+        now: f64, metres_per_unit: f64, work_limit: usize,
+    ) -> Result<(), String> {
         let mut cache=std::mem::take(&mut self.visibility);
         if cache.revision!=Some(g.revision()) {
             cache.entries.clear(); cache.revision=Some(g.revision());
         }
         let geometry=VisibleGeometry {geometry:g,cache:std::cell::RefCell::new(cache)};
-        let result=self.advance_cached(&geometry,listener,sources,now,metres_per_unit,work_limit);
+        let result=self.advance_cached(&geometry,listener,sources,cabinets,now,metres_per_unit,work_limit);
         self.visibility=geometry.cache.into_inner();
         result
     }
-    fn advance_cached<G:Geometry>(&mut self,g:&G,listener:Listener,sources:&[Source],now:f64,metres_per_unit:f64,work_limit:usize)->Result<(),String> {
+    fn advance_cached<G:Geometry>(&mut self,g:&G,listener:Listener,sources:&[Source],cabinets:&[line_array::Cabinet],now:f64,metres_per_unit:f64,work_limit:usize)->Result<(),String> {
         if sources.len() > 17
+            || cabinets.len() > line_array::MAX_CABINETS
+            || cabinets.iter().any(|c| c.position.iter().any(|v| !v.is_finite()))
             || sources
                 .iter()
                 .any(|s| s.id == 0 || s.channel >= 17 || s.position.iter().any(|n| !n.is_finite()))
@@ -416,11 +521,21 @@ impl State {
         if sources.iter().any(|s| !ids.insert(s.id)) {
             return Err("duplicate acoustic source identity".into());
         }
-        if sources.is_empty() {
+        if sources.is_empty() && cabinets.is_empty() {
             self.invalidate();
             return Ok(());
         }
         self.responses.retain(|id, _| ids.contains(id));
+        // Cabinet removal, reordering or relocation invalidates even a
+        // completed batch during the quiet interval between observations.
+        if self.rig.len() != cabinets.len()
+            || self.rig.iter().zip(cabinets).any(|(r,c)| !r.matches(c))
+        {
+            self.rig.clear();
+            self.settled_rig = None;
+            self.batch = None;
+            self.last_complete = None;
+        }
         let changed = self.batch.as_ref().is_some_and(|b| {
             b.revision != g.revision()
                 || b.sources.len() != sources.len()
@@ -434,13 +549,35 @@ impl State {
             self.last_complete = None;
             self.debug.clear();
         }
-        if self.batch.is_none() && self.last_complete.is_none_or(|t| now < t || now - t >= 0.4) {
-            self.batch = Some(Batch::new(listener, sources, g.revision()));
+        if work_limit > 0 && self.batch.is_none() && self.last_complete.is_none_or(|t| now < t || now - t >= 0.4) {
+            // A stationary receiver with the same immutable geometry and rig
+            // would repeat identical queries. Reuse only a completed estimate.
+            let targets = if self.settled_rig == Some((g.revision(), listener)) {
+                &[][..]
+            } else {
+                self.settled_rig = None;
+                cabinets
+            };
+            self.batch = Some(Batch::new(listener, sources, g, targets));
             self.debug.clear();
         }
         if let Some(b) = self.batch.as_mut() {
+            let previous_probes = b.probes_done;
             b.step(g, &mut self.debug, work_limit);
-            if b.finished > 0 && (b.finished != b.published || b.finished == RAYS) {
+            let publishing = b.finished > 0 && (b.finished != b.published || b.finished == RAYS);
+            // Publish an early estimate even inside enclosed rooms where no
+            // ray escapes before bounce six. Never overwrite settled levels
+            // with an incomplete direct probe set on a subsequent batch.
+            let probes_ready = previous_probes < 6 && b.probes_done == 6;
+            if !b.rig.is_empty() && (self.rig.is_empty() || probes_ready || (publishing && b.probes_done == 6)) {
+                self.rig.clear();
+                self.rig.extend(b.rig.iter().map(|c| CabinetResponse {
+                    pre_falloff: c.accum.transmission(b.probes_done)
+                        .map(|v| v as f32),
+                    ..c.response
+                }));
+            }
+            if publishing {
                 self.responses = b.publish(
                     g,
                     listener,
@@ -453,6 +590,9 @@ impl State {
                 b.published = b.finished;
             }
             if b.finished == RAYS {
+                if !b.rig.is_empty() {
+                    self.settled_rig = Some((b.revision, b.listener));
+                }
                 self.last_complete = Some(now);
                 self.batch = None;
             }

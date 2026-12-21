@@ -1,5 +1,62 @@
 #version 300 es
 precision highp float;in vec4 data;in vec2 screen;flat in float material;out vec4 pixel;uniform sampler2D playerTexture;vec4 playerSample(vec2 uv){return texture(playerTexture,uv);}
+// BEGIN PHONE SPOTLIGHT
+in vec4 lampClip;
+uniform vec4 phoneLamp[219];
+vec4 lampRow(int row){return phoneLamp[row];}
+float lampPlane(int n) { return lampRow(2+n/4)[n%4]; }
+float lampOcclusion(int cell,vec3 point,vec2 bias) {
+    int n=3*cell;
+    vec3 plane=vec3(lampPlane(n),lampPlane(n+1),lampPlane(n+2));
+    return smoothstep(bias.x,bias.y,dot(plane,point));
+}
+vec3 lampBeam(vec3 point,float facing) {
+    vec4 info=lampRow(0);
+    if(info.w<=0.0 || point.z<=0.0 || point.z>=info.z) return vec3(0.0);
+    float d=length(point);
+    vec4 cone=lampRow(1);
+    float cosine=point.z/d;
+    if(d>=info.z || cosine<=cone.x) return vec3(0.0);
+    // The bias covers small differences between visible soil and collision
+    // geometry. Larger foreground occluders still cast a full shadow.
+    vec2 bias=vec2(1.002,1.012)+vec2(0.018,0.085)/d;
+    vec2 cell=clamp((point.xy/point.z*cone.x/sqrt(1.0-cone.x*cone.x)+1.0)*8.0,0.0,16.0);
+    vec2 start=min(floor(cell),vec2(15.0));
+    vec2 t=cell-start;
+    int i=int(start.y)*17+int(start.x);
+    float shadow=mix(mix(lampOcclusion(i,point,bias),lampOcclusion(i+1,point,bias),t.x),
+                     mix(lampOcclusion(i+17,point,bias),lampOcclusion(i+18,point,bias),t.x),t.y);
+    float axis=0.5+0.5*cosine;
+    float energy=info.w*smoothstep(cone.x,cone.y,cosine)*axis*axis*(1.0-smoothstep(info.z*0.52,info.z,d));
+    return vec3(0.917647,0.949020,1.0)*(0.8*energy*clamp(facing,0.0,1.0)*(1.0-shadow));
+}
+
+vec3 phoneEnergy=vec3(0.0);
+vec3 phoneAlbedo=vec3(0.0);
+void lampSurface() {
+    vec4 h=lampRow(0);
+    if(h.w<=0.0) return;
+    // XY and W are the original homogeneous projection. Perspective
+    // interpolation gives the fragment's position even on a giant face.
+    vec3 p=vec3(lampClip.xy*h.xy,lampClip.z-lampRow(1).z);
+    vec3 n=cross(dFdx(p),dFdy(p));
+    if(lampClip.w>=lampRow(1).w-0.5) return;
+    float incidence=abs(dot(n,p))/max(length(n)*length(p),1e-20);
+    phoneEnergy=lampBeam(p,0.28+0.72*incidence);
+}
+vec3 lampBaked(vec3 rgb) {
+    if(phoneEnergy.b<=0.0) return rgb;
+    float peak=max(max(rgb.r,rgb.g),rgb.b);
+    vec3 tint=peak>1e-6?rgb*(clamp(peak,0.4,1.0)/peak):vec3(0.4);
+    return min(rgb+tint*phoneEnergy,max(rgb,vec3(1.0)));
+}
+vec4 lampMaterial(vec4 c,float level) {
+    if(phoneEnergy.b<=0.0) return vec4(c.rgb*pow(level,1./2.2),c.a);
+    // House-light level affects the venue lighting only. The actual
+    // sampled albedo remains available at zero house light.
+    return vec4(pow(pow(c.rgb,vec3(2.2))*level+phoneAlbedo*phoneEnergy,vec3(1./2.2)),c.a);
+}
+// END PHONE SPOTLIGHT
 vec4 colorEmotion(vec4 effect, float kind, vec2 screen, float aspect) {
  vec2 p=vec2(screen.x*aspect,screen.y*1.55);
  float r=length(p);float edge=pow(smoothstep(1.48,2.10,r),0.85);
@@ -44,7 +101,7 @@ vec4 theatreSample(vec4 d){
  int tile=d.w==114.?4:int(round(d.w))-100;
  vec4 c=mix(mix(theatreTexel(tile,i),theatreTexel(tile,i+ivec2(1,0)),f.x),
             mix(theatreTexel(tile,i+ivec2(0,1)),theatreTexel(tile,i+ivec2(1,1)),f.x),f.y);
- return vec4(mix(vec3(0.22,0.025,0.04),c.rgb,c.a)*d.z*vec3(1.08,1.0,0.9),1.0);
+ return vec4(mix(vec3(0.22,0.025,0.04),c.rgb,c.a)*(vec3(d.z)+phoneEnergy)*vec3(1.08,1.0,0.9),1.0);
 }
 // BEGIN GENERATED CAVE ROCK
 vec4 rockRead(int n){int i=528*723+81920+147456+1048576+n;return texelFetch(cloudNoiseAtlas,ivec2(i%textureSize(cloudNoiseAtlas,0).x,i/textureSize(cloudNoiseAtlas,0).x),0);}
@@ -181,16 +238,16 @@ vec4 objectSurface(vec4 data,float footprint){
  }
  int packed=int(round(fract(data.w)*32768.0));
  vec3 tint=packed==0?vec3(1.0):vec3(float((packed>>10)&31),float((packed>>5)&31),float(packed&31))/31.0;
- return vec4(c.rgb*tint*max(data.z,0.0),1.0);
+ return vec4(c.rgb*tint*(vec3(max(data.z,0.0))+phoneEnergy),1.0);
 }
 // END OBJECT SURFACES
 
 vec4 surface(vec4 data, float material, float objectFootprint) {
  float rockFootprint=max(length(dFdx(soilUV)),length(dFdy(soilUV)));
  if(material>=300. && material<324.)return objectSurface(vec4(data.xyz,material),objectFootprint);
- if(material<=-4096.)return vec4(rockDiffuse(data.rgb,soilUV,int(-material-4096.),rockFootprint),1.);
- if(material>=100.0 && (material<=104.0 || material==114.0))return theatreSample(data);
- if(material>=4096.0) return vec4(soilDiffuse(data.rgb,soilUV,rockFootprint),1.0);
+ if(material<=-4096.)return vec4(rockDiffuse(lampBaked(data.rgb),soilUV,int(-material-4096.),rockFootprint),1.);
+ if(material>=100.0 && (material<=104.0 || material==114.0))return theatreSample(vec4(data.xyz,material));
+ if(material>=4096.0) return vec4(soilDiffuse(lampBaked(data.rgb),soilUV,rockFootprint),1.0);
  if(material < -1.5 && material > -2.5) { vec4 texel=playerSample(data.xy); if(texel.a<=0.002) discard; return vec4(texel.rgb*data.z,texel.a); }
  if(material < -0.5) {
   vec2 cell=data.xy*24.0;
@@ -201,7 +258,7 @@ vec4 surface(vec4 data, float material, float objectFootprint) {
   vec3 base=material < -2.5 ? vec3(0.45,0.29,0.13) : vec3(0.27,0.40,0.22);
   return vec4(base*data.z*(1.0-coverage),1.0);
  }
- return vec4(data.rgb,1.0);
+ return vec4(lampBaked(data.rgb),1.0);
 }
 in float viewDistance;
 // BEGIN GENERATED CLOUDS
@@ -535,4 +592,4 @@ vec4 expanseSky(vec3 direction,float kind){
  return vec4(color,1.0);
 }
 // END GENERATED EXPANSE SKY
-void main(){float objectFootprint=max(length(dFdx(data.xy)),length(dFdy(data.xy)));float aspect=abs(dFdy(screen.y))/max(abs(dFdx(screen.x)),0.000001);if(material<=-4096.){pixel=surface(data,material,objectFootprint);}else if(material<=-9.5){pixel=cloudComposite(data.xyz,expanseSky(data.xyz,material));}else if(material<=-3.5){pixel=colorEmotion(data,material,screen,aspect);if(pixel.a<=0.001)discard;}else{pixel=surface(data,material,objectFootprint);}}
+void main(){lampSurface();float objectFootprint=max(length(dFdx(data.xy)),length(dFdy(data.xy)));float aspect=abs(dFdy(screen.y))/max(abs(dFdx(screen.x)),0.000001);if(material<=-4096.){pixel=surface(data,material,objectFootprint);}else if(material<=-9.5){pixel=cloudComposite(data.xyz,expanseSky(data.xyz,material));}else if(material<=-3.5){pixel=colorEmotion(data,material,screen,aspect);if(pixel.a<=0.001)discard;}else{pixel=surface(data,material,objectFootprint);}}

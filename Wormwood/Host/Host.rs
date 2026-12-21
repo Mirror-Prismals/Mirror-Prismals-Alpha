@@ -197,7 +197,7 @@ fn builtin(name: &str) -> Option<(u64, &'static str, &'static str)> {
         "WorkstationDataSystem.RemoveClip" | "WorkstationDataSystem.TrimAudioClip" | "WorkstationDataSystem.EditClip" | "WorkstationDataSystem.TrimClip" | "WorkstationDataSystem.SetClipLoop" | "WorkstationDataSystem.SetClipGain" | "WorkstationDataSystem.ReverseAudioClip" | "WorkstationDataSystem.SetClipRouting" | "WorkstationDataSystem.SplitClip" | "WorkstationDataSystem.SetClipFades" | "WorkstationDataSystem.MoveClip" | "WorkstationDataSystem.RebaseTimeline" | "WorkstationDataSystem.SetMusicalTime" |
         "WorkstationDataSystem.SetMidiTempo" | "WorkstationDataSystem.SnapMidi" |
         "WorkstationDataSystem.SetTrackMix" | "WorkstationDataSystem.SetCcTarget" |
-        "WorkstationDataSystem.ReorderTracks" | "WorkstationDataSystem.PutSource" | "WorkstationDataSystem.ImportAudio" |
+        "WorkstationDataSystem.ReorderTracks" | "WorkstationDataSystem.PutSource" | "WorkstationDataSystem.ImportAudio" | "WorkstationDataSystem.ImportMidi" |
         "WorkstationDataSystem.SnapClip" | "WorkstationDataSystem.RenderRange" | "WorkstationDataSystem.CaptureInput" | "WorkstationDataSystem.CycleMidiTake" | "WorkstationDataSystem.AudioPlaylist" |
         "WorkstationDataSystem.SetMusicalTime" | "WorkstationDataSystem.RebaseTimeline" | "WorkstationDataSystem.SetClipWarp" | "WorkstationDataSystem.SetWarpMap" | "WorkstationDataSystem.AddSpectralMask" | "WorkstationDataSystem.UndoSpectralMask" | "WorkstationDataSystem.ClearSpectralMasks" | "WorkstationDataSystem.ClipEditorPreview" |
         "WorkstationDataSystem.PianoRoll" | "WorkstationDataSystem.BeginMasterAnalysis" | "WorkstationDataSystem.AnalyzeMaster" |
@@ -591,7 +591,7 @@ fn check_payload(kind: &str, value: &Value) -> bool {
                 && value["cues_finished"].is_u64()
                 && value["cues_cancelled"].is_u64()
         }
-        "JackDiagnostic" if cfg!(target_arch="wasm32") => {
+        "JackDiagnostic" if crate::platform_profile::CURRENT.browser_host() => {
             value["mode"]=="browser_audio_diagnostic" && value["backend"]=="Web Audio" && value["audio_activated"]==false && value["audio_produced"]==false
         }
         "JackDiagnostic" => {
@@ -602,6 +602,7 @@ fn check_payload(kind: &str, value: &Value) -> bool {
                         "library_unavailable"
                             | "api_unavailable"
                             | "connection_failed"
+                            | "managed_server_probe_deferred"
                             | "connected_and_closed"
                             | "close_failed"
                     )
@@ -618,8 +619,8 @@ fn check_payload(kind: &str, value: &Value) -> bool {
         }
         "NativeInventory" => {
             value["mode"] == "inventory_only"
-                && value["backends"].as_array().is_some_and(|b| if cfg!(target_arch="wasm32") { b.len()==1 && b[0]["name"]=="WebGPU" }else{b.len()==3})
-                && if cfg!(target_arch="wasm32"){value["audio"].is_object()}else{value["jack"].is_object()}
+                && value["backends"].as_array().is_some_and(|b| if crate::platform_profile::CURRENT.browser_host() { b.len()==1 && b[0]["name"]=="WebGPU" }else{b.len()==3})
+                && if crate::platform_profile::CURRENT.browser_host(){value["audio"].is_object()}else{value["jack"].is_object()}
         }
         "ProcedureRef" => {
             value.as_object().is_some_and(|v| v.len() == 1)
@@ -1043,7 +1044,7 @@ impl Host {
         &self.output
     }
     pub(crate) fn is_saved_world(&self) -> bool {
-        self.world.is_some() || matches!(crate::platform_profile::CURRENT,crate::platform_profile::Target::Ios)
+        self.world.is_some() || crate::platform_profile::CURRENT.touch()
     }
 
     pub(crate) fn output_root(&self) -> &Path {
@@ -1196,28 +1197,24 @@ impl Host {
         let mut report = result.unwrap_or_else(|error| json!({
             "mode": "workstation_controls_diagnostic", "error": error
         }));
-        // These are the actual submitted poses, after the plugin page has had
-        // its opportunity to hide the six authored meter/fader instances.
-        let capture = (|| -> Result<Vec<[f64; 4]>, String> {
-            // An incomplete run must not reuse a previous capture in this directory.
+        // Read submitted lane strips, never the retired decorative specimens.
+        let capture = (|| {
             if report["frames"] != 4 || report["end_reason"] != "frame_limit" {
-                return Err("control diagnostic did not render its final capture frame".into());
+                return Err("control diagnostic did not render its final capture frame".to_owned());
             }
             let frame: Value = serde_json::from_slice(
                 &fs::read(self.output.join("workstation-optical-frame.json")).map_err(|e| e.to_string())?
             ).map_err(|e| e.to_string())?;
-            (4..10).map(|instance| {
-                serde_json::from_value(frame["rows"][192 + 2 * instance].clone())
-            }).collect::<Result<_, _>>().map_err(|e| e.to_string())
+            crate::workstation::fader_components::captured_lane_controls(&frame["rows"])
         })();
-        let poses = capture.unwrap_or_else(|error| {
+        let visible = capture.is_ok();
+        let controls = capture.unwrap_or_else(|error| {
             report["capture_error"] = json!(error);
             failure.get_or_insert(error);
             Vec::new()
         });
-        let visible = poses.len() == 6
-            && poses.iter().all(|pose| pose.iter().all(|v| v.is_finite()) && pose[3] > 0.);
-        report["mixer_control_instances"] = json!([4, 5, 6, 7, 8, 9]);
+        let (indices, poses): (Vec<_>, Vec<_>) = controls.into_iter().unzip();
+        report["mixer_control_rows"] = json!(indices);
         report["mixer_control_poses"] = json!(poses);
         report["mixer_controls_visible"] = json!(visible);
         report["complete"] = json!(failure.is_none() && report["frames"] == 4 && report["end_reason"] == "frame_limit"
@@ -1613,10 +1610,10 @@ impl Host {
         // segments into a JSON invocation every UI frame. Contract/Audicle trace
         // and the complete acoustic ray budget remain the same.
         self.invoke_numeric("RayTracedAudioSystem.AdvanceTerrain", |h| {
-            if cfg!(target_os="macos") && !cfg!(test) && std::env::var("WORMWOOD_GAME_ACOUSTICS_SYNC").as_deref()!=Ok("1") {
+            if crate::platform_profile::CURRENT.scene_workers() && !cfg!(test) && std::env::var("WORMWOOD_GAME_ACOUSTICS_SYNC").as_deref()!=Ok("1") {
                 crate::base_system::layer_two::terrain_audio::advance_async(&mut h.ray_audio,geometry,listener,sources,time,cabinets,h.theatre.venue.as_ref().map(|_|crate::theatre::basement::PLATE_RADIATORS.map(|p|h.theatre.world(p))),false)
             } else {
-                crate::base_system::layer_two::terrain_audio::advance_parts(&mut h.ray_audio,geometry,listener,sources,time)
+                crate::base_system::layer_two::terrain_audio::advance_rig(&mut h.ray_audio,geometry,listener,sources,time,cabinets)
             }
         })
     }
@@ -1624,10 +1621,10 @@ impl Host {
         self.invoke_numeric("RayTracedAudioSystem.AdvanceMicrophone", |h| {
             let radiators=h.theatre.venue.as_ref().map(|_|crate::theatre::basement::PLATE_RADIATORS.map(|p|h.theatre.world(p)));
             let state=h.ray_audio.microphone_terrain.get_or_insert_with(||Box::new(Default::default()));
-            let result=if cfg!(target_os="macos") && !cfg!(test) && std::env::var("WORMWOOD_GAME_ACOUSTICS_SYNC").as_deref()!=Ok("1") {
+            let result=if crate::platform_profile::CURRENT.scene_workers() && !cfg!(test) && std::env::var("WORMWOOD_GAME_ACOUSTICS_SYNC").as_deref()!=Ok("1") {
                 crate::base_system::layer_two::terrain_audio::advance_async(state,geometry,listener,sources,time,cabinets,radiators,true)
             } else {
-                crate::base_system::layer_two::terrain_audio::advance_parts(state,geometry,listener,sources,time)
+                crate::base_system::layer_two::terrain_audio::advance_rig(state,geometry,listener,sources,time,cabinets)
             }?;
             h.ray_audio.microphone.responses=state.engine.responses.clone();
             h.ray_audio.microphone.debug=state.engine.debug.clone();
@@ -1743,7 +1740,7 @@ impl Host {
     }
     pub(crate) fn water_collision_snapshot(&mut self, position:[f64;3])->Result<crate::water::types::Snapshot,String> {
         self.invoke_numeric("PlanetSurfaceSystem.CollisionSnapshot",|h|{
-            if cfg!(target_os="macos")&&!cfg!(test)&&std::env::var("WORMWOOD_GAME_WATER_COLLISION_SYNC").as_deref()!=Ok("1"){
+            if crate::platform_profile::CURRENT.scene_workers()&&!cfg!(test)&&std::env::var("WORMWOOD_GAME_WATER_COLLISION_SYNC").as_deref()!=Ok("1"){
                 crate::physics::planet::collision_async(h,position)
             }else{crate::physics::planet::collision_numeric(h,position)}
         })
@@ -1816,11 +1813,22 @@ impl Host {
             "WorkstationDataSystem.TrimAudioClip" | "WorkstationDataSystem.EditClip" | "WorkstationDataSystem.TrimClip" | "WorkstationDataSystem.SetClipLoop" | "WorkstationDataSystem.SetClipGain" | "WorkstationDataSystem.ReverseAudioClip" | "WorkstationDataSystem.SetClipRouting" | "WorkstationDataSystem.SplitClip" | "WorkstationDataSystem.SetClipFades" | "WorkstationDataSystem.MoveClip" | "WorkstationDataSystem.RebaseTimeline" | "WorkstationDataSystem.SetMusicalTime" | "WorkstationDataSystem.SetMidiTempo" |
             "WorkstationDataSystem.SnapMidi" | "WorkstationDataSystem.PianoRoll" |
             "WorkstationDataSystem.SetTrackMix" | "WorkstationDataSystem.SetCcTarget" |
-            "WorkstationDataSystem.ReorderTracks" | "WorkstationDataSystem.PutSource" | "WorkstationDataSystem.ImportAudio" |
+            "WorkstationDataSystem.ReorderTracks" | "WorkstationDataSystem.PutSource" | "WorkstationDataSystem.ImportAudio" | "WorkstationDataSystem.ImportMidi" |
             "WorkstationDataSystem.SnapClip" | "WorkstationDataSystem.RenderRange" | "WorkstationDataSystem.CaptureInput" | "WorkstationDataSystem.CycleMidiTake" | "WorkstationDataSystem.AudioPlaylist" |
         "WorkstationDataSystem.SetMusicalTime" | "WorkstationDataSystem.RebaseTimeline" | "WorkstationDataSystem.SetClipWarp" | "WorkstationDataSystem.SetWarpMap" | "WorkstationDataSystem.PumpWarp" | "WorkstationDataSystem.AddSpectralMask" | "WorkstationDataSystem.UndoSpectralMask" | "WorkstationDataSystem.ClearSpectralMasks" | "WorkstationDataSystem.ClipEditorPreview" |
             "WorkstationDataSystem.BeginMasterAnalysis" | "WorkstationDataSystem.AnalyzeMaster" | "WorkstationDataSystem.LocatePanel" |
-            "WorkstationDataSystem.MixPreview" | "WorkstationDataSystem.StageLighting" | "WorkstationDataSystem.ProjectPanel" => self.workstation.dispatch(target.rsplit('.').next().unwrap(),&input),
+            "WorkstationDataSystem.MixPreview" | "WorkstationDataSystem.StageLighting" | "WorkstationDataSystem.ProjectPanel" => {
+                let hook = target.rsplit('.').next().unwrap();
+                // Keep errors inside the dispatch result so even a rejected
+                // placement goes through the stack pop and trace below.
+                self.workstation.dispatch_with_origin(hook, &input).and_then(|(result, origin)| {
+                    // Explicit rebases supply their own seek and loop plan.
+                    if let Some(zero) = origin.filter(|_| hook != "RebaseTimeline") {
+                        self.environment_audio.align_document_zero(zero)?;
+                    }
+                    Ok(result)
+                })
+            }
             "RayTracedAudioSystem.AdvanceTerrain" => crate::base_system::layer_two::terrain_audio::advance(&mut self.ray_audio,&input),
             "EnvironmentAudioSystem.PreviewAudio" | "EnvironmentAudioSystem.RefreshMix" | "EnvironmentAudioSystem.Begin" | "EnvironmentAudioSystem.Frame" | "EnvironmentAudioSystem.Close" | "EnvironmentAudioSystem.Status" | "EnvironmentAudioSystem.Transport" | "EnvironmentAudioSystem.Pump" | "EnvironmentAudioSystem.Retrospective" | "EnvironmentAudioSystem.DrainCapture" | "EnvironmentAudioSystem.MidiInput" => crate::base_system::layer_five::environment_audio_system::dispatch(self,target.rsplit('.').next().unwrap(),&input),
             "CaveSystem.Configure" | "CaveSystem.Snapshot" | "CaveSystem.Sample" | "CaveSystem.Support" | "CaveSystem.Mesh" | "CaveSystem.ResolveBody" => {
@@ -4659,6 +4667,50 @@ mod glasses_tests;
 #[cfg(test)]
 #[path="CraftingTests.rs"]
 mod crafting_tests;
+
+#[cfg(test)]
+mod water_presentation_tests {
+    use super::*;
+
+    #[test]
+    fn busy_game_views_advance_water_without_replacing_the_mesh() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let out = std::env::temp_dir().join(format!("mirror-water-presentation-{}", crate::platform_runtime::process_id()));
+        let mut host = Host::load_paths(root, &out).unwrap();
+        for hook in ["Configure", "Step", "Frame", "Disturb", "Close"] {
+            host.roots.push(format!("WaterSystem.{hook}"));
+        }
+        host.invoke("WaterSystem.Configure", Value::Null).unwrap();
+        let origin = crate::water::surface_mesh::chart().origin;
+        let snapshot = crate::water::types::Snapshot {
+            origin, vertices: vec![], triangles: vec![], revision: 1,
+            min: [-256.; 3], max: [256.; 3],
+        };
+        let mut step = json!({"position":origin,"forward":[0.,0.,-1.],"dt":0.02,"snapshot":snapshot.packet()});
+        let first = host.invoke("WaterSystem.Step", step.clone()).unwrap();
+        let id = first["instances"][0]["entity"].as_u64().unwrap();
+        let mesh = host.entities.shared_snapshot(id).unwrap();
+        host.invoke("WaterSystem.Disturb",json!({"position":origin,"impulse":[0.,0.1,0.],"strength":0.1})).unwrap();
+        step["defer_mesh"] = json!(true);
+        for _ in 0..2 {
+            let water = host.invoke("WaterSystem.Step", step.clone()).unwrap();
+            assert_eq!(water["instances"], first["instances"]);
+            assert!(std::sync::Arc::ptr_eq(&mesh, &host.entities.shared_snapshot(id).unwrap()));
+        }
+        let held = host.invoke("WaterSystem.Frame", Value::Null).unwrap();
+        assert_eq!(held["time"], 0.06);
+        step["defer_mesh"] = json!(false);
+        let resumed = host.invoke("WaterSystem.Step", step).unwrap();
+        let current = host.entities.shared_snapshot(id).unwrap();
+        let packet = current.water_packet.as_ref().unwrap();
+        assert_eq!(resumed["time"], 0.08);
+        assert_eq!(packet.optics["time"], resumed["time"]);
+        assert_eq!(packet.ripples[0][2], 0.06);
+        assert_eq!(mesh.water_packet.as_ref().unwrap().optics["time"], first["time"]);
+        host.invoke("WaterSystem.Close", Value::Null).unwrap();
+        assert!(host.entities.shared_snapshot(id).is_err());
+    }
+}
 
 #[cfg(test)]
 mod waterpark_configuration_tests {

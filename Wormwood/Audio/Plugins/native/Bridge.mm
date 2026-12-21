@@ -22,32 +22,13 @@
 #include <chrono>
 using Json=nlohmann::json;
 namespace {
-// Authored settings survive transient automation. Saving or cloning a song
-// must not capture the last CC sample as its new manual starting value.
-struct StockControls {
-    float gainDb=0;
-    std::array<float,2> hz{{180,6000}};
-    std::array<int,2> slopes{{12,12}};
-    bool bypassed=false,linearPhase=false;
-    void capture(const LShapingTrackState& s) {
-        gainDb=s.gainDb.load();bypassed=s.bypassed.load();linearPhase=s.linearPhase.load();
-        for(unsigned e=0;e<2;++e){hz[e]=s.bands[e].frequencyHz.load();slopes[e]=s.bands[e].slopeDbOct.load();}
-    }
-    void apply(LShapingTrackState& s)const {
-        s.gainDb.store(gainDb);s.bypassed.store(bypassed);s.linearPhase.store(linearPhase);
-        for(unsigned e=0;e<2;++e){s.bands[e].frequencyHz.store(hz[e]);s.bands[e].slopeDbOct.store(slopes[e]);}
-    }
-    Json serialize()const {
-        return {{"version",2},{"bypassed",bypassed},{"linear_phase",linearPhase},{"gain_db",gainDb},
-            {"edges",Json::array({{{"frequency_hz",hz[0]},{"slope_db_oct",slopes[0]}},
-                                 {{"frequency_hz",hz[1]},{"slope_db_oct",slopes[1]}}})}};
-    }
-};
+using StockControls=StockEqAutomation::Controls;
 struct InlineParameter {uint32_t id;std::string name;int32_t steps;double authored=0.;bool pending=false;double defaultValue=0.;};
 struct Insert {
     uint64_t id=0;std::string track;std::string chain="playback";Vst3AvailablePlugin descriptor;
     Vst3Plugin* vst=nullptr;ClapPlugin* clap=nullptr;AudioUnitPlugin* au=nullptr;
     bool bendActive=false;
+    int lastWheel=0;
     uint32_t latencyFrames=0;
     bool latencyValid=true;
     size_t dryPosition=0;
@@ -107,7 +88,7 @@ struct Host {
             if(p.mirror && p.mirror->hasEditor())row["native_editor"]=true;
             else if(p.mirror){row["inline"]="mirror-stock";row["inline_parameters"]=p.mirror->params;}
             if(p.sidechain){row["state"]=p.sidechain->state();row["reduction_db"]=p.sidechain->reduction;}
-            if(p.vu){row["state"]=p.vu->state();row["level_dbfs"]=p.vu->dbfs();}
+            if(p.vu){row["state"]=p.vu->state();row["level_dbfs"]=p.vu->dbfs();p.vu->addReadings(row);}
             if(p.balancePan)row["state"]=p.balancePan->state();
             if(p.tuner){row["state"]=p.tuner->state();row["frequency_hz"]=p.tuner->frequency;row["confidence"]=p.tuner->confidence;}
             if(p.stock){
@@ -396,18 +377,10 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
             while(from>to){std::swap(h.inserts[positions[from]],h.inserts[positions[from-1]]);--from;}
         }else if(op=="stock_parameter"){
             auto& p=h.find(q.at("id"));
+            if(p.vu&&q.value("parameter","")=="reset_meter"){p.vu->requestReset();h.reply=h.status().dump();return h.reply.c_str();}
             if(p.sidechain){p.sidechain->parameter(q.at("parameter").get<std::string>(),q.at("value"));h.reply=h.status().dump();return h.reply.c_str();}
             if(p.balancePan){
-                const auto key=q.at("parameter").get<std::string>();
-                if(key=="mode"){
-                    const auto mode=q.at("value").get<std::string>();
-                    if(mode!="pan"&&mode!="balance")throw std::runtime_error("Unknown pan mode");
-                    p.balancePan->panMode.store(mode=="pan");
-                }else if(key=="position"){
-                    const double value=q.at("value").get<double>();
-                    if(!std::isfinite(value))throw std::runtime_error("Invalid pan position");
-                    p.balancePan->position.store(std::clamp(value,-1.,1.));
-                }else throw std::runtime_error("Unknown balance/pan parameter");
+                p.balancePan->parameter(q.at("parameter").get<std::string>(),q.at("value"));
                 h.reply=h.status().dump();return h.reply.c_str();
             }
             if(p.tuner){
@@ -439,6 +412,26 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
                 p.stockControls.hz[edge]=std::clamp(float(value),floor,std::max(floor,ceiling));
                 p.stock->bands[edge].frequencyHz.store(p.stockControls.hz[edge]);
             }else throw std::runtime_error("Unknown EQ parameter");
+        }else if(op=="read_automation"){
+            // Sample only the armed control. No controller queries, editor
+            // calls, or metadata enumeration belong in an audio callback.
+            auto& p=h.find(q.at("id"));
+            const auto id=q.at("parameter").get<uint32_t>();
+            double value=-1.;
+            if(p.stock){
+                value=p.stockControls.normalized(id,h.ctx.sampleRate);
+            }else if(p.mirror){
+                if(p.mirror->hasEditor()){
+                    value=p.mirror->control({{"op","read_editor_parameter"},{"id",id}}).get<double>();
+                }else{
+                    for(const auto& param:p.mirror->params)if(param.at("id")==id){value=param.at("value").get<double>();break;}
+                }
+            }else if(p.vst && p.vst->controller){
+                value=p.vst->controller->getParamNormalized(id);
+                for(const auto& info:p.inlineParameters)if(info.id==id&&info.pending){value=info.authored;break;}
+            }else if(p.clap)value=ClapSystemLogic::GetNormalizedParam(*p.clap,id);
+            else if(p.au)value=AudioUnitSystemLogic::GetNormalizedParam(*p.au,id);
+            h.reply=Json({{"value",value}}).dump();return h.reply.c_str();
         }else if(op=="automation_catalog"){
             Json devices=Json::array();
             // Chain labels come from status, keeping this independent of the
@@ -543,20 +536,7 @@ extern "C" bool ww_plugins_automate(void* opaque,uint64_t insert,uint32_t parame
     if(!opaque||!std::isfinite(value)||value<0.||value>1.)return false;
     try{auto& p=static_cast<Host*>(opaque)->find(insert);
         if(p.stock){
-            auto& eq=*p.stock;
-            const double upper=std::min(20000.,double(static_cast<Host*>(opaque)->ctx.sampleRate)*.475);
-            if(parameter==0)eq.gainDb.store(float(-24.+48.*value));
-            else if(parameter==1||parameter==2){
-                const int edge=parameter-1;
-                const double floor=edge?std::min(double(eq.bands[0].frequencyHz.load())*1.01,upper):20.;
-                const double ceiling=edge?upper:std::min(double(eq.bands[1].frequencyHz.load())/1.01,upper/1.01);
-                eq.bands[edge].frequencyHz.store(float(std::clamp(20.*std::pow(upper/20.,value),floor,std::max(floor,ceiling))));
-            }else if(parameter==3||parameter==4){
-                constexpr int slopes[]={6,12,18,24,30,36,48};
-                eq.bands[parameter-3].slopeDbOct.store(slopes[std::min(6,int(value*7))]);
-            }else if(parameter==5)eq.bypassed.store(value>=.5);
-            else return false;
-            return true;
+            return StockEqAutomation::automate(*p.stock,parameter,value,static_cast<Host*>(opaque)->ctx.sampleRate);
         }
         if(p.mirror)return ww_stock_set(p.mirror->device,parameter,value,false);
         if(p.vst)return Vst3SystemLogic::Automate(*p.vst,parameter,value);
@@ -572,12 +552,12 @@ extern "C" bool ww_plugins_reset_stock_automation(void* opaque,const char* track
     return true;
 }
 static bool processChain(void* opaque,const char* track,float* left,float* right,int frames,
-    double rate,int64_t start,double bpm,double quarters,int numerator,int denominator,const float* desired,const char* chainName,int discontinuity,const double* tunedData,int tunedCount,double bend=0.,uint64_t graphLatency=0,const double* clockRows=nullptr,int clockCount=0){
+    double rate,int64_t start,double bpm,double quarters,int numerator,int denominator,const float* desired,const char* chainName,int discontinuity,const double* tunedData,int tunedCount,double bend=0.,uint64_t graphLatency=0,const double* clockRows=nullptr,int clockCount=0,int wheel=0){
     auto& h=*static_cast<Host*>(opaque);
     try{
         // Device-rate changes belong to main-thread prepare_rate/add commands.
         // A render worker must never call setupProcessing or main-thread CLAP hooks.
-        if(frames<1||frames>2048||rate!=h.ctx.sampleRate||!std::isfinite(bend)||std::abs(bend)>2.)return false;
+        if(wheel<0||wheel>127||frames<1||frames>2048||rate!=h.ctx.sampleRate||!std::isfinite(bend)||std::abs(bend)>2.)return false;
         const std::string chain=chainName?chainName:"playback";
         if(chain!="playback"&&chain!="preamp")return false;
         const std::string clockKey=chain+"\x1f"+track;
@@ -637,6 +617,9 @@ static bool processChain(void* opaque,const char* track,float* left,float* right
             }
             h.ctx.processPitchBend = (p.bendActive || bend!=0.) ? std::clamp(0.5+bend/4.,0.,1.) : -1.;
             p.bendActive = bend!=0.;
+            const int currentWheel=p.instrument()&&!p.bypass().load()?wheel:0;
+            h.ctx.processModulation=(currentWheel!=p.lastWheel || (discontinuity>0 && currentWheel))?currentWheel:-1;
+            p.lastWheel=currentWheel;
             std::fill_n(ol,frames,0);std::fill_n(or_,frames,0);bool ok=false;
             if(p.mirror){if(p.instrument()&&p.bypass().load()){ok=true;}else if(!p.mirror->process(il,ir,ol,or_,frames,held.data()))return false;else ok=true;}
             else if(p.sidechain){p.sidechain->process(il,ir,ol,or_,frames,rate);ok=true;}
@@ -684,8 +667,8 @@ extern "C" uint64_t ww_plugins_latency_frames(void* opaque,const char* track,con
 extern "C" bool ww_plugins_process_chain_timeline_mapped(void* p,const char* t,float* l,float* r,int n,double rate,int64_t start,double bpm,double quarters,int numerator,int denominator,const float* held,const char* chain,int discontinuity,uint64_t latency,const double* clocks,int count){
     return processChain(p,t,l,r,n,rate,start,bpm,quarters,numerator,denominator,held,chain,discontinuity,nullptr,0,0.,latency,clocks,count);
 }
-extern "C" bool ww_plugins_process_bent_timeline_mapped(void* p,const char* t,float* l,float* r,int n,double rate,int64_t start,double bpm,double quarters,int numerator,int denominator,const float* held,int discontinuity,const double* tuned,int count,double bend,uint64_t latency,const double* clocks,int clockCount){
-    return processChain(p,t,l,r,n,rate,start,bpm,quarters,numerator,denominator,held,"playback",discontinuity,tuned,count,bend,latency,clocks,clockCount);
+extern "C" bool ww_plugins_process_bent_timeline_mapped(void* p,const char* t,float* l,float* r,int n,double rate,int64_t start,double bpm,double quarters,int numerator,int denominator,const float* held,int discontinuity,const double* tuned,int count,double bend,uint64_t latency,const double* clocks,int clockCount,int wheel){
+    return processChain(p,t,l,r,n,rate,start,bpm,quarters,numerator,denominator,held,"playback",discontinuity,tuned,count,bend,latency,clocks,clockCount,wheel);
 }
 extern "C" bool ww_plugins_process_chain_timeline_compensated(void* p,const char* t,float* l,float* r,int n,double rate,int64_t start,double bpm,double quarters,int numerator,int denominator,const float* held,const char* chain,int discontinuity,uint64_t latency){
     return processChain(p,t,l,r,n,rate,start,bpm,quarters,numerator,denominator,held,chain,discontinuity,nullptr,0,0.,latency);

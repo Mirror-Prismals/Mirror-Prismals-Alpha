@@ -8,18 +8,62 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(test)]
 type Face = [(Point, [f32; 3]); 3];
 #[derive(Default)]
 struct Cache {
     source: serde_json::Value,
-    tiles: HashMap<[i64; 2], Arc<Vec<Face>>>,
+    tiles: HashMap<[i64; 2], Arc<Tile>>,
     generation: u64,
     order: VecDeque<[i64; 2]>,
+}
+
+// Choose visible test vertices from the original triangles independently of
+// the sampler. A lower cave wall can share the same footprint as the roof.
+#[cfg(test)]
+pub(crate) fn covered_by_roof(mesh: &[underground::Triangle], p: Point) -> bool {
+    mesh.iter().any(|triangle| {
+        let [a,b,c]=triangle.map(|v|[v[0],v[1],v[2]]);
+        let d=(b[2]-c[2])*(a[0]-c[0])+(c[0]-b[0])*(a[2]-c[2]);
+        if d.abs()<1e-10 {return false;}
+        let u=((b[2]-c[2])*(p[0]-c[0])+(c[0]-b[0])*(p[2]-c[2]))/d;
+        let v=((c[2]-a[2])*(p[0]-c[0])+(a[0]-c[0])*(p[2]-c[2]))/d;
+        let w=1.-u-v;
+        u>=-1e-7&&v>=-1e-7&&w>=-1e-7&&a[1]*u+b[1]*v+c[1]*w>p[1]+1e-6
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sparse_tile_matches_eager_cover() {
+        let profile = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
+        let field = underground::Field::parse(&profile).unwrap().unwrap();
+        let mut hits = 0;
+        for key in [[0,0], [-1,-2], [4,-5]] {
+            let tile = tile(&field, key);
+            let faces: Vec<Face> = tile.triangles.iter().filter_map(|indices| {
+                let face = indices.map(|i| {
+                    let p = tile.vertices[i as usize].point;
+                    (p, vertex_color(p))
+                });
+                let center = std::array::from_fn(|k| (face[0].0[k]+face[1].0[k]+face[2].0[k])/3.);
+                ((underground::local(center)[1]-super::super::height(normal(center))).abs() <= 0.75).then_some(face)
+            }).collect();
+            assert!(tile.vertices.iter().all(|v| v.color.get().is_none()));
+            for x in -1..=17 {
+                for z in -1..=17 {
+                    let p = underground::world([key[0] as f64*24.+x as f64*1.5,0.,key[1] as f64*24.+z as f64*1.5]);
+                    let expected = sample_faces(&faces, p);
+                    hits += usize::from(expected.is_some());
+                    assert_eq!(tile.sample(p),expected);
+                }
+            }
+        }
+        assert!(hits > 100);
+    }
+
     #[test]
     fn cover_selects_the_top_surface_above_cave_mouth_walls() {
         let face=|y,color|[([0.,y,0.],color),([2.,y,0.],color),([0.,y,2.],color)];
@@ -31,7 +75,7 @@ mod tests {
     }
     #[test]
     fn distant_cover_retains_detailed_surface_dirt_and_grass() {
-        let data = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let field = underground::Field::parse(&data).unwrap().unwrap();
         let sampler = Sampler::new(&field).unwrap();
         let mesh = field.mesh(underground::world([0., 2., 0.]), &[]).unwrap();
@@ -50,15 +94,7 @@ mod tests {
             }
             // A cave-mouth wall can share X/Z with a higher roof. Only the
             // foremost surface contributes to the distant top-surface cover.
-            let covered=mesh.iter().any(|triangle| {
-                let [a,b,c]=triangle.map(|v|[v[0],v[1],v[2]]);
-                let d=(b[2]-c[2])*(a[0]-c[0])+(c[0]-b[0])*(a[2]-c[2]);
-                if d.abs()<1e-10 {return false;}
-                let u=((b[2]-c[2])*(p[0]-c[0])+(c[0]-b[0])*(p[2]-c[2]))/d;
-                let v=((c[2]-a[2])*(p[0]-c[0])+(a[0]-c[0])*(p[2]-c[2]))/d;
-                let w=1.-u-v;
-                u>=-1e-7&&v>=-1e-7&&w>=-1e-7&&a[1]*u+b[1]*v+c[1]*w>p[1]+1e-6
-            });
+            let covered = covered_by_roof(&mesh, p);
             if covered {covered_vertices+=1;continue;}
             let kind = world_field::substance(p);
             if !matches!(
@@ -105,7 +141,7 @@ impl Cache {
             self.generation = self.generation.wrapping_add(1);
         }
     }
-    fn insert(&mut self, key: [i64; 2], faces: Arc<Vec<Face>>) -> Arc<Vec<Face>> {
+    fn insert(&mut self, key: [i64; 2], faces: Arc<Tile>) -> Arc<Tile> {
         if let Some(old) = self.tiles.get(&key) {
             return old.clone();
         }
@@ -127,7 +163,7 @@ fn normal(p: Point) -> Point {
 
 /// The same horizontal 3 m and vertical 1.5 m sampling phase and edge-intersection
 /// average as the outdoor surface net. Only its upper band is needed here.
-fn tile(field: &underground::Field, key: [i64; 2]) -> Vec<Face> {
+fn tile(field: &underground::Field, key: [i64; 2]) -> Tile {
     let x0 = key[0] as f64 * 24. - 6.;
     let z0 = key[1] as f64 * 24. - 6.;
     let mut heights = [[0.; 13]; 13];
@@ -149,47 +185,82 @@ fn tile(field: &underground::Field, key: [i64; 2]) -> Vec<Face> {
     let y0 = ((lo + 78.) / vertical_step).floor() * vertical_step - 78. - vertical_step;
     let ny = ((hi - y0) / vertical_step).ceil() as usize + 1;
     if ny > 64 {
-        return Vec::new();
+        return Tile::default();
     }
     let Ok(mesh) = surface_net::extract_with_spacing([x0, y0, z0], [12, ny, 12], [3.,vertical_step,3.], |p| {
         let x = ((p[0] - x0) / 3.).round() as usize;
         let z = ((p[2] - z0) / 3.).round() as usize;
         field.distance(underground::world(p), heights[z][x])
     }) else {
-        return Vec::new();
+        return Tile::default();
     };
-    // Shared vertices occur in up to six faces. Classify and light their
-    // material once per tile, rather than repeating geological queries per face.
-    let vertices: Vec<_> = mesh
-        .vertices
-        .iter()
-        .map(|p| {
-            let p = underground::world(*p);
-            let kind = world_field::substance(p);
-            let color = if kind == world_field::Substance::Turf {
-                let up = normal(p);
-                let n = super::surface_normal(up);
-                if n.iter().zip(up).map(|(a, b)| a * b).sum::<f64>().abs() < 0.65 {
-                    world_field::ROOT_COLOR
-                } else {
-                    kind.color_at(p)
+    Tile {
+        vertices: mesh.vertices.into_iter().map(|p| Vertex {
+            point: underground::world(p),
+            color: Default::default(),
+        }).collect(),
+        triangles: mesh.triangles,
+    }
+}
+
+// Sparse distant queries often use a single face of an entire tile. Keep
+// the exact mesh and defer geological sampling until a vertex contributes.
+// OnceLock allows the shared sampler to reuse colors without a cache lock.
+#[derive(Default)]
+struct Tile {
+    vertices: Vec<Vertex>,
+    triangles: Vec<[u32; 3]>,
+}
+struct Vertex {
+    point: Point,
+    color: std::sync::OnceLock<[f32; 3]>,
+}
+
+fn vertex_color(p: Point) -> [f32; 3] {
+    let kind = world_field::substance(p);
+    let color = if kind == world_field::Substance::Turf {
+        let up = normal(p);
+        let n = super::surface_normal(up);
+        if n.iter().zip(up).map(|(a, b)| a * b).sum::<f64>().abs() < 0.65 {
+            world_field::ROOT_COLOR
+        } else {
+            kind.color_at(p)
+        }
+    } else {
+        kind.color_at(p)
+    };
+    color
+}
+
+impl Tile {
+    fn sample(&self, point: Point) -> Option<[f32; 3]> {
+        let mut best = None;
+        for &indices in &self.triangles {
+            let [a,b,c] = indices.map(|i| self.vertices[i as usize].point);
+            let d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+            if d.abs() < 1e-10 { continue; }
+            let u = ((b[2] - c[2]) * (point[0] - c[0]) + (c[0] - b[0]) * (point[2] - c[2])) / d;
+            let v = ((c[2] - a[2]) * (point[0] - c[0]) + (a[0] - c[0]) * (point[2] - c[2])) / d;
+            let w = 1. - u - v;
+            if u >= -1e-7 && v >= -1e-7 && w >= -1e-7 {
+                let height = a[1]*u + b[1]*v + c[1]*w;
+                if matches!(best, Some((old, _, _)) if old >= height) { continue; }
+                // Apply the original wall/opening rejection before choosing the roof.
+                let center = std::array::from_fn(|k| (a[k]+b[k]+c[k])/3.);
+                if (underground::local(center)[1] - super::height(normal(center))).abs() <= 0.75 {
+                    best = Some((height, indices, [u,v,w]));
                 }
-            } else {
-                kind.color_at(p)
-            };
-            (p, color)
-        })
-        .collect();
-    mesh.triangles
-        .iter()
-        .filter_map(|face| {
-            let face = face.map(|i| vertices[i as usize]);
-            let center = std::array::from_fn(|k| (face[0].0[k] + face[1].0[k] + face[2].0[k]) / 3.);
-            // Underground walls and actual openings are not a surface paint layer.
-            let h = super::height(normal(center));
-            ((underground::local(center)[1] - h).abs() <= 0.75).then_some(face)
-        })
-        .collect()
+            }
+        }
+        let (_, indices, [u,v,w]) = best?;
+        let [ca,cb,cc] = indices.map(|i| {
+            let vertex = &self.vertices[i as usize];
+            *vertex.color.get_or_init(|| vertex_color(vertex.point))
+        });
+        Some(std::array::from_fn(|k| {
+            (ca[k] as f64 * u + cb[k] as f64 * v + cc[k] as f64 * w) as f32
+        }))
+    }
 }
 
 pub(crate) struct Sampler<'a> {
@@ -321,9 +392,10 @@ impl<'a> Sampler<'a> {
                 }
             })
         };
-        sample_faces(&faces, point)
+        faces.sample(point)
     }
 }
+#[cfg(test)]
 fn sample_faces(faces: &[Face], point: Point) -> Option<[f32; 3]> {
     let mut foremost:Option<(f64,[f32;3])>=None;
     for face in faces {
@@ -352,7 +424,7 @@ mod shared_cover_tests {
     #[test]
     fn shared_cover_matches_private_cache_across_threads_and_profile_changes() {
         let profile: serde_json::Value =
-            serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+            serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let a = underground::Field::parse(&profile).unwrap().unwrap();
         let mut other = profile;
         other["organic_noise"]["field"] = serde_json::json!("value_noise");

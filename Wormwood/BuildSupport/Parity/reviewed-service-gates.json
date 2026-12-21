@@ -21,6 +21,153 @@
       "expression": "target_os=\"macos\"",
       "count": 7,
       "justification": "Optional native stock library and AppKit editor ABI on macOS. Other targets retain project settings and continue through the existing monitor when the package runtime is unavailable. Track routing and project serialization are shared."
+    },
+    {
+      "path": "Platform/NativeServices.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"windows\"",
+      "count": 1,
+      "justification": "JACK title callback dispatch exists only in native JACK bindings. Browser has no JACK service. See Platform/PARITY.md."
+    },
+    {
+      "path": "Platform/NativeServices.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 3,
+      "justification": "CoreAudio device enumeration and Cocoa open/save and close dialogs moved out of Workstation. No document or settings behavior lives behind these symbols."
+    },
+    {
+      "path": "Platform/NativeServices.rs",
+      "kind": "attribute",
+      "expression": "all(target_os=\"macos\",not(test))",
+      "count": 2,
+      "justification": "Cocoa audio access status and permission request FFI, never called in tests."
+    },
+    {
+      "path": "Platform/NativeServices.rs",
+      "kind": "attribute",
+      "expression": "any(not(target_os=\"macos\"),test)",
+      "count": 1,
+      "justification": "Other adapters do not wait for a Cocoa permission event. The retry transaction is shared."
+    },
+    {
+      "path": "Platform/Runtime.rs",
+      "kind": "attribute",
+      "expression": "unix",
+      "count": 2,
+      "justification": "Moved the existing device and inode identity service out of the WAV writer. Refuse unsafe cleanup before creating an export on unsupported filesystems."
+    },
+    {
+      "path": "Platform/Runtime.rs",
+      "kind": "attribute",
+      "expression": "windows",
+      "count": 2,
+      "justification": "Windows ownership checks use file handles and a volume serial plus file index for both directories and staged WAV files."
+    },
+    {
+      "path": "Platform/Runtime.rs",
+      "kind": "attribute",
+      "expression": "not(any(unix,windows))",
+      "count": 2,
+      "justification": "Refuse destructive cleanup on hosts without a filesystem identity service."
+    },
+    {
+      "path": "Platform/Runtime.rs",
+      "kind": "expression",
+      "expression": "any(unix,windows)",
+      "count": 1,
+      "justification": "The shared WAV writer requires a host capable of establishing file ownership."
+    },
+    {
+      "path": "Platform/NativeServices.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 2,
+      "justification": "Cocoa sound code editor calls and completion token moved from SoundSetup. Opening an unavailable editor returns an error."
+    },
+    {
+      "path": "Platform/NativeServices.rs",
+      "kind": "attribute",
+      "expression": "not(target_os=\"macos\")",
+      "count": 1,
+      "justification": "Cocoa sound code editor calls and completion token moved from SoundSetup. Opening an unavailable editor returns an error."
+    },
+    {
+      "path": "Platform/ExportDialog.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 1,
+      "justification": "One modeless export window interface with Cocoa symbols isolated from shared export jobs. Opening without a window adapter fails explicitly."
+    },
+    {
+      "path": "Platform/ExportDialog.rs",
+      "kind": "attribute",
+      "expression": "not(target_os=\"macos\")",
+      "count": 1,
+      "justification": "One modeless export window interface with Cocoa symbols isolated from shared export jobs. Opening without a window adapter fails explicitly."
+    },
+    {
+      "path": "Platform/Vst2Compat/native_worker/src/main.rs",
+      "kind": "attribute",
+      "expression": "windows",
+      "count": 4,
+      "justification": "VST2 native worker selects platform-specific editor/session bindings and their existing teardown functions. All requests share operate and run."
+    },
+    {
+      "path": "Platform/Vst2Compat/native_worker/src/main.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 3,
+      "justification": "VST2 native worker selects platform-specific editor/session bindings and their existing teardown functions. All requests share operate and run."
+    },
+    {
+      "path": "Platform/Vst2Compat/native_worker/src/protocol_io.rs",
+      "kind": "attribute",
+      "expression": "windows",
+      "count": 2,
+      "justification": "Native worker reserves the protocol stream using Windows handles or a duplicated file descriptor. No document or editor policy."
+    },
+    {
+      "path": "Platform/Vst2Compat/native_worker/src/protocol_io.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 1,
+      "justification": "Native worker reserves the protocol stream using Windows handles or a duplicated file descriptor. No document or editor policy."
+    },
+    {
+      "path": "Platform/PcmFile.rs",
+      "kind": "attribute",
+      "expression": "any(unix,windows)",
+      "count": 1,
+      "justification": "Only private temporary file creation, immutable mappings and release use OS APIs. Shared audio code preserves project format and capture behavior, with bounded in-memory backing on hosts without mappings."
+    },
+    {
+      "path": "Platform/PcmFile.rs",
+      "kind": "attribute",
+      "expression": "not(any(unix,windows))",
+      "count": 1,
+      "justification": "Only private temporary file creation, immutable mappings and release use OS APIs. Shared audio code preserves project format and capture behavior, with bounded in-memory backing on hosts without mappings."
+    },
+    {
+      "path": "Platform/PcmFile.rs",
+      "kind": "attribute",
+      "expression": "unix",
+      "count": 1,
+      "justification": "Only private temporary file creation, immutable mappings and release use OS APIs. Shared audio code preserves project format and capture behavior, with bounded in-memory backing on hosts without mappings."
+    },
+    {
+      "path": "Platform/PcmFile.rs",
+      "kind": "attribute",
+      "expression": "windows",
+      "count": 1,
+      "justification": "Only private temporary file creation, immutable mappings and release use OS APIs. Shared audio code preserves project format and capture behavior, with bounded in-memory backing on hosts without mappings."
+    },
+    {
+      "path": "Platform/PcmFile.rs",
+      "kind": "expression",
+      "expression": "any(unix,windows)",
+      "count": 1,
+      "justification": "Only private temporary file creation, immutable mappings and release use OS APIs. Shared audio code preserves project format and capture behavior, with bounded in-memory backing on hosts without mappings."
     }
   ]
 }

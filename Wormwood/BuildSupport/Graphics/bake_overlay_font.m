@@ -7,7 +7,7 @@ int main(int argc,const char **argv){@autoreleasepool{
  NSURL *fontURL=[NSURL fileURLWithPath:[root stringByAppendingPathComponent:@"Procedures/Fonts/AlegreyaSans-Regular.ttf"]];
  if(!CTFontManagerRegisterFontsForURL((__bridge CFURLRef)fontURL,kCTFontManagerScopeProcess,NULL))return 3;
  CTFontRef font=CTFontCreateWithName(CFSTR("AlegreyaSans-Regular"),32,NULL);
- size_t width=1024,height=1024;uint8_t *pixels=calloc(width*height,4);CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+ size_t width=1024,height=1536;uint8_t *pixels=calloc(width*height,4);CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
  CGContextRef ctx=CGBitmapContextCreate(pixels,width,height,8,width*4,cs,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
  CGContextSetRGBFillColor(ctx,1,1,1,1);CGContextSetShouldAntialias(ctx,true);
  NSMutableArray *glyphs=[NSMutableArray new];
@@ -25,6 +25,7 @@ int main(int argc,const char **argv){@autoreleasepool{
  CGContextDrawImage(ctx,CGRectMake(0,height-448-140,140,140),logo);
  // Pack the same baked sources as Cocoa with gutters between sprite cells.
  NSDictionary *drag=@{
+  @"Edison2D":@[@340,@548,@88,@88],
   @"Edison":@[@144,@448,@192,@192], @"Panel0":@[@340,@448,@96,@96],
   @"CompLaneIvory":@[@440,@448,@96,@96], @"GemMeter_Ivory":@[@540,@448,@96,@192],
   @"StockEQ0":@[@640,@448,@128,@128], @"AluminumClip":@[@772,@448,@248,@58],
@@ -45,12 +46,41 @@ int main(int argc,const char **argv){@autoreleasepool{
  CGImageSourceRef titleSource=CGImageSourceCreateWithURL((__bridge CFURLRef)titleURL,NULL);if(!titleSource)return 9;
  CGImageRef titleImage=CGImageSourceCreateImageAtIndex(titleSource,0,NULL);if(!titleImage)return 10;
  CGContextDrawImage(ctx,CGRectMake(0,height-640-300,1024,300),titleImage);CGImageRelease(titleImage);CFRelease(titleSource);
+ // Shape complete endonyms once. A per-codepoint atlas cannot join Arabic
+ // letters, reorder RTL runs or position the marks in Tamil correctly.
+ NSString *catalog=[root stringByAppendingPathComponent:@"Procedures/Locales/catalog.json"];
+ NSArray *languages=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:catalog] options:0 error:NULL];
+ if(!languages.count)return 11;
+ NSMutableDictionary *labels=[NSMutableDictionary dictionary];
+ int x=2,y=1026;
+ for(NSDictionary *item in languages){
+  NSString *name=item[@"name"];
+  NSDictionary *attrs=@{(__bridge id)kCTFontAttributeName:(__bridge id)font,
+    (__bridge id)kCTForegroundColorFromContextAttributeName:@YES};
+  NSAttributedString *text=[[NSAttributedString alloc]initWithString:name attributes:attrs];
+  CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+  for(id entry in (__bridge NSArray *)CTLineGetGlyphRuns(line)){
+   CTRunRef run=(__bridge CTRunRef)entry;
+   for(CFIndex i=0;i<CTRunGetGlyphCount(run);i++){
+    CGGlyph glyph;CTRunGetGlyphs(run,CFRangeMake(i,1),&glyph);
+    if(!glyph){NSLog(@"Missing language glyph in %@",name);return 12;}
+   }
+  }
+  int w=ceil(CTLineGetTypographicBounds(line,NULL,NULL,NULL))+10;
+  if(x+w+2>width){x=2;y+=56;}
+  if(y+54>=height||w>width-4)return 13;
+  CGContextSetTextPosition(ctx,x+5,height-y-38);
+  CTLineDraw(line,ctx);
+  CFRelease(line);
+  labels[name]=@[@(x),@(y),@(w),@54];
+  x+=w+4;
+ }
  CGContextSetRGBFillColor(ctx,1,1,1,1);CGContextFillRect(ctx,CGRectMake(width-1,0,1,1));
  NSString *out=[root stringByAppendingPathComponent:@"Procedures/Fonts/DesktopOverlay"];
  [[NSFileManager defaultManager]createDirectoryAtPath:out withIntermediateDirectories:YES attributes:nil error:nil];
  [[NSData dataWithBytes:pixels length:width*height*4]writeToFile:[out stringByAppendingPathComponent:@"atlas.rgba8"] atomically:YES];
- NSDictionary *manifest=@{@"width":@(width),@"height":@(height),@"cell":@64,@"font_size":@32,@"baseline":@44,@"left":@4,@"glyphs":glyphs,@"logo":@[@0,@448,@140,@140],@"title_logo":@[@0,@640,@1024,@300],@"drag":drag,@"edison":drag[@"Edison"]};
- [[NSJSONSerialization dataWithJSONObject:manifest options:NSJSONWritingPrettyPrinted error:nil]writeToFile:[out stringByAppendingPathComponent:@"atlas.json"] atomically:YES];
+ NSDictionary *manifest=@{@"width":@(width),@"height":@(height),@"cell":@64,@"font_size":@32,@"baseline":@44,@"left":@4,@"glyphs":glyphs,@"language_labels":labels,@"logo":@[@0,@448,@140,@140],@"title_logo":@[@0,@640,@1024,@300],@"drag":drag,@"edison":drag[@"Edison"]};
+ [[NSJSONSerialization dataWithJSONObject:manifest options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:nil]writeToFile:[out stringByAppendingPathComponent:@"atlas.json"] atomically:YES];
  CGImageRef image=CGBitmapContextCreateImage(ctx);NSURL *png=[NSURL fileURLWithPath:@"/tmp/mirror-overlay-atlas.png"];
  CGImageDestinationRef dst=CGImageDestinationCreateWithURL((__bridge CFURLRef)png,CFSTR("public.png"),1,NULL);CGImageDestinationAddImage(dst,image,NULL);CGImageDestinationFinalize(dst);
  CFRelease(dst);CGImageRelease(image);CGImageRelease(logo);CFRelease(source);CFRelease(font);CGContextRelease(ctx);CGColorSpaceRelease(cs);free(pixels);

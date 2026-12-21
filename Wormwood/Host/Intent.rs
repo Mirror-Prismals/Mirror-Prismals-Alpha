@@ -161,6 +161,23 @@ fn reachable(graph: &Graph, roots: impl IntoIterator<Item = String>) -> BTreeSet
     }
     seen
 }
+// System contracts store relative identifiers with '/' on every host. A
+// native display path is for opening a file, never for comparing that file
+// with a declared binding. Join components so Windows sees the same inventory
+// and a literal backslash in a Unix file name is left alone.
+fn contract_path(root: &Path, path: &Path) -> Result<String, String> {
+    let relative = path.strip_prefix(root).map_err(|e| e.to_string())?;
+    Ok(relative.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("/"))
+}
+
+#[test]
+fn source_inventory_uses_contract_paths() {
+    let root = Path::new("Wormwood");
+    let path = root.join("BaseSystem").join("LayerFive").join("ApplicationSystem.rs");
+    assert_eq!(contract_path(root, &path).unwrap(), "BaseSystem/LayerFive/ApplicationSystem.rs");
+    assert!(contract_path(root, Path::new("unrelated.rs")).is_err());
+}
+
 fn source_inventory(
     root: &Path,
     folder: &Path,
@@ -183,12 +200,7 @@ fn source_inventory(
             .and_then(|s| s.to_str())
             .is_some_and(|s| matches!(s, "rs" | "m" | "mm" | "c" | "cc" | "cpp" | "h" | "hpp" | "vert" | "frag" | "wgsl" | "ck"))
         {
-            result.insert(
-                path.strip_prefix(root)
-                    .map_err(|e| e.to_string())?
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+            result.insert(contract_path(root, &path)?);
         }
     }
     Ok(())

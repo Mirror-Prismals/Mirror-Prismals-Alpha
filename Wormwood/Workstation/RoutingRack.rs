@@ -32,6 +32,7 @@ struct Section { name: &'static str, sources: Vec<Endpoint>, targets: Vec<Endpoi
 fn sections(tracks: &[Value]) -> Vec<Section> {
     let audio:Vec<_> = tracks.iter().filter(|t| matches!(t["kind"].as_str(),Some("audio"|"midi"|"channel"))).collect();
     let matrices:Vec<_> = tracks.iter().filter(|t|t["kind"]=="matrix").collect();
+    let mixes:Vec<_> = tracks.iter().filter(|t|t["kind"]=="mix").collect();
     let named = |t: &Value, key| {let mut e=endpoint(t["id"].as_str().unwrap_or(""),key,t["name"].as_str().unwrap_or("BUS"));e.color=row_color(t);e};
     let stems = || STEMS.iter().map(|s|endpoint(s,"rack_stem",s)).collect();
     let mut result=vec![];
@@ -50,17 +51,23 @@ fn sections(tracks: &[Value]) -> Vec<Section> {
         audio.iter().map(|t|named(t,"rack_input")).chain(matrices.iter().map(|t|named(t,"rack_matrix_in"))).collect());
     add("TRACKS > PLATE",audio.iter().map(|t|named(t,"rack_direct")).collect(),
         vec![endpoint(super::channels::PLATE_OUTPUT,"rack_plate","PLATE")]);
-    add("MATRIX > ARRAY",matrices.iter().map(|t|named(t,"rack_matrix_out")).collect(),STEMS.iter().map(|s|endpoint(s,"rack_sink",s)).collect());
+    // These two tables edit the same output field. Patching a mix
+    // replaces the direct route, so both cannot light at once.
+    let outputs = || matrices.iter().map(|t| named(t,"rack_matrix_out")).collect();
+    add("MATRIX > DIRECT OUT", outputs(), STEMS.iter().map(|s|endpoint(s,"rack_sink",s)).collect());
+    add("MATRIX > MIX BUS", outputs(), mixes.iter().map(|t|named(t,"rack_mix_in")).collect());
+    add("MIX BUS > MONITOR", mixes.iter().map(|t|named(t,"rack_mix_out")).collect(),
+        vec![endpoint("monitor","rack_monitor","MON")]);
     result
 }
 fn active(tracks:&[Value], s:&Endpoint,t:&Endpoint)->bool {
-    let row=|id:&str|tracks.iter().find(|v|v["id"]==id);
-    let Some(v)=row(&s.id).or_else(||row(&t.id)) else{return false;};
+    let owner = if s.key == "rack_stem" { &t.id } else { &s.id };
+    let Some(v)=tracks.iter().find(|v|v["id"]==*owner) else{return false;};
     match (s.key,t.key) {
         ("rack_left"|"rack_right","rack_stem") => v["output"].as_str().unwrap_or("").is_empty() && v[if s.key=="rack_left"{"output_bus_l"}else{"output_bus_r"}].as_str().unwrap_or("OFF")==t.id,
         ("rack_direct",_) => s.id!=t.id && v["output"]==t.id,
         ("rack_stem","rack_matrix_in") => v["input"].as_str().unwrap_or("L")==s.id,
-        ("rack_stem","rack_mix_in") => true,
+        ("rack_matrix_out","rack_mix_in") => v["output"]==t.id,
         ("rack_matrix_out","rack_sink") => v["output"].as_str().unwrap_or("flown_array")=="flown_array" && v["output_channel"].as_str().unwrap_or("L")==t.id,
         ("rack_mix_out","rack_monitor") => v["output"]!="OFF",
         _=>false,
@@ -85,25 +92,46 @@ fn layout(tracks:&[Value],r:[f64;4],scroll:f64,inputs:usize)->Layout {
     let advance = font * 0.55;
     let visible=|y:f64,h:f64| y>=r[1]+40. && y+h<=r[1]+r[3]-38.;
     let text=|labels:&mut Vec<Value>,x:f64,y:f64,s:&str,n:usize|labels.push(json!({"point":[x,y],"text":s.to_uppercase().chars().take(n).collect::<String>(),"size":font}));
+    // Distinct short names are important on the narrow panel, where
+    // truncating every Matrix or Mix Bus label would give identical cells.
+    let caption = |port:&Endpoint, n:usize| {
+        if port.name.chars().count() <= n { return port.name.clone(); }
+        if matches!(port.key, "rack_mix_in"|"rack_mix_out") {
+            let index = tracks.iter().filter(|t| t["kind"]=="mix")
+                .position(|t| t["id"]==port.id).unwrap_or(0) + 1;
+            return if n >= 2 + index.to_string().len() { format!("MX{index}") }
+                else { index.to_string() };
+        }
+        port.name.strip_prefix("Matrix ").unwrap_or(&port.name).to_owned()
+    };
     for section in sections(tracks) {
+        // One or two listening buses can use the entire available heading
+        // width. Keep four-column spacing on the stem and direct tables.
+        let cell_w = if section.targets.first().is_some_and(|t| matches!(t.key,"rack_mix_in"|"rack_monitor")) {
+            (face_width - label_w) / section.targets.len() as f64
+        } else { cell_w };
         let table_width = label_w + cell_w * section.targets.len() as f64;
         let left = face_left + (face_width - table_width) * 0.5;
         if visible(y,14.) {text(&mut labels,face_left,y,section.name,(face_width / advance) as usize);}
         y+=22.;
         for (i,t) in section.targets.iter().enumerate() {
-            if visible(y,14.) {text(&mut labels,left+label_w+i as f64*cell_w,y,&t.name,((cell_w-3.)/advance).max(1.) as usize);labels.last_mut().unwrap()["color"]=json!(super::track_color::label(t.color));}
+            if visible(y,14.) {
+                let limit=((cell_w-3.)/advance).max(1.) as usize;
+                text(&mut labels,left+label_w+i as f64*cell_w,y,&caption(t,limit),limit);
+                labels.last_mut().unwrap()["color"]=json!(super::track_color::label(t.color));
+            }
         }
         y+=22.;
         for source in section.sources {
             if visible(y,26.) {
-                text(&mut labels,left,y+7.,&source.name,((label_w-6.)/advance) as usize);
+                let limit=((label_w-6.)/advance).max(1.) as usize;
+                text(&mut labels,left,y+7.,&caption(&source,limit),limit);
                 labels.last_mut().unwrap()["color"]=json!(super::track_color::label(source.color));
                 for (i,target) in section.targets.iter().enumerate() {
-                    let fixed=target.key=="rack_mix_in";
                     let disabled=source.key=="rack_direct" && source.id==target.id;
                     controls.push(Control{rect:[left+label_w+i as f64*cell_w,y,cell_w-3.,26.],
                         track:json!([source.id,source.key,target.id,target.key]).to_string(),
-                        key:if fixed||disabled{"rack_fixed"}else{"rack_cell"},text:format!("{} > {}",source.name,target.name),
+                        key:if disabled{"rack_fixed"}else{"rack_cell"},text:format!("{} > {}",source.name,target.name),
                         active:active(tracks,&source,target),arm:0,crosswalk:false});
                 }
             }
@@ -216,6 +244,10 @@ fn connection(
             p["id"] = json!(t);
             p["input"] = json!(s);
             p["bus_edit"] = json!(true);
+        }
+        ("rack_matrix_out", "rack_mix_in") => {
+            p["bus_edit"] = json!(true);
+            p["output"] = json!(t);
         }
         ("rack_matrix_out", "rack_sink" | "rack_off") => {
             p["bus_edit"] = json!(true);
@@ -463,7 +495,8 @@ mod tests {
         let d=doc();let before=d.clone();let r=[0.,0.,380.,1800.];let c=controls(&rows(&d),r,0.,2);
         assert!(cell(&c,"a","rack_left","FF").active);assert!(!cell(&c,"a","rack_left","L").active);
         assert!(cell(&c,"mat","rack_matrix_out","L").active);
-        assert!(!c.iter().any(|c|c.track.contains("rack_mix")));
+        assert!(!cell(&c,"mat","rack_matrix_out","mix").active);
+        assert!(cell(&c,"mix","rack_mix_out","monitor").active);
         let packet=State::default().presentation(&d,r,0.,&c,false);
         assert!(packet["shapes"].as_array().unwrap().iter().all(|s|s.get("line").is_none()));
         assert_eq!(d,before);

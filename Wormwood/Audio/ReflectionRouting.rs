@@ -1,7 +1,7 @@
 //! Material reflection routing on a dedicated worker. No geometry or allocation
 //! reaches the native callback; it receives only complete fixed-size snapshots.
 use super::{V, acoustic::Listener, geometry::Geometry, line_array::Cabinet,
-    reflection_dsp::{Late, Route}, reflections::{Prepared, Tap, MAX_TAPS}};
+    reflection_dsp::Route, reflections::{Prepared, Tap, MAX_TAPS}};
 use std::sync::{Arc, mpsc};
 
 pub(crate) const BUSES: usize = 17;
@@ -65,10 +65,12 @@ pub(crate) fn prepare<G: Geometry>(prepared: &Prepared, geometry: &G,
     listener: Listener, emitters: &[Emitter], mono: bool) -> Snapshot {
     let mut result = Snapshot { right: super::unit(super::cross(listener.forward, listener.up)),
         ..Snapshot::default() };
-    let decay = prepared.decay(geometry, listener.position);
     let mut taps: [Vec<Tap>; BUSES] = std::array::from_fn(|_| Vec::new());
     for emitter in emitters {
         if emitter.bus >= BUSES || !emitter.gain.is_finite() || emitter.gain <= 0. { continue; }
+        // The theatre reserves four independent PA buses. The mechanical
+        // plate and ambient sources use separate buses and source models.
+        result.routes[emitter.bus].cabinet |= emitter.cabinet.is_some();
         for mut tap in prepared.solve(geometry, emitter.position, listener.position) {
             let receiver = if mono {
                 (0.5 * (1. + super::dot(tap.direction, super::unit(listener.forward)))).clamp(0., 1.) as f32
@@ -93,16 +95,6 @@ pub(crate) fn prepare<G: Geometry>(prepared: &Prepared, geometry: &G,
         route.gain = 1.;
         route.count = candidates.len();
         route.taps[..route.count].copy_from_slice(candidates);
-        if let Some(rt60) = decay {
-            // The diffuse tail is an explicitly bounded statistical extension
-            // of arrived energy, not another copy of the original dry signal.
-            // RT60 follows measured enclosure/material loss; the 0.12 send is
-            // a wet balance coefficient rather than a calibrated room level.
-            route.late = Late { rt60,
-                predelay_seconds: candidates.first().map_or(0.,|tap|tap.delay_seconds),
-                gain: std::array::from_fn(|band|
-                    (0.12 * candidates.iter().map(|tap|tap.bands[band].powi(2)).sum::<f32>().sqrt()).min(0.4)) };
-        }
     }
     result
 }
@@ -114,7 +106,7 @@ impl Worker {
     pub fn update(&mut self, geometry: Arc<crate::terrain::material_geometry::Surface>,
         listener: Listener, emitters: Vec<Emitter>, mono: bool, time: f64)
         -> Result<Option<Snapshot>, String> {
-        if cfg!(target_arch="wasm32") {
+        if crate::platform_profile::CURRENT.browser_host() {
             let key=request_key(geometry.revision(),listener,&emitters,mono);
             if self.last_request!=Some(key) && time>=self.next_update {
                 self.snapshot=Some(prepare(&Prepared::new(geometry.as_ref()),geometry.as_ref(),listener,&emitters,mono));
@@ -192,6 +184,7 @@ fn request_key(revision:u64,listener:Listener,emitters:&[Emitter],mono:bool)->u6
         emitter.position.map(f64::to_bits).hash(&mut hash);
         if let Some(cabinet)=&emitter.cabinet {
             cabinet.forward.map(f64::to_bits).hash(&mut hash);cabinet.up.map(f64::to_bits).hash(&mut hash);
+            cabinet.off_axis_pressure.map(f32::to_bits).hash(&mut hash);
             cabinet.band_gain.map(f32::to_bits).hash(&mut hash);
             cabinet.horizontal.map(f32::to_bits).hash(&mut hash);cabinet.vertical.map(f32::to_bits).hash(&mut hash);
         }
@@ -207,11 +200,65 @@ fn request_key(revision:u64,listener:Listener,emitters:&[Emitter],mono:bool)->u6
             "solids":[],"triangles":[[[0,-20,-20],[0,20,-20],[0,20,20]],
             [[0,-20,-20],[0,20,20],[0,-20,20]]],"triangle_materials":["stone","stone"]})).unwrap()
     }
+    #[test]
+    fn cabinet_and_stone_echo_lose_treble_over_their_own_flight_distances() {
+        use super::super::{line_array, reflection_dsp};
+        let mut direct = line_array::Mixer::new(48000).unwrap();
+        let mut wet = reflection_dsp::Mixer::new(48000, 1).unwrap();
+        let geometry = wall();
+        let prepared = Prepared::new(&geometry);
+        let mut render = |distance: f64, hz: f64, mono: bool| {
+            // Source and echo receiver coincide. Only the round trip to the
+            // wall is long. The direct receiver is a full path length away.
+            let c = Cabinet { id: 1, bus: 0, position: [distance/2.,0.,0.],
+                forward: [-1.,0.,0.], up: [0.,1.,0.], horizontal: [90.;3],
+                vertical: [30.;3], off_axis_pressure: [0.;3], band_gain: [1.;3], gain: 1. };
+            let ear = Listener { position: c.position, forward: c.forward, up: c.up };
+            let echo = prepare(&prepared, &geometry, ear, &[Emitter::cabinet(&c)], mono);
+            assert_eq!(echo.routes[0].count, 1);
+            assert!((echo.routes[0].taps[0].delay_seconds * 343. - distance as f32).abs() < 0.001);
+            let mut routes = line_array::Routes::default();
+            routes.count = 1;
+            let receiver = [-distance/2.,0.,0.];
+            routes.voices[0] = if mono {
+                c.microphone(receiver, [1.,0.,0.], [1.;3])
+            } else {
+                c.route(receiver, [0.,0.,1.], [1.;3])
+            };
+            direct.reset();
+            direct.set_routes(routes);
+            wet.reset();
+            let start = (distance * 48000. / 343.).round() as usize + 12000;
+            let mut power = [0_f64; 2];
+            for i in 0..start+6144 {
+                let tone = (std::f64::consts::TAU * hz * i as f64 / 48000.).sin() as f32;
+                let dry = direct.frame([tone,0.,0.,0.]);
+                let bounce = wet.frame(&[tone], &echo.routes, echo.right, mono);
+                if i >= start {
+                    for (p, [l,r]) in power.iter_mut().zip([dry,bounce]) {
+                        *p += f64::from(l*l + r*r);
+                    }
+                }
+            }
+            power
+        };
+        for mono in [false,true] {
+            // 20 dB from pressure spreading, plus 308.7 m of air.
+            for (hz, expected) in [(375.,20.65), (6000.,39.08), (8000.,52.50)] {
+                let near = render(34.3,hz,mono);
+                let far = render(343.,hz,mono);
+                for channel in 0..2 {
+                    let loss = 10. * (near[channel]/far[channel]).log10();
+                    assert!((loss-expected).abs() < 1.4, "mono={mono}, path {channel}, {hz} Hz: {loss} dB");
+                }
+            }
+        }
+    }
     #[test] fn cabinet_departure_and_microphone_arrival_use_the_reflected_path() {
         let wall=wall();let prepared=Prepared::new(&wall);
         let listener=Listener{position:[2.,0.,0.],forward:[-1.,0.,0.],up:[0.,1.,0.]};
         let cabinet=Cabinet{id:1,bus:0,position:[3.,0.,0.],forward:[-1.,0.,0.],up:[0.,1.,0.],
-            horizontal:[30.;3],vertical:[30.;3],band_gain:[1.;3],gain:1.};
+            horizontal:[30.;3],vertical:[30.;3],off_axis_pressure:[0.;3],band_gain:[1.;3],gain:1.};
         let front=prepare(&prepared,&wall,listener,&[Emitter::cabinet(&cabinet)],true);
         assert_eq!(front.routes[0].count,1);
         assert!((front.routes[0].taps[0].delay_seconds-5./343.).abs()<1e-6);
@@ -229,7 +276,6 @@ fn request_key(revision:u64,listener:Listener,emitters:&[Emitter],mono:bool)->u6
             Emitter::omni([7.,0.,0.],0,1.)],false);
         assert_eq!(result.routes[0].count,2);
         assert!(result.routes[0].taps[1].delay_seconds>result.routes[0].taps[0].delay_seconds);
-        assert_eq!(result.routes[0].late.gain,[0.;3],"one open wall cannot create a room tail");
     }
     #[test] fn authored_theatre_routes_valid_material_reflections_for_its_physical_rig() {
         let venue=crate::theatre::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
@@ -238,7 +284,7 @@ fn request_key(revision:u64,listener:Listener,emitters:&[Emitter],mono:bool)->u6
             let cabinet=Cabinet {id:id as u64,bus:speaker.bus as usize,
                 position:speaker.acoustic_position(),forward:speaker.forward(),up:[0.,1.,0.],
                 horizontal:speaker.horizontal.map(|v|v as f32),vertical:speaker.vertical.map(|v|v as f32),
-                band_gain:speaker.bands.map(|v|v as f32),gain:speaker.gain as f32};
+                off_axis_pressure:speaker.off_axis_pressure.map(|v|v as f32),band_gain:speaker.bands.map(|v|v as f32),gain:speaker.gain as f32};
             Emitter::cabinet(&cabinet)
         }).collect::<Vec<_>>();
         let listener=Listener{position:[0.,2.,-10.],forward:[0.,0.,1.],up:[0.,1.,0.]};
@@ -248,6 +294,17 @@ fn request_key(revision:u64,listener:Listener,emitters:&[Emitter],mono:bool)->u6
         let count:usize=result.routes.iter().map(|route|route.count).sum();
         assert!(count>0,"authored theatre must provide audible reflected paths");
         eprintln!("authored theatre: {count} selected material arrivals from {} cabinets in {:?}",emitters.len(),start.elapsed());
+
+        // The front fills are hidden by the stage lip and wing here. Nearby
+        // trim used to evict every room surface that could reach this point.
+        let wing = Listener {position:[-19.,4.,25.], ..listener};
+        let fills: Vec<_> = emitters.into_iter().filter(|e| e.bus == 2).collect();
+        assert_eq!(fills.len(), 4);
+        assert!(fills.iter().all(|e| !venue.visible(e.position, wing.position, 180.)));
+        let wet = prepare(&prepared, &venue, wing, &fills, false);
+        let route = &wet.routes[2];
+        assert!(route.count > 0 && route.taps[..route.count].iter().any(|tap| energy(tap) > 0.));
+        assert!(super::super::reflection_dsp::valid(route));
     }
     #[test] fn continuous_surface_worker_geometry_accepts_the_same_authored_theatre() {
         let venue=crate::theatre::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
@@ -263,7 +320,7 @@ fn request_key(revision:u64,listener:Listener,emitters:&[Emitter],mono:bool)->u6
             let cabinet=Cabinet {id:id as u64,bus:speaker.bus as usize,
                 position:super::super::add(origin,speaker.acoustic_position()),forward:speaker.forward(),up:[0.,1.,0.],
                 horizontal:speaker.horizontal.map(|v|v as f32),vertical:speaker.vertical.map(|v|v as f32),
-                band_gain:speaker.bands.map(|v|v as f32),gain:speaker.gain as f32};
+                off_axis_pressure:speaker.off_axis_pressure.map(|v|v as f32),band_gain:speaker.bands.map(|v|v as f32),gain:speaker.gain as f32};
             Emitter::cabinet(&cabinet)
         }).collect::<Vec<_>>();
         let listener=Listener{position:super::super::add(origin,[0.,2.,-10.]),
@@ -274,5 +331,68 @@ fn request_key(revision:u64,listener:Listener,emitters:&[Emitter],mono:bool)->u6
         assert!(result.routes.iter().all(super::super::reflection_dsp::valid));
         assert!(result.routes.iter().map(|route|route.count).sum::<usize>()>0);
         eprintln!("continuous surface theatre routing {} emitters: {elapsed:?}",emitters.len());
+    }
+}
+
+/// Repeatable fixed-input level check using real theatre geometry, all four
+/// front fills, three simultaneous tones, and the playback mixers. No device.
+#[cfg(test)]
+#[test]
+#[ignore = "offline theatre response measurement"]
+fn theatre_cabinet_walk() {
+    use super::{add, line_array, reflection_dsp};
+    let venue = crate::theatre::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let state = crate::base_system::layer_two::theatre_system::State {
+        venue: Some(Arc::new(venue)),
+        ..Default::default()
+    };
+    let venue = state.venue.as_deref().unwrap();
+    let cabinets: Vec<_> = state.cabinets().into_iter().filter(|c| c.bus == 2).collect();
+    let sources: Vec<_> = cabinets.iter().map(Emitter::cabinet).collect();
+    let room = Prepared::new(venue);
+    let p = cabinets[0].position;
+    for (name, pos) in [
+        ("front", add(p, [0., 0., -2.])),
+        ("above", add(p, [0., 2., 0.])),
+        ("rear", add(p, [0., 0., 2.])),
+        ("wing", [-19., 4., 25.]),
+        ("aisle", [0., 2., -8.]),
+    ] {
+        let listener = Listener {
+            position: pos,
+            forward: [0., 0., 1.],
+            up: [0., 1., 0.],
+        };
+        let wet = prepare(&room, venue, listener, &sources, false);
+        let routes = line_array::settled_routes(venue, listener, &cabinets, false);
+        let mut dry = line_array::Mixer::new(48000).unwrap();
+        dry.set_routes(routes);
+        let mut echo = reflection_dsp::Mixer::new(48000, 1).unwrap();
+        let mut power = [0f64; 3];
+        for n in 0..48000 {
+            let x = [180., 700., 4000.]
+                .map(|f| (std::f64::consts::TAU * f * n as f64 / 48000.).sin() as f32)
+                .iter()
+                .sum::<f32>()
+                * 0.1;
+            let a = dry.frame([0., 0., x, 0.]);
+            let b = echo.frame(&[x], &wet.routes[2..3], wet.right, false);
+            if n >= 24000 {
+                for ear in 0..2 {
+                    for (sum, y) in power.iter_mut().zip([a[ear], b[ear], a[ear] + b[ear]]) {
+                        *sum += (y as f64).powi(2);
+                    }
+                }
+            }
+        }
+        let db = power.map(|v| 10. * (v / 48000.).max(1e-24).log10());
+        eprintln!(
+            "PA {name} transmitted/echo/total dBFS {db:.2?}, taps {}, first bands {:?}",
+            wet.routes[2].count, routes.voices[0].bands
+        );
+        assert!(power.iter().all(|v| v.is_finite() && *v > 0.));
+        if matches!(name, "above" | "rear") {
+            assert!(routes.voices[0].bands.iter().all(|v| *v > 0.));
+        }
     }
 }

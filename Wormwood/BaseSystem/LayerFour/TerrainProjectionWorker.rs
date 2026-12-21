@@ -57,7 +57,7 @@ impl Drop for Worker {
 }
 thread_local! {static WORKER:std::cell::RefCell<Option<Worker>>=const{std::cell::RefCell::new(None)};}
 pub(super) fn enabled() -> bool {
-    cfg!(target_os = "macos")
+    crate::platform_profile::CURRENT.scene_workers()
         && !cfg!(test)
         && std::env::var("WORMWOOD_GAME_TERRAIN_SYNC").as_deref() != Ok("1")
 }

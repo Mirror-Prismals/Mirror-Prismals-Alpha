@@ -142,14 +142,19 @@ pub(crate) fn valid(v: &Value) -> bool {
                                 })
                         }))
                     && (g["preview_artwork"].is_null() || g["preview_artwork"].as_array().is_some_and(|art| {
-                        art.len()<=32 && art.iter().all(|a|rect(&a["rect"]) && matches!(a["preview"].as_str(),Some("audio"|"midi"|"cc"|"cc3d"|"meter"|"comp"|"matrix"|"mix"|"eq"|"tape"))
+                        art.len()<=32 && art.iter().all(|a|rect(&a["rect"]) && matches!(a["preview"].as_str(),Some("audio"|"midi"|"cc"|"cc3d"|"varispeed"|"meter"|"comp"|"matrix"|"mix"|"eq"|"tape"))
                             && (a["preview"]!="tape" || ((a["waveform_rows"].is_null() || a["waveform_rows"].as_array().is_some_and(|rows|rows.len()<=512&&rows.iter().all(|r|numbers(r,10)))) && matches!(a["clip_finish"].as_str(),Some("liquid-ink"|"porcelain"|"porcelain-bare"|"classic-tape"|"aluminum"|"black-aluminum"))))
                             && (a["preview"]!="eq" || valid(&serde_json::json!({"groups":[{"clip":a["rect"],"labels":[],"graphs":[a["eq"]]}]}))))
                     }))
                     && (g["preview_images"].is_null() || g["preview_images"].as_array().is_some_and(|images| {
                         images.len()<=32 && images.iter().all(|image| rect(&image["rect"])
-                            && (image["liquid_color"].is_null() || image["liquid_color"].as_u64().is_some_and(|n|n<=0xffffff))
-                            && image["png"].as_str().is_some_and(|data|data.len()<=4_194_304 && data.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'+'|b'/'|b'='))))
+                            && if image["keyboard_key"].is_null() {
+                                (image["liquid_color"].is_null() || image["liquid_color"].as_u64().is_some_and(|n|n<=0xffffff))
+                                    && image["png"].as_str().is_some_and(|data|data.len()<=4_194_304 && data.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'+'|b'/'|b'=')))
+                            } else {
+                                image["png"].is_null() && image["liquid_color"].is_null()
+                                    && matches!(image["keyboard_key"].as_str(),Some("white"|"white_down"|"black"|"black_down"))
+                            })
                     }))
                     && (g["graphs"].is_null()
                         || g["graphs"].as_array().is_some_and(|graphs| {

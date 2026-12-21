@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 #[path="WorkstationBaked.rs"] mod baked;
+#[path="MonitorTransfer.rs"] mod monitor_transfer;
 #[path="SampleGalaxy.rs"] mod sample_galaxy;
 #[path="DesktopOverlay.rs"] mod desktop_overlay;
 #[path="WorkstationPrerender.rs"]
@@ -129,12 +130,36 @@ unsafe extern "C" fn error(
         errors.push(format!("WebGPU error {kind}: {}", string(message)));
     }
 }
+// A reset can complete a pending poll without a normal validation error.
+// Report it during that poll, before native code sees another submission.
+unsafe extern "C" fn device_lost(
+    _device: *const WGPUDevice,
+    reason: WGPUDeviceLostReason,
+    message: WGPUStringView,
+    _a: *mut c_void,
+    _b: *mut c_void,
+) {
+    if matches!(reason, WGPUDeviceLostReason_Destroyed | WGPUDeviceLostReason_InstanceDropped) {
+        return;
+    }
+    if let Ok(mut errors) = ERRORS.lock() {
+        errors.push(format!("WebGPU device lost ({reason}): {}", string(message)));
+    }
+}
 fn check_errors() -> Result<(), String> {
     let mut errors = ERRORS.lock().map_err(|_| "WebGPU error queue poisoned")?;
     if errors.is_empty() {
         Ok(())
     } else {
         Err(std::mem::take(&mut *errors).join("; "))
+    }
+}
+
+fn presentation_latency(workstation:bool)->Result<Option<u32>,String>{
+    if workstation {
+        requested_surface_latency(std::env::var("WORMWOOD_WORKSTATION_SURFACE_LATENCY").ok().as_deref())
+    } else {
+        Ok((std::env::var("WORMWOOD_GAME_FIFO_OVERLAP").as_deref()!=Ok("0")).then_some(2))
     }
 }
 
@@ -1188,6 +1213,51 @@ impl Drop for RubyResponsePipeline {
 }
 #[path="WorldBackdropWebGPU.rs"] mod world_backdrop;
 #[path="WorkstationWorldImage.rs"] mod world_image;
+
+// Both formats contain exactly six vec4s per triangle. Game scenes already
+// arrive as P0 P1 P2 A0 A1 A2. Workstation shaders, including their captured
+// camera and meter buffers, share P0 A0 P1 A1 P2 A2 and require the full copy.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SceneVertexLayout {
+    Interleaved,
+    TriangleRows,
+}
+impl SceneVertexLayout {
+    fn select(direct: bool, workstation: bool, world_backdrop: bool) -> Self {
+        if direct && !workstation && !world_backdrop {
+            Self::TriangleRows
+        } else {
+            Self::Interleaved
+        }
+    }
+
+    fn source(self, source: &str) -> Result<String, String> {
+        const DEFAULT: &str = "const gameTriangleRows = false;";
+        if self == Self::Interleaved {
+            return Ok(source.to_owned());
+        }
+        if !source.contains(DEFAULT) {
+            return Err("Scene shader is missing the triangle layout selector".into());
+        }
+        Ok(source.replacen(DEFAULT, "const gameTriangleRows = true;", 1))
+    }
+
+    fn upload<'a>(self, triangles: &'a [[f32; 24]], cpu_vertices: &'a mut Vec<f32>) -> &'a [f32] {
+        match self {
+            Self::Interleaved => {
+                super::scene::interleave_batch(triangles, cpu_vertices);
+                cpu_vertices
+            }
+            Self::TriangleRows => {
+                // Only sky detection reads back the game's CPU-side vertices.
+                // Keep its two triangles in the same format as the workstation.
+                super::scene::interleave_batch(&triangles[..triangles.len().min(2)], cpu_vertices);
+                triangles.as_flattened()
+            }
+        }
+    }
+}
+
 pub(super) struct Client {
     world: Option<world_backdrop::World>,
     world_active: bool,
@@ -1221,6 +1291,12 @@ pub(super) struct Client {
     camera_feed_capture:bool,
     background_target:WGPUTexture,
     background_size:[u32;2],
+    live_monitor: Option<monitor_transfer::Transfer>,
+    // Only the game compositor owns these two intermediate textures. A
+    // ready pair is valid until *any* source upload or target replacement.
+    reuse_game_layers: bool,
+    game_layers: Option<([u32;2],[u32;4],u32)>,
+    composited_repeats: u64,
     surface_acquisitions:u64,
     adapter: WGPUAdapter,
     device: WGPUDevice,
@@ -1259,6 +1335,7 @@ pub(super) struct Client {
     feature_counts: Option<[f32; 4]>,
     specialization_error: Option<String>,
     vertex_buffer: WGPUBuffer,
+    direct_triangles: bool,
     vertices: Vec<f32>,
     camera_vertices:u32,
     fullscreen_tail:bool,meter_split_draws:u64,
@@ -1288,6 +1365,14 @@ pub(super) struct Client {
     pub info: Value,
 }
 impl Client {
+    fn scene_vertex_layout(&self) -> SceneVertexLayout {
+        SceneVertexLayout::select(self.direct_triangles, self.workstation, self.world_active)
+    }
+
+    fn scene_vertex_source(&self, source: &str) -> Result<String, String> {
+        self.scene_vertex_layout().source(source)
+    }
+
     pub(super) fn set_workstation_drag(&mut self, label: &Value) -> bool {
         let sprite = if desktop_overlay::has_drag_label(label) { label.clone() } else { Value::Null };
         if self.workstation_drag == sprite { return false; }
@@ -1352,7 +1437,9 @@ impl Client {
             api,
             instance: ptr::null_mut(),
             surface: ptr::null_mut(),
-            diagnostic_offscreen,diagnostic_target:ptr::null_mut(),hidden_scene:false,camera_feed_capture:false,background_target:ptr::null_mut(),background_size:[0;2],surface_acquisitions:0,
+            diagnostic_offscreen,diagnostic_target:ptr::null_mut(),hidden_scene:false,camera_feed_capture:false,background_target:ptr::null_mut(),background_size:[0;2],live_monitor:None,surface_acquisitions:0,
+            reuse_game_layers:!workstation && std::env::var("WORMWOOD_GAME_REUSE_LAYERS").as_deref()!=Ok("0"),
+            game_layers:None,composited_repeats:0,
             frozen_mode,frozen_diagnostic:None,
             workstation_uploaded:vec![],workstation_upload_bytes:0,workstation_upload_calls:0,incremental_mode,refresh_validation:refresh_validation::Validation::requested()?,surface_resizes:0,final_mode,final_retention:None,final_probe,motion_comparison:std::env::var("WORMWOOD_WORKSTATION_MOTION_COMPARE").is_ok()||crate::workstation::benchmark::motion_input::enabled(),motion_bank:None,
             adapter: ptr::null_mut(),
@@ -1389,6 +1476,8 @@ impl Client {
             feature_counts: None,
             specialization_error: None,
             vertex_buffer: ptr::null_mut(),
+            // Select once. The upload and all pipelines must always agree.
+            direct_triangles: std::env::var("WORMWOOD_GAME_DIRECT_TRIANGLES").as_deref() != Ok("0"),
             vertices: Vec::new(),
             camera_vertices:0,
             fullscreen_tail:false,meter_split_draws:0,
@@ -1632,6 +1721,7 @@ impl Client {
             },
             deviceLostCallbackInfo: WGPUDeviceLostCallbackInfo {
                 mode: WGPUCallbackMode_AllowProcessEvents,
+                callback: Some(device_lost),
                 ..Default::default()
             },
             uncapturedErrorCallbackInfo: WGPUUncapturedErrorCallbackInfo {
@@ -1685,7 +1775,7 @@ impl Client {
         if usages & usage != usage {
             return Err("WebGPU surface does not support diagnostic readback".into());
         }
-        let requested_latency=if !workstation&&std::env::var("WORMWOOD_GAME_FIFO_OVERLAP").as_deref()!=Ok("0"){Some(2)}else if workstation {requested_surface_latency(std::env::var("WORMWOOD_WORKSTATION_SURFACE_LATENCY").ok().as_deref())?}else{None};
+        let requested_latency=presentation_latency(workstation)?;
         // Bindgen uses the installed wgpu.h ABI. Keep the chained descriptor
         // alive through the synchronous configure call; default passes no extras.
         let surface_extras=requested_latency.map(|latency|WGPUSurfaceConfigurationExtras{
@@ -1727,6 +1817,9 @@ impl Client {
         } else {
             "Procedures/Shaders/triangle.wgsl"
         })?;
+        if !workstation {
+            source = c.scene_vertex_source(&source)?;
+        }
         if workstation&&crate::workstation::render_defaults::enabled("WORMWOOD_WORKSTATION_PLAIN_BACKDROP"){source=backdrop::source(&source)?;}
         // The base pipeline still supplies the scene bind-group layout, but
         // production baked workstations must not compile the retired optical
@@ -1808,7 +1901,7 @@ impl Client {
             return Err("WebGPU pipeline creation failed".into());
         }
         let uniform = WGPUBufferDescriptor {
-            label: view("Interleaved scene vertices"),
+            label: view("Scene vertices"),
             size: crate::scene_limits::SCENE_BUFFER_BYTES,
             usage: WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | if frozen_mode!=0||incremental_mode{WGPUBufferUsage_CopySrc}else{0},
             ..Default::default()
@@ -1915,6 +2008,7 @@ impl Client {
             "presentation":{"requested_maximum_frame_latency":requested_latency,"extension_supplied":surface_extras.is_some(),
                 "native_version_raw":native_version,"native_configuration":native_presentation,"selected":"FIFO","selected_code":WGPUPresentMode_Fifo,"supported_codes":present_modes,"physical_scanout_hz":Value::Null,"scope":"Existing FIFO retained. Surface acquisition wall time is measured separately from main-thread pacing; present success is not a scanout timestamp."}});
         (api.wgpuAdapterInfoFreeMembers)(info);
+        c.info["scene_direct_triangles"] = json!(c.scene_vertex_layout() == SceneVertexLayout::TriangleRows);
         c.wait()?;
         if workstation && baked::enabled() {
             c.baked=Some(baked::Pipeline::new(&c,root,&source)?);
@@ -2025,6 +2119,7 @@ impl Client {
             .map_err(|e| format!("{}: {e}", path.display()))
     }
     pub unsafe fn set_workstation(&mut self, rows: &[[f32; 4]]) -> Result<(), String> {
+        self.game_layers=None;
         // Immutable LUT/mesh uploads must reach the GPU before the diagnostic
         // intercepts dynamic frames; otherwise captures contain only black.
         if rows.len()==super::workstation::FRAME_ROWS {
@@ -2111,6 +2206,7 @@ impl Client {
         Ok(())
     }
     pub unsafe fn table_eye(&mut self, view:&Value)->Result<(),String>{
+        self.game_layers=None;
         let eye=crate::scene_assets::table_eye(view)?;
         let (revision,pixels)=crate::scene_assets::mod_surfaces();
         let target=self.scene_texture() as usize;
@@ -2126,6 +2222,7 @@ impl Client {
         check_errors()?;self.mod_surface_upload=(target,revision);Ok(())
     }
     pub unsafe fn monitor_image(&mut self, image: &[u8]) -> Result<(), String> {
+        self.game_layers=None;
         if let Some(retained)=&mut self.final_retention{retained.invalidate();}
         if self.scene_texture()==self.texture_buffer{self.workstation_uploaded.clear();}
         let offset = crate::scene_assets::SCREEN_OFFSET;
@@ -2133,6 +2230,7 @@ impl Client {
         check_errors()
     }
     pub unsafe fn texture(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.game_layers=None;
         self.workstation_uploaded.clear();
         if let Some(retained)=&mut self.final_retention{retained.invalidate();}if let Some(bank)=&mut self.motion_bank{bank.invalidate();}
         self.deferred_floor.invalidate();
@@ -2169,6 +2267,7 @@ impl Client {
         check_errors()?;Ok(true)
     }
     pub unsafe fn set_batch(&mut self, triangles: &[[f32; 24]]) -> Result<(), String> {
+        self.game_layers=None;
         if triangles.len() > crate::scene_limits::MAX_SCENE_TRIANGLES {
             return Err(format!("mesh exceeds {} triangles",crate::scene_limits::MAX_SCENE_TRIANGLES));
         }
@@ -2185,14 +2284,14 @@ impl Client {
                 self.ledger_camera_rgb_updates+=1;
             }else{self.prerender.as_mut().unwrap().ledger_external_changed();}
         }
-        super::scene::interleave_batch(triangles,&mut self.vertices);
-        if !self.vertices.is_empty() {
+        let vertices = self.scene_vertex_layout().upload(triangles, &mut self.vertices);
+        if !vertices.is_empty() {
             (self.api.wgpuQueueWriteBuffer)(
                 self.queue,
                 self.vertex_buffer,
                 0,
-                self.vertices.as_ptr().cast(),
-                self.vertices.len() * 4,
+                vertices.as_ptr().cast(),
+                std::mem::size_of_val(vertices),
             );
         }
         // Only the contiguous, proven alpha-one prefix may disable blending.
@@ -2213,16 +2312,12 @@ impl Client {
         view_input: &Value,
         triangles: &[[f32; 24]],
     ) -> Result<(), String> {
+        self.game_layers=None;
         if let Some(retained)=&mut self.final_retention{retained.invalidate();}if let Some(bank)=&mut self.motion_bank{bank.invalidate();}
         // This separate game-scene upload is outside the optical frame packet.
         if let Some(p)=&mut self.prerender{p.ledger_external_changed();}
         self.table_eye(view_input)?;
-        let cloud_frame = crate::base_system::layer_four::cloud_system::read_frame(view_input)?;
-        let bytes: Vec<u8> = cloud_frame
-            .iter()
-            .flatten()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
+        let bytes = crate::scene_assets::camera_light_bytes(view_input)?;
         (self.api.wgpuQueueWriteBuffer)(
             self.queue,
             self.scene_texture(),
@@ -2254,13 +2349,9 @@ impl Client {
             .find(|f| f.optics.planar_reflection)
         {
             let reflected = super::scene::reflected_batch(triangles, frame)?;
-            let mut vertices = Vec::<f32>::with_capacity(reflected.len() * 24);
-            for t in &reflected {
-                for i in 0..3 {
-                    vertices.extend_from_slice(&t[i * 4..i * 4 + 4]);
-                    vertices.extend_from_slice(&t[12 + i * 4..16 + i * 4]);
-                }
-            }
+            // Reflections bind a different buffer to the same scene pipeline.
+            let mut scratch = Vec::new();
+            let vertices = self.scene_vertex_layout().upload(&reflected, &mut scratch);
             self.reflection_count = (reflected.len() * 3) as u32;
             if !vertices.is_empty() {
                 (api.wgpuQueueWriteBuffer)(
@@ -2359,6 +2450,7 @@ impl Client {
         Ok(())
     }
     unsafe fn release_scene_targets(&mut self){
+        self.game_layers=None;
         for v in &mut self.scene_views {if !v.is_null(){(self.api.wgpuTextureViewRelease)(*v);*v=ptr::null_mut();}}
         for t in &mut self.scene_colors {if !t.is_null(){(self.api.wgpuTextureRelease)(*t);*t=ptr::null_mut();}}
         if !self.reflection_depth_view.is_null(){(self.api.wgpuTextureViewRelease)(self.reflection_depth_view);self.reflection_depth_view=ptr::null_mut();}
@@ -2369,6 +2461,7 @@ impl Client {
         root: &Path,
         packet: Option<crate::vegetation::packet::Packet>,
     ) -> Result<(), String> {
+        self.game_layers=None;
         if let Some(retained)=&mut self.final_retention{retained.invalidate();}if let Some(bank)=&mut self.motion_bank{bank.invalidate();}
         if let Some(p)=&mut self.prerender{p.ledger_external_changed();}
         self.vegetation_active = packet.is_some();
@@ -2427,10 +2520,35 @@ impl Client {
         "counter_scope":"Submitted draw commands; completions confirmed by blocking device drain. Successful surface present calls are not measured scanout. At most one submitted frame remains unconfirmed; native surface queue depth is not measured.",
         "policy":"Only captured, retained or baked-artwork frames without optical baking may return after submission; complete the previous frame before encoding the next. Captures, optical bakes and fallback remain synchronous."})}
     pub(super) fn needs_redraw(&self)->bool {self.baked.as_ref().is_some_and(|p|p.needs_redraw())||self.prerender.as_ref().is_some_and(|p|p.selected(self.width,self.height)&&p.needs_redraw())}
+    // Both resize and same-size reactivation must preserve the initial FIFO
+    // policy. A parked window can have an outdated swapchain with no size event.
+    unsafe fn configure_surface(&self,w:u32,h:u32,latency:Option<u32>) {
+        let a=self.api;
+        let extra=latency.map(|latency|WGPUSurfaceConfigurationExtras{chain:WGPUChainedStruct{next:ptr::null(),sType:WGPUSType_SurfaceConfigurationExtras as WGPUSType},desiredMaximumFrameLatency:latency});
+        (a.wgpuSurfaceUnconfigure)(self.surface);
+        (a.wgpuSurfaceConfigure)(self.surface,&WGPUSurfaceConfiguration{nextInChain:extra.as_ref().map_or(ptr::null(),|e|&e.chain),device:self.device,format:self.format,usage:WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc,width:w,height:h,alphaMode:WGPUCompositeAlphaMode_Auto,presentMode:WGPUPresentMode_Fifo,..Default::default()});
+    }
     unsafe fn acquire_frame_surface(&mut self,frame:&mut Frame)->Result<f64,String>{
         let api=self.api;let mut surface=WGPUSurfaceTexture::default();
         self.surface_acquisitions+=1;let started=Instant::now();
         (api.wgpuSurfaceGetCurrentTexture)(self.surface,&mut surface);
+        // At most one retry. Never classify a GPU reset, validation error or
+        // allocation failure as a display transition. Keep this frame's size
+        // stable even on late acquisition (commands may already be encoded).
+        let (initial,retry)=surface_acquire_status(surface.status);
+        if retry {
+            if !surface.texture.is_null(){(api.wgpuTextureRelease)(surface.texture);}
+            check_errors()?;
+            if surface.status!=WGPUSurfaceGetCurrentTextureStatus_Timeout {
+                self.wait()?;
+                self.configure_surface(self.width,self.height,presentation_latency(self.workstation)?);
+                check_errors()?;
+            }
+            surface=WGPUSurfaceTexture::default();
+            self.surface_acquisitions+=1;
+            (api.wgpuSurfaceGetCurrentTexture)(self.surface,&mut surface);
+            self.info["last_surface_retry"]=json!(initial);
+        }
         let acquire_ended=Instant::now();let elapsed=acquire_ended.duration_since(started).as_secs_f64()*1000.;
         let (reason,recoverable)=surface_acquire_status(surface.status);
         self.info["surface_acquire"]=json!({"reason":reason,"code":surface.status,"recoverable":recoverable,"texture_available":!surface.texture.is_null(),"call_wall_ms":elapsed});
@@ -2464,6 +2582,7 @@ impl Client {
         let Some((w,h))=self.window.available_dimensions()?else{return Ok(());};
         if (w,h)==(self.width,self.height){return Ok(());}
         if self.diagnostic_offscreen||self.frozen_mode!=0||self.final_mode||(self.workstation&&!self.world_active&&!self.water_frames.is_empty()){return Err("workstation resize is unsupported with optional diagnostic/composite targets".into());}
+        let latency=presentation_latency(self.workstation)?;
         self.wait()?;let a=self.api;let stride=(w*4).div_ceil(256)*256;
         let depth=(a.wgpuDeviceCreateTexture)(self.device,&WGPUTextureDescriptor{label:view("Resized workstation depth"),dimension:WGPUTextureDimension_2D,size:WGPUExtent3D{width:w,height:h,depthOrArrayLayers:1},format:WGPUTextureFormat_Depth32Float,mipLevelCount:1,sampleCount:1,usage:WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_TextureBinding|WGPUTextureUsage_CopySrc|WGPUTextureUsage_CopyDst,..Default::default()});
         if depth.is_null(){return Err("resized depth allocation failed".into());}
@@ -2471,9 +2590,7 @@ impl Client {
         let read=(a.wgpuDeviceCreateBuffer)(self.device,&WGPUBufferDescriptor{label:view("Resized workstation readback"),size:stride as u64*h as u64,usage:WGPUBufferUsage_MapRead|WGPUBufferUsage_CopyDst,..Default::default()});
         if depth_view.is_null()||read.is_null(){if !depth_view.is_null(){(a.wgpuTextureViewRelease)(depth_view);}if !read.is_null(){(a.wgpuBufferRelease)(read);}(a.wgpuTextureRelease)(depth);return Err("resized target allocation failed".into());}
         if let Some(p)=&mut self.prerender{if let Err(e)=p.resized(self.queue,self.frame_completions.get(),w,h){(a.wgpuTextureViewRelease)(depth_view);(a.wgpuTextureRelease)(depth);(a.wgpuBufferRelease)(read);return Err(e);}}
-        let extra=requested_surface_latency(std::env::var("WORMWOOD_WORKSTATION_SURFACE_LATENCY").ok().as_deref())?.map(|latency|WGPUSurfaceConfigurationExtras{chain:WGPUChainedStruct{next:ptr::null(),sType:WGPUSType_SurfaceConfigurationExtras as WGPUSType},desiredMaximumFrameLatency:latency});
-        (a.wgpuSurfaceUnconfigure)(self.surface);
-        (a.wgpuSurfaceConfigure)(self.surface,&WGPUSurfaceConfiguration{nextInChain:extra.as_ref().map_or(ptr::null(),|e|&e.chain),device:self.device,format:self.format,usage:WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc,width:w,height:h,alphaMode:WGPUCompositeAlphaMode_Auto,presentMode:WGPUPresentMode_Fifo,..Default::default()});
+        self.configure_surface(w,h,latency);
         (a.wgpuTextureViewRelease)(self.depth_view);(a.wgpuTextureRelease)(self.depth);(a.wgpuBufferRelease)(self.read_buffer);
         let from=[self.width,self.height];self.depth=depth;self.depth_view=depth_view;self.read_buffer=read;self.width=w;self.height=h;self.stride=stride;
         if self.final_retention.as_ref().is_some_and(|r|r.complete){
@@ -2490,9 +2607,9 @@ impl Client {
     }
 
     unsafe fn ensure_background_target(&mut self)->Result<(),String>{
-        self.wait()?;
         if self.background_target.is_null() || self.background_size!=[self.width,self.height] {
             self.wait()?;
+            self.live_monitor.take();
             if !self.background_target.is_null(){(self.api.wgpuTextureRelease)(self.background_target);self.background_target=ptr::null_mut();}
             self.background_target=(self.api.wgpuDeviceCreateTexture)(self.device,&WGPUTextureDescriptor{
                 label:view("Resident baked DAW monitor"),
@@ -2532,8 +2649,18 @@ impl Client {
         }
         Ok(galaxy)
     }
-    pub unsafe fn draw_background(&mut self)->Result<(),String>{
+    pub(super) fn discard_monitor(&mut self) { self.live_monitor.take(); }
+    pub(super) unsafe fn monitor_ready(&mut self) -> Result<Option<Vec<u8>>,String> {
+        if self.background_size != [self.width,self.height] { self.discard_monitor(); }
+        match &mut self.live_monitor {
+            Some(t) => t.poll(self.instance,self.device),
+            None => Ok(None),
+        }
+    }
+    pub unsafe fn draw_background(&mut self, parked:bool)->Result<(),String>{
+        if !parked { self.wait()?; }
         self.ensure_background_target()?;
+        if parked && self.live_monitor.as_ref().is_some_and(|t| t.full()) {return Ok(());}
         // Production unlit compositor only. Keep the resident world's meshes,
         // water, vegetation, reflection pipelines and paused image intact.
         let api=self.api;
@@ -2549,11 +2676,34 @@ impl Client {
         self.baked.as_mut().ok_or("resident display requires baked artwork")?.animate(self.queue);
         self.baked.as_ref().ok_or("resident display requires baked artwork")?.draw(frame.pass,0,self.galaxy.as_ref().filter(|_|self.galaxy_visible).map(|renderer|(renderer,[self.width,self.height],galaxy.revealed_rect())));
         (api.wgpuRenderPassEncoderEnd)(frame.pass);
+        // Reuse the offscreen target in queue order. Only initial prewarm
+        // (and an explicit pixel-equivalence diagnostic) needs a sync read.
+        let verify = parked && self.live_monitor.is_none() && std::env::var_os("WORMWOOD_VERIFY_MONITOR").is_some();
+        if parked {
+            if self.live_monitor.is_none() {
+                self.live_monitor=Some(monitor_transfer::Transfer::new(api,self.device,frame.view)?);
+            }
+            let transfer=self.live_monitor.as_mut().unwrap();
+            let slot=transfer.encode(frame.encoder)?;
+            frame.command=(api.wgpuCommandEncoderFinish)(frame.encoder,ptr::null());
+            if frame.command.is_null(){return Err("monitor command failed".into());}
+            check_errors()?;
+            (api.wgpuQueueSubmit)(self.queue,1,&frame.command);
+            transfer.map(slot);
+            if !verify {return check_errors();}
+            // Diagnostic copy of the very same texture, never a second draw.
+            (api.wgpuCommandBufferRelease)(frame.command);
+            frame.command=ptr::null_mut();
+            (api.wgpuCommandEncoderRelease)(frame.encoder);
+            frame.encoder=(api.wgpuDeviceCreateCommandEncoder)(self.device,ptr::null());
+            if frame.encoder.is_null(){return Err("monitor reference encoder failed".into());}
+        }
         let source=WGPUTexelCopyTextureInfo{texture:frame.texture,aspect:WGPUTextureAspect_All,..Default::default()};
         let destination=WGPUTexelCopyBufferInfo{buffer:self.read_buffer,layout:WGPUTexelCopyBufferLayout{bytesPerRow:self.stride,rowsPerImage:self.height,..Default::default()}};
         (api.wgpuCommandEncoderCopyTextureToBuffer)(frame.encoder,&source,&destination,&WGPUExtent3D{width:self.width,height:self.height,depthOrArrayLayers:1});
         frame.command=(api.wgpuCommandEncoderFinish)(frame.encoder,ptr::null());
         if frame.command.is_null(){return Err("resident display command failed".into());}
+        check_errors()?;
         (api.wgpuQueueSubmit)(self.queue,1,&frame.command);
         let size=self.stride as usize*self.height as usize;
         let mut state=Box::new(Wait::default());
@@ -2568,6 +2718,11 @@ impl Client {
         }}
         (api.wgpuBufferUnmap)(self.read_buffer);
         let image=crate::scene_assets::monitor_image(&ppm)?;
+        if verify {
+            let gpu=self.monitor_ready()?.ok_or("monitor diagnostic map missing")?;
+            if gpu!=image {return Err("GPU monitor pixels differ from the CPU capture".into());}
+            eprintln!("Monitor verification passed ({} identical bytes)",image.len());
+        }
         self.monitor_capture=Some(image);
         self.captured=true;
         check_errors()
@@ -2576,6 +2731,7 @@ impl Client {
         // A fresh game may preload its return view before any workstation
         // background composition. Both paths own the same bounded offscreen
         // target; allocate it here as well and respect later size changes.
+        self.wait()?;
         self.ensure_background_target()?;
         self.hidden_scene=true;
         let result=self.draw().and_then(|_|self.wait());
@@ -2700,9 +2856,20 @@ impl Client {
             self.prerender.as_mut().unwrap().encode_ledger(frame.encoder,self.queue,self.frame_completions.get(),eligible,&dependencies)?
         }else{false};
         let full_game_timing=self.gpu_timing.as_ref().is_some_and(|t|t.full_game_frame);
-        let game_vegetation=!replay_world&&self.vegetation_active;
-        let game_water=!replay_world&&!self.water_frames.is_empty();
-        let game_reflection=!replay_world&&self.water_frames.iter().any(|f|f.optics.planar_reflection);
+        // Water already keeps the pre-overlay scene and coverage layers.
+        // Re-composite those textures only when the entire submitted scene
+        // remains untouched. All world animation, camera, lamp, environment,
+        // monitor and geometry uploads invalidate game_layers. No extra full
+        // resolution texture/copy, no skipped input or fabricated scene ID.
+        let can_reuse=self.reuse_game_layers && !self.world_active && !offscreen
+            && !self.camera_feed_capture && !self.water_frames.is_empty();
+        let game_clouds=if self.workstation {1} else {cloud_resolution::divisor()};
+        let layer_key=([self.width,self.height],self.clear.map(f32::to_bits),game_clouds);
+        let replay_game=can_reuse && !capture_requested && self.game_layers==Some(layer_key);
+        self.game_layers=None;
+        let game_vegetation=!replay_world&&!replay_game&&self.vegetation_active;
+        let game_water=!replay_world&&!replay_game&&!self.water_frames.is_empty();
+        let game_reflection=game_water&&self.water_frames.iter().any(|f|f.optics.planar_reflection);
         let game_begin=self.gpu_timing.as_ref().filter(|_|full_game_timing&&game_reflection).and_then(GpuTiming::writes)
             .and_then(|_|self.gpu_timing.as_ref().and_then(|t|t.game_writes(2)));
         let game_plant_writes=self.gpu_timing.as_ref().and_then(|t|t.game_writes(0));
@@ -2798,7 +2965,7 @@ impl Client {
         if late_acquire&&!direct_cache_draw{surface_acquire_ms=self.acquire_frame_surface(&mut frame)?;}
         let opaque_view = if direct_cache_draw {
             self.final_retention.as_ref().unwrap().target_view()
-        } else if replay_world||self.water_frames.is_empty() {
+        } else if replay_game||replay_world||self.water_frames.is_empty() {
             frame.view
         } else {
             self.scene_views[0]
@@ -2813,15 +2980,15 @@ impl Client {
             &&std::env::var("WORMWOOD_WORLD_CLOUD_QUALITY").as_deref()!=Ok("0");
         let cloud_scale = if (!self.workstation||embedded_clouds) && self.count>=6 &&
             self.vertices[..48].chunks_exact(8).all(|v|v[7]<= -9.5) {
-            cloud_resolution::divisor()
+            if self.workstation {cloud_resolution::divisor()} else {game_clouds}
         } else {1};
-        if cloud_scale > 1 {
+        if !replay_game && cloud_scale > 1 {
             let size=(self.width.div_ceil(cloud_scale),self.height.div_ceil(cloud_scale));
             if self.sky_target.as_ref().is_none_or(|s|s.size!=size || s.source_buffer!=self.scene_texture()){
                 self.sky_target=Some(cloud_resolution::Sky::new(self,size)?);
             }
             self.sky_target.as_ref().unwrap().encode(self,frame.encoder)?;
-        } else { self.sky_target.take(); }
+        } else if !replay_game { self.sky_target.take(); }
         if self.world_active{self.info["world_cloud_divisor"]=json!(cloud_scale);}
         let attachment = WGPURenderPassColorAttachment {
             view: opaque_view,
@@ -2850,7 +3017,7 @@ impl Client {
         let pass = WGPURenderPassDescriptor {
             colorAttachmentCount: 1,
             colorAttachments: &attachment,
-            depthStencilAttachment: &depth_attachment,
+            depthStencilAttachment: if replay_game {ptr::null()} else {&depth_attachment},
             timestampWrites: first_timestamps.as_ref().map_or(ptr::null(), |writes| writes),
             ..Default::default()
         };
@@ -2871,7 +3038,9 @@ impl Client {
                 .map(|variant| (variant.pipeline, variant.bind_group)).unwrap_or((self.pipeline, self.bind_groups[0]))
         };
         if !direct_cache_draw&&final_plan.as_ref().is_some_and(|p|p.copy_first()){self.final_retention.as_ref().unwrap().copy_first(frame.pass);}
-        if replay_world{
+        if replay_game {
+            self.water.as_ref().ok_or("resident game layers missing")?.composite_pass(frame.pass)?;
+        }else if replay_world{
             self.world.as_mut().unwrap().image.as_mut().unwrap().draw(frame.pass);
         }else if self.world_active {
             let world=self.world.as_ref().unwrap();
@@ -2971,12 +3140,12 @@ impl Client {
             }
         }
         (api.wgpuRenderPassEncoderEnd)(frame.pass);
-        if !replay_world&&self.vegetation_active {
+        if game_vegetation {
             if let Some(client) = &self.vegetation {
                 client.draw_timed(frame.encoder, opaque_view, self.depth_view,game_plant_writes.as_ref())?;
             }
         }
-        if !replay_world&&!self.water_frames.is_empty() {
+        if game_water {
             self.water.as_mut().unwrap().encode_batch_timed(
                 frame.encoder,
                 &self.water_frames,
@@ -3071,8 +3240,11 @@ impl Client {
         if frame.command.is_null() {
             return Err("WebGPU command finish failed".into());
         }
+        check_errors()?;
         let submit_begin=timeline_enabled.then(Instant::now);
         (api.wgpuQueueSubmit)(self.queue, 1, &frame.command);
+        if can_reuse {self.game_layers=Some(layer_key);}
+        if replay_game {self.composited_repeats+=1;}
         if retain_world{self.world.as_mut().unwrap().image.as_mut().unwrap().submitted();}
         let submit_end=timeline_enabled.then(Instant::now);
         self.frame_submissions+=1;
@@ -3259,6 +3431,7 @@ impl Client {
     /// deferred draw must submit and complete uploads without acquiring a
     /// surface or presenting a frame. DevicePoll alone cannot submit them.
     pub(super) unsafe fn drain_deferred_uploads(&mut self)->Result<(),String>{
+        check_errors()?;
         (self.api.wgpuQueueSubmit)(self.queue,0,ptr::null());
         self.wait()?;
         let count=self.info["deferred_upload_drains"].as_u64().unwrap_or(0);
@@ -3331,6 +3504,10 @@ impl Drop for Client {
             self.scene_sky_pipeline.take();
             self.opaque_pipeline.take();
             let _ = self.wait();
+            self.live_monitor.take();
+            if !self.workstation && std::env::var_os("WORMWOOD_GAME_FRAME_TIMING").is_some() {
+                eprintln!("World layers reused on {} of {} submissions",self.composited_repeats,self.frame_submissions);
+            }
             if let Some(control)=&self.frozen_diagnostic{
                 let output=self.capture.parent().unwrap();
                 if let Err(error)=frozen::verify(control,self.device,self.instance,self.queue,self.diagnostic_target,self.read_buffer,self.width,self.height,self.stride,output){
@@ -3464,6 +3641,64 @@ impl Drop for Client {
  }
 }
 
+#[cfg(test)]
+mod scene_vertex_layout_tests {
+    use super::{SceneVertexLayout, cloud_resolution, world_backdrop};
+    use SceneVertexLayout::{Interleaved, TriangleRows};
+
+    #[test]
+    fn only_game_pipelines_consume_direct_rows() {
+        assert_eq!(SceneVertexLayout::select(true, false, false), TriangleRows);
+        assert_eq!(SceneVertexLayout::select(false, false, false), Interleaved);
+        assert_eq!(SceneVertexLayout::select(true, true, false), Interleaved);
+        assert_eq!(SceneVertexLayout::select(true, true, true), Interleaved);
+        assert_eq!(SceneVertexLayout::select(true, false, true), Interleaved);
+        assert!(TriangleRows.source("unrecognized vertex format").is_err());
+    }
+
+    #[test]
+    fn direct_rows_borrow_every_face_and_keep_only_the_sky_prefix() {
+        let faces: Vec<[f32; 24]> = (0..257).map(|i| {
+            std::array::from_fn(|j| f32::from_bits(((i * 24 + j) as u32).wrapping_mul(0x414145)))
+        }).collect();
+        let mut prefix = Vec::new();
+        let mut full = Vec::new();
+        let bits = |values: &[f32]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        for n in [257, 2, 1, 0, 33] {
+            let rows = &faces[..n];
+            let reference = Interleaved.upload(rows, &mut full);
+            let direct = TriangleRows.upload(rows, &mut prefix);
+            assert_eq!(direct.as_ptr(), rows.as_flattened().as_ptr());
+            assert_eq!(direct.len(), reference.len());
+            for (index, vertex) in reference.chunks_exact(8).enumerate() {
+                // sceneVertex uses the absolute vertex index, including draws
+                // starting beyond the sky pair or at the transparent suffix.
+                let offset = ((index / 3) * 6 + index % 3) * 4;
+                assert_eq!(bits(&direct[offset..offset + 4]), bits(&vertex[..4]));
+                assert_eq!(bits(&direct[offset + 12..offset + 16]), bits(&vertex[4..]));
+            }
+            assert_eq!(bits(&prefix), bits(&reference[..reference.len().min(48)]));
+        }
+    }
+
+    #[test]
+    fn both_layouts_validate_for_world_and_cloud_pipelines() {
+        for layout in [Interleaved, TriangleRows] {
+            let source = layout.source(include_str!("../Procedures/Shaders/triangle.wgsl")).unwrap();
+            assert_eq!(source.contains("const gameTriangleRows = true;"), layout == TriangleRows);
+            let opaque = world_backdrop::opaque_entry(&source).unwrap();
+            for shader in [
+                format!("{source}\n{}\n{opaque}", world_backdrop::SKY_FRAGMENT),
+                format!("{source}\n{}", cloud_resolution::SEPARATED_SKY),
+            ] {
+                let module = naga::front::wgsl::parse_str(&shader).unwrap();
+                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                    .validate(&module).unwrap();
+            }
+        }
+    }
+}
+
 #[cfg(test)] mod offscreen_diagnostic_tests {
  use super::diagnostic_offscreen_requested as requested;
  #[test] fn default_preserves_surface_with_either_completion_policy(){
@@ -3509,6 +3744,21 @@ impl Drop for Client {
 
 #[cfg(test)] mod completion_wait_tests {
     use super::*;
+    #[test] fn driver_reset_stops_completion_but_normal_teardown_is_quiet() {
+        let notify = |reason| unsafe {
+            device_lost(ptr::null(), reason, view("driver reset"), ptr::null_mut(), ptr::null_mut());
+        };
+        notify(WGPUDeviceLostReason_Destroyed);
+        notify(WGPUDeviceLostReason_InstanceDropped);
+        check_errors().unwrap();
+        let result = poll_completion(|| {
+            notify(WGPUDeviceLostReason_Unknown);
+            check_errors()?;
+            Ok(true)
+        }, Duration::from_secs(1));
+        assert!(result.unwrap_err().contains("driver reset"));
+        check_errors().unwrap();
+    }
     #[test] fn a_stalled_submission_has_a_deadline() {
         let start = Instant::now();
         let result = poll_completion(|| Ok(false), Duration::from_millis(5));

@@ -5,6 +5,7 @@ use super::{document::{Content, State}, playback::Source, warp_dsp, warp_map::{M
 use serde_json::{Value,json};
 use std::{collections::BTreeMap, sync::{Arc,atomic::{AtomicBool,Ordering}},thread::JoinHandle};
 const MAX_VALUES:usize=16_777_216;
+pub(super) const MAX_MARKERS:usize=65_536;
 /// Immutable authoritative clock snapshot. Breakpoints must contain every
 /// slope change between the requested seconds; conversions must extrapolate.
 pub(crate) trait Clock:Send+Sync {
@@ -19,9 +20,30 @@ pub(crate) trait Clock:Send+Sync {
 #[derive(Clone)] struct Cache {key:Key, source:Source, input:Source}
 #[derive(Clone,serde::Serialize,serde::Deserialize)] pub(super) struct Entry {pub source_id:String,pub map:Map,bpm:f64,dry_duration:f64,#[serde(default)] local:bool,#[serde(default)] beat_one_source:f64,#[serde(default)] bpm_estimated:bool,#[serde(skip)] cache:Option<Cache>,#[serde(skip)] failed:Option<(Key,String,Source)>}
 struct Work {id:String,key:Key,input:Source,cancel:Arc<AtomicBool>,handle:JoinHandle<Result<Option<Source>,String>>}
+impl Entry {
+    /// Turning warp back on must not expand a punched piece into the new take.
+    pub(super) fn set_unwarped_length(&mut self, seconds:f64) {
+        debug_assert!(!self.map.enabled);
+        self.dry_duration=seconds;
+        self.failed=None;
+        self.cache=None;
+    }
+}
 #[derive(Default)] pub(super) struct Engine {pub clock:Option<Arc<dyn Clock>>,pub entries:BTreeMap<String,Entry>,work:Option<Work>}
 impl Drop for Engine {fn drop(&mut self){if let Some(w)=&self.work{w.cancel.store(true,Ordering::Relaxed);}}}
 impl Engine {pub(super) fn frozen(&self)->Self{Self{clock:self.clock.clone(),entries:self.entries.clone(),work:None}}}
+impl Engine {
+    // Prepending time can retag the pending render. A rejected edit must
+    // restore its key without dropping (and cancelling) the worker.
+    pub(super) fn clock_rollback(&self) -> impl FnOnce(&mut Self, &Self) + use<> {
+        let key = self.work.as_ref().map(|w| w.key.clone());
+        move |engine, old| {
+            engine.clock.clone_from(&old.clock);
+            engine.entries.clone_from(&old.entries);
+            if let (Some(w), Some(key)) = (&mut engine.work, key) { w.key = key; }
+        }
+    }
+}
 fn clock(state:&State,rate:u32)->Result<Arc<dyn Clock>,String>{let current=state.warp.clock.as_ref().ok_or_else(||"Warp requires an authoritative project tempo map.".to_owned())?.clone();Ok(current.for_sample_rate(rate)?.unwrap_or(current))}
 // New clips own elapsed-time warp coordinates; legacy maps retain their clock
 // until explicitly edited. One map unit is one second, independent of tempo.
@@ -118,7 +140,7 @@ pub(super) fn edit(state:&mut State,hook:&str,input:&Value)->Result<(),String>{
  let pitch=2f64.powf(entry.map.transpose_semitones/12.);
  for pair in entry.map.markers().windows(2).filter(|_|entry.map.enabled){let a=c.beat_to_seconds(base+pair[0].beat-origin)?;let b=c.beat_to_seconds(base+pair[1].beat-origin)?;let ratio=(pair[1].source-pair[0].source)/((b-a)*rate as f64)/pitch;if !(0.25..=4.).contains(&ratio){return Err("warp segment exceeds supported1:4 to4:1 stretch range".into())}}
  let retained:usize=state.warp.entries.iter().filter(|(k,_)|k.as_str()!=id).map(|(_,e)|e.map.markers().len()).sum();
- if retained+entry.map.markers().len()>65_536{return Err("document warp marker capacity reached".into())}
+ if retained+entry.map.markers().len()>MAX_MARKERS{return Err("document warp marker capacity reached".into())}
  // Retain the last completed render for auditioning while this edit prepares.
  entry.failed=None;
  if hook=="SetClipWarp" {let old=state.clips[id].content.clone();if let Content::Audio{duration:previous,..}=old{let factor=duration/previous;let clip=state.clips.get_mut(id).unwrap();if let Some(r)=&mut clip.loop_range{r[0]*=factor;r[1]*=factor;}if let Some(w)=&mut clip.window{w.offset*=factor;}}}

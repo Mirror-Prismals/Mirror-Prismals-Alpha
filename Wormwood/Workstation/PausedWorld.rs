@@ -2,7 +2,7 @@
 //! Retain that real view between observer/world changes; UI motion must not
 //! rebuild terrain, vegetation, water, shadows and reflections on every frame.
 use serde_json::{Value,json};
-pub(crate) fn enabled(backend:&str)->bool{cfg!(any(target_os="macos",target_arch="wasm32"))&&backend=="WebGPU"&&std::env::var("WORMWOOD_WORKSTATION_REFERENCE_OPTICS").as_deref()!=Ok("1")&&std::env::var("WORMWOOD_WORKSTATION_WORLD_CACHE").as_deref()!=Ok("0")}
+pub(crate) fn enabled(backend:&str)->bool{(crate::platform_profile::CURRENT.resident_workstation() || crate::platform_profile::CURRENT.browser_host())&&backend=="WebGPU"&&std::env::var("WORMWOOD_WORKSTATION_REFERENCE_OPTICS").as_deref()!=Ok("1")&&std::env::var("WORMWOOD_WORKSTATION_WORLD_CACHE").as_deref()!=Ok("0")}
 pub(crate) fn key(camera:&Value,world:&Value,vegetation_revision:u64)->Value{
  json!({"camera":camera,"game_entity":world["entity"],"instances":world["instances"],"time":world["time"],"time_override_minutes":world["time_override_minutes"],"vegetation_revision":vegetation_revision})
 }

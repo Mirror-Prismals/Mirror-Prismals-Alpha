@@ -12,21 +12,19 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-const MAX_VALUES: usize = 16_777_216;
-const MAX_CLIPS: usize = 512;
-const MAX_SOURCES: usize = 256;
+#[cfg(test)]
+const FORMER_MAX_VALUES: usize = 16_777_216;
+use super::limits::{CLIPS as MAX_CLIPS, SOURCES as MAX_SOURCES};
 
-// Pending takes have their own bound; imported songs use the shared document
-// ceiling. Monitoring and transport transitions allocate no recorded PCM.
+// Native capture is limited by available disk and the timeline bounds.
+// Only the browser's memory-backed filesystem shares a resident PCM budget.
 fn check_pcm_capacity(stored:usize,pending:usize,incoming:usize)->Result<(),String> {
-    let pending=pending.checked_add(incoming);
-    if pending.is_none_or(|n|n>MAX_VALUES)
-        || pending.and_then(|n|stored.checked_add(n)).is_none_or(|n|n>super::drum_sample::MAX_TIMELINE_VALUES) {
-        return Err("capture would exceed the document PCM memory capacity; block was not consumed".into());
+    let total=stored.checked_add(pending).and_then(|n|n.checked_add(incoming)).ok_or("PCM length overflow")?;
+    if !crate::platform_runtime::pcm_file::AVAILABLE && total>super::drum_sample::MAX_TIMELINE_VALUES {
+        return Err("capture would exceed this host's in-memory PCM capacity".into());
     }
     Ok(())
 }
-
 
 #[derive(Clone)]
 struct Take {
@@ -37,13 +35,25 @@ struct Take {
     channels: usize,
     route: TrackIo,
     loop_range: Option<[u64; 2]>,
-    chunks: Vec<Arc<[f32]>>,
+    writer: Arc<std::sync::Mutex<super::pcm::Spool>>,
+}
+impl Take {
+    fn continues(&self,route:TrackIo,channels:usize,position:u64,range:Option<[u64;2]>)->bool {
+        if self.route!=route || self.channels!=channels || self.loop_range!=range {return false;}
+        let expected=self.start+self.frames as u64;
+        let mapped=match range {
+            Some([a,b]) if expected>=b=> a+(expected-a)%(b-a),
+            _=>expected,
+        };
+        mapped==position
+    }
 }
 #[derive(Clone, Default)]
 pub(super) struct State {
     rate: u32,
     next_capture: Option<u64>,
     recording: bool,
+    punch: Option<[f64;2]>,
     playing: bool,
     enabled: BTreeSet<String>,
     destinations:BTreeMap<String,usize>,
@@ -51,24 +61,175 @@ pub(super) struct State {
     serial: u64,
     midi_events: Vec<Value>,
     pub(super) midi:super::midi_capture::State,
+    pub(super) automation:super::automation_capture::Recorder,
 }
 impl State {
     pub fn status(&self) -> Value {
-        json!({"recording":self.recording,"playing":self.playing,"sample_rate":self.rate,
-            "next_capture_frame":self.next_capture,"record_enabled_tracks":self.enabled.iter().cloned().chain(self.midi.enabled()).collect::<BTreeSet<_>>(),
+        json!({"punch_seconds":self.punch,"recording":self.recording,"playing":self.playing,"sample_rate":self.rate,
+            "next_capture_frame":self.next_capture,"record_enabled_tracks":self.enabled.iter().cloned().chain(self.midi.enabled()).chain(self.automation.enabled()).collect::<BTreeSet<_>>(),
             "pending_frames":self.pending.iter().map(|t|t.frames).sum::<usize>(),
             "pending_samples":self.pending.iter().map(|t|t.frames*t.channels).sum::<usize>(),
             "sequence":self.serial,"midi_events":self.midi_events,
             "midi_recording_supported":true,"midi":self.midi.status()})
     }
-    pub fn busy(&self,id:&str)->bool {(self.recording&&self.enabled.contains(id))||self.pending.iter().any(|take|take.track==id)}
+    pub(super) fn can_rebase(&self) -> bool {
+        !self.recording && self.pending.is_empty() && !self.midi.pending()
+    }
+    pub(super) fn shift_punch(&mut self, delta: f64) {
+        self.punch = self.punch.and_then(|[a, b]| {
+            let start = (a + delta).max(0.);
+            let end = (b + delta).min(86400.);
+            (end > start).then_some([start, end])
+        });
+    }
+    pub fn busy(&self,id:&str)->bool {self.automation.owns(id)||self.midi.owns(id)||(self.recording&&self.enabled.contains(id))||self.pending.iter().any(|take|take.track==id)}
     pub fn enabled(&self, id: &str) -> bool {
         self.enabled.contains(id)
     }
     pub fn disarm(&mut self, id: &str) {
-        self.enabled.remove(id);self.midi.disarm(id);
+        self.enabled.remove(id);self.midi.disarm(id);self.automation.disarm(id);
     }
 }
+impl Document {
+    // Transient transport state, never an edit or an undo-history barrier.
+    pub(crate) fn audio_punch(&self)->Option<[f64;2]> { self.recording.punch }
+    pub(crate) fn toggle_audio_punch(&mut self, range:Option<[f64;2]>)->Result<String,String>{
+        if self.audio_punch().is_some() {return self.set_audio_punch(None);}
+        let range=range.ok_or("Select a time range on the timeline for audio punch")?;
+        self.set_audio_punch(Some(range))
+    }
+    pub(crate) fn set_audio_punch(&mut self, range:Option<[f64;2]>)->Result<String,String>{
+        if self.recording.recording{return Err("Stop recording before changing audio punch".into());}
+        let Some([a,b])=range else {
+            self.recording.punch=None;
+            return Ok("Audio punch off".into());
+        };
+        if !(a>=0. && b<=86400. && b>a) {
+            return Err("Select a time range on the timeline for audio punch".into());
+        }
+        self.recording.punch=Some([a,b]);
+        Ok(format!("Audio punch {:.3}–{:.3} s on armed lanes",a-self.timeline_zero_seconds,b-self.timeline_zero_seconds))
+    }
+}
+
+// Session clips have fractional-second boundaries. Rounding an exact sample
+// boundary through two additions must not produce a microscopic third clip.
+const EDGE_EPSILON: f64 = 1e-9;
+pub(super) fn overlaps(c: &Clip, a: f64, b: f64) -> bool {
+    c.start < b - EDGE_EPSILON && c.start + c.duration() > a + EDGE_EPSILON
+}
+
+// Use the same edit for the audible playlist and the silent comp lanes.
+// If both pieces survive, reserve the second ID across *all* playlists.
+pub(super) fn punch_remainders(
+    old: &Clip,
+    a: f64,
+    b: f64,
+    reserved: &mut BTreeSet<String>,
+) -> Result<(Option<Clip>, Option<Clip>), String> {
+    if !matches!(old.content, Content::Audio { .. }) {
+        return Err("Audio recording cannot replace non-audio content".into());
+    }
+    let end = old.start + old.duration();
+    let left = (old.start < a - EDGE_EPSILON)
+        .then(|| super::timeline_edits::slice_unwarped(old, old.start, a))
+        .transpose()?;
+    let mut right = (end > b + EDGE_EPSILON)
+        .then(|| super::timeline_edits::slice_unwarped(old, b, end))
+        .transpose()?;
+    if let (Some(_), Some(c)) = (&left, &mut right) {
+        c.id = identity("record-split", reserved);
+        reserved.insert(c.id.clone());
+    }
+    Ok((left, right))
+}
+
+fn check_warp_span(doc: &Document, rec: &State, start: u64, end: u64) -> Result<(), String> {
+    let a = start as f64 / rec.rate as f64;
+    let b = end as f64 / rec.rate as f64;
+    for (id, entry) in &doc.warp.entries {
+        if !entry.map.enabled { continue; }
+        let Some(c) = doc.clips.get(id) else { continue };
+        if rec.enabled.contains(&c.track)
+            && rec.destinations.get(&c.track) == Some(&0)
+            && overlaps(c, a, b)
+        {
+            return Err("Recording overlaps warped audio. Disable Warp or record to a comp lane.".into());
+        }
+    }
+    Ok(())
+}
+
+// A Record command can be a zero-frame packet. Reject an impossible punch
+// there, before the count-in or the first preamp/PCM write. The commit still
+// rechecks the exact result for sessions edited during a take.
+fn preflight(doc: &Document, rec: &State, position: u64, range: Option<[u64; 2]>) -> Result<(), String> {
+    if rec.enabled.is_empty() { return Ok(()); }
+    if doc.sources.len() + rec.enabled.len() > MAX_SOURCES {
+        return Err("Not enough free audio sources for all armed lanes".into());
+    }
+    let (start, end) = if let Some(punch) = rec.punch {
+        let [from, to] = punch.map(|t| (t * rec.rate as f64).round() as u64);
+        let earliest = range.map_or(position, |[a, _]| a.min(position));
+        let start = earliest.max(from);
+        let end = range.map_or(to, |[_, b]| b.min(to));
+        if start >= end {
+            return Err("Punch range is outside the recording path. Adjust the cursor, loop or punch range.".into());
+        }
+        (start, end)
+    } else {
+        (position, position + 1)
+    };
+    check_warp_span(doc, rec, start, end)?;
+    // The first write can be partway through the loop. Only reserve the
+    // later loop start here when we must wrap before reaching punch-in.
+    let cursor = match range {
+        Some([a,b]) if position>=b => a+(position-a)%(b-a),
+        _=>position,
+    };
+    let at = (if cursor<end { cursor.max(start) } else { start }) as f64 / rec.rate as f64;
+    let divides = |c: &Clip| c.start + EDGE_EPSILON < at && at + EDGE_EPSILON < c.start + c.duration();
+    let mut splits = doc.clips.values().filter(|c| {
+        rec.destinations.get(&c.track) == Some(&0) && divides(c)
+    }).count();
+    for (track,&lane) in &rec.destinations {
+        if lane!=0 {
+            splits += doc.audio_playlists.comp_clips(track,lane).iter().filter(|c|divides(c)).count();
+        }
+    }
+    if doc.clips.len() + doc.audio_playlists.extra_count() + rec.enabled.len() + splits > MAX_CLIPS {
+        return Err("Not enough free clips to record and keep both sides of the punch".into());
+    }
+    Ok(())
+}
+
+// Return only samples inside the punch window, in timeline order even when
+// the capture packet wraps around the transport loop. Compress that loop to
+// the retained interval so comp lane pass numbers still advance once per lap.
+fn punch_segments(timeline:u64,frames:usize,range:Option<[u64;2]>,punch:[u64;2])
+    ->Vec<(u64,std::ops::Range<usize>,Option<[u64;2]>)>{
+    let [start,end]=punch;
+    let mut out=Vec::new();
+    let mut cursor=timeline;
+    let mut consumed=0;
+    while consumed<frames{
+        let mut count=(frames-consumed)as u64;
+        if let Some([a,b])=range{
+            if cursor>=b {cursor=a+(cursor-a)%(b-a);}
+            count=count.min(b-cursor);
+        }
+        let from=cursor.max(start);
+        let to=(cursor+count).min(end);
+        if from<to{
+            let keep_loop=range.map(|[a,b]|[a.max(start),b.min(end)]).filter(|[a,b]|b>a);
+            out.push((from,consumed+(from-cursor)as usize..consumed+(to-cursor)as usize,keep_loop));
+        }
+        cursor+=count;
+        consumed+=count as usize;
+    }
+    out
+}
+
 fn unsigned(input: &Value, key: &str) -> Result<u64, String> {
     input[key]
         .as_u64()
@@ -133,9 +294,10 @@ impl Inputs {
                 .as_ref()
                 .map(|v| (1, Arc::from(v.as_slice())));
         }
-        if io.stereo_input_pair_12 {
-            let l = self.physical.first()?;
-            let r = self.physical.get(1).unwrap_or(l);
+        if io.stereo_input_pair_12 || io.stereo_pair.is_some() {
+            let [left,right]=io.stereo_pair.unwrap_or([0,1]);
+            let l=self.physical.get(left)?;
+            let r=if io.stereo_pair.is_some(){self.physical.get(right)?}else{self.physical.get(right).unwrap_or(l)};
             Some((
                 2,
                 (0..frames)
@@ -187,6 +349,7 @@ fn validate_midi(
         if !tracks.get(id).is_some_and(|t| t.kind == "midi") {
             return Err("MIDI capture track must name a MIDI lane".into());
         }
+        if super::midi_capture::controller(event)?.is_some() { continue; }
         if !event["pitch"].as_u64().is_some_and(|v| v <= 127) {
             return Err("MIDI pitch must be 0..127".into());
         }
@@ -264,11 +427,12 @@ pub(super) fn capture(document: &mut Document, input: &Value) -> Result<Value, S
     next.rate = rate as u32;
     let starting = recording && !next.recording;
     if starting {
-        if !next.pending.is_empty() {
+        if !next.pending.is_empty() || next.automation.pending() {
             return Err(
                 "previous recording must be committed while stopped before starting another".into(),
             );
         }
+        next.automation.start(document)?;
         next.enabled = document
             .tracks
             .values()
@@ -276,11 +440,15 @@ pub(super) fn capture(document: &mut Document, input: &Value) -> Result<Value, S
             .map(|t| t.id.clone())
             .collect();
     }
-    if starting {next.destinations=next.enabled.iter().map(|id|(id.clone(),document.audio_playlists.first_record_lane(id))).collect();}
+    if starting {
+        next.destinations=next.enabled.iter().map(|id|(id.clone(),document.audio_playlists.first_record_lane(id))).collect();
+        preflight(document, &next, timeline, loop_range)?;
+    }
     // Cardinal latches recordEnabled at the beginning of the take. Arming an
     // additional lane during a take does not silently join that recording.
     next.enabled
         .retain(|id| recording && document.tracks.get(id).is_some_and(|t| t.io.records()));
+    next.automation.advance(&document.tracks,recording,timeline,frames as u64,loop_range);
     next.recording = recording;
     next.playing = playing;
     // Validate the entire block before advancing any stateful native preamp.
@@ -298,8 +466,37 @@ pub(super) fn capture(document: &mut Document, input: &Value) -> Result<Value, S
             else {unavailable.push(id.clone());}
         }
     }
+    let segments=if selected.is_empty() {
+        Vec::new()
+    }else if let Some(range)=next.punch {
+        punch_segments(timeline,frames,loop_range,range.map(|s|(s*rate as f64).round()as u64))
+    }else{vec![(timeline,0..frames,loop_range)]};
+    if !document.warp.entries.is_empty() && !segments.is_empty() {
+        // Split continuous recording at a wrap for accurate overlap checks.
+        // The first partial and next lap cover all later laps in this packet.
+        let full;
+        let spans = if next.punch.is_none() && loop_range.is_some() {
+            full=punch_segments(timeline,frames,loop_range,[0,rate*86_400]);
+            &full
+        } else {&segments};
+        for (at, span, _) in spans.iter().take(2) {
+            check_warp_span(document, &next, *at, *at + span.len() as u64)?;
+        }
+    }
+    // A changed input or a seek can start a new source on multiple lanes.
+    // Check all of them before the first preamp advances or file is touched.
+    if let Some((at,_,range))=segments.first() {
+        let extra=selected.iter().filter(|(id,channels,_)| {
+            !next.pending.iter().rev().find(|t| &t.track==id)
+                .is_some_and(|t|t.continues(document.tracks[id].io,*channels,*at,*range))
+        }).count();
+        if document.sources.len()+next.pending.len()+extra>MAX_SOURCES {
+            return Err("No free audio sources for another recording segment".into());
+        }
+    }
     let pending_values=next.pending.iter().map(|take|take.frames*take.channels).sum::<usize>();
-    let incoming_values=selected.iter().map(|(_,_,samples)|samples.len()).sum::<usize>();
+    let kept=segments.iter().map(|(_,span,_)|span.len()).sum::<usize>();
+    let incoming_values=selected.iter().map(|(_,channels,_)|kept*channels).sum::<usize>();
     let stored_values=document.sources.values().map(|source|source.samples.len()).sum::<usize>();
     check_pcm_capacity(stored_values,pending_values,incoming_values)?;
     if frames > 0 && recording {
@@ -312,48 +509,40 @@ pub(super) fn capture(document: &mut Document, input: &Value) -> Result<Value, S
                 // stereo IN 1/2. Mono/VM records the processed left channel.
                 samples=stereo.iter().flat_map(|p|p[..channels].iter().copied()).collect::<Vec<_>>().into();
             }
-            let existing = next.pending.iter_mut().rev().find(|t| t.track == id);
-            let append = existing.is_some_and(|take| {
-                let expected = take.start + take.frames as u64;
-                let mapped = take.loop_range.map_or(expected, |[a, b]| {
-                    if expected < a {
-                        expected
-                    } else {
-                        a + (expected - a) % (b - a)
-                    }
-                });
-                if take.route != track.io || take.channels != channels || mapped != timeline {
-                    return false;
+            if let Some((timeline,span,loop_range))=segments.first().cloned(){
+                // Adjacent retained spans form one continuous stream in the
+                // compressed punch loop. Write once per lane per device block.
+                let joined;
+                let samples=if segments.len()==1 {
+                    &samples[span.start*channels..span.end*channels]
+                } else {
+                    joined=segments.iter().flat_map(|(_,s,_)| &samples[s.start*channels..s.end*channels])
+                        .copied().collect::<Vec<_>>();
+                    joined.as_slice()
+                };
+                let frames=kept;
+                let existing = next.pending.iter_mut().rev().find(|t| t.track == id);
+                let append = existing.filter(|take|take.continues(track.io,channels,timeline,loop_range));
+                if let Some(take) = append {
+                    take.writer.lock().map_err(|_|"Recording file writer unavailable")?.append(take.frames*channels, samples)?;
+                    take.frames += frames;
+                } else {
+                    let mut writer=super::pcm::Spool::recording(&track.name,timeline,rate as u32,channels)?;
+                    writer.append(0,samples)?;
+                    next.pending.push(Take {
+                        track: id.clone(),
+                        playlist:*next.destinations.get(&id).unwrap_or(&0),
+                        start: timeline,
+                        frames,
+                        channels,
+                        route: track.io,
+                        loop_range,
+                        writer: Arc::new(std::sync::Mutex::new(writer)),
+                    });
                 }
-                take.chunks.push(Arc::clone(&samples));
-                take.frames += frames;
-                true
-            });
-            if !append {
-                next.pending.push(Take {
-                    track: id.clone(),
-                    playlist:*next.destinations.get(&id).unwrap_or(&0),
-                    start: timeline,
-                    frames,
-                    channels,
-                    route: track.io,
-                    loop_range,
-                    chunks: vec![samples],
-                });
             }
         }
     }
-    let pending = next
-        .pending
-        .iter()
-        .map(|t| t.frames * t.channels)
-        .sum::<usize>();
-    let stored = document
-        .sources
-        .values()
-        .map(|s| s.samples.len())
-        .sum::<usize>();
-    check_pcm_capacity(stored,pending,0)?;
     if frames > 0 {
         next.next_capture = Some(capture_end);
     } else {
@@ -381,59 +570,30 @@ fn identity(prefix: &str, used: &BTreeSet<String>) -> String {
         .find(|id| !used.contains(id))
         .unwrap()
 }
-/// Same split/trim rules as DawAudioPlaylists::Trim. The source offset of the
-/// retained right piece advances by exactly the removed timeline duration.
+// A split carries the original source treatment to both pieces. Collect
+// identities until every lane is checked so a failed commit alters no caches.
 fn insert(
     clips: &mut BTreeMap<String, Clip>,
     order: &mut Vec<String>,
     incoming: Clip,
+    reserved: &mut BTreeSet<String>,
+    edits: &mut Vec<(String, Option<String>)>,
 ) -> Result<(), String> {
     let a = incoming.start;
     let b = a + incoming.duration();
-    let affected = order
-        .iter()
-        .filter(|id| {
-            clips[*id].track == incoming.track
-                && clips[*id].start < b
-                && clips[*id].start + clips[*id].duration() > a
-        })
+    let affected = order.iter()
+        .filter(|id| clips[*id].track == incoming.track && overlaps(&clips[*id], a, b))
         .cloned()
         .collect::<Vec<_>>();
     for id in affected {
         let old = clips.remove(&id).unwrap();
         order.retain(|v| v != &id);
-        let end = old.start + old.duration();
-        let Content::Audio { source, offset, .. } = &old.content else {
-            return Err("audio recording overlap has nonaudio content".into());
-        };
-        if old.start < a {
-            let mut left = old.clone();
-            left.content = Content::Audio {
-                source: source.clone(),
-                offset: *offset,
-                duration: a - old.start,
-            };
-            order.push(left.id.clone());
-            clips.insert(left.id.clone(), left);
-        }
-        if end > b {
-            let id = if old.start < a {
-                identity("record-split", &clips.keys().cloned().collect())
-            } else {
-                old.id.clone()
-            };
-            let right = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0., gain:old.gain, fade_in:0., fade_out:0.,
-                id: id.clone(),
-                track: old.track,
-                start: b,
-                content: Content::Audio {
-                    source: source.clone(),
-                    offset: *offset + (b - old.start),
-                    duration: end - b,
-                },
-            };
-            order.push(id.clone());
-            clips.insert(id, right);
+        let (left, right) = punch_remainders(&old, a, b, reserved)?;
+        let split = right.as_ref().filter(|c| c.id != old.id).map(|c| c.id.clone());
+        edits.push((old.id, split));
+        for c in left.into_iter().chain(right) {
+            order.push(c.id.clone());
+            clips.insert(c.id.clone(), c);
         }
     }
     order.push(incoming.id.clone());
@@ -444,14 +604,19 @@ fn insert(
     Ok(())
 }
 fn commit(document: &mut Document, next: &mut State) -> Result<Vec<String>, String> {
-    if next.pending.is_empty() && !next.midi.pending() {
+    if next.pending.is_empty() && !next.midi.pending() && !next.automation.pending() {
         return Ok(vec![]);
     }
+    if document.sources.len() + next.pending.len() > MAX_SOURCES {
+        return Err("recording commit exceeds source capacity; pending audio retained".into());
+    }
+    let mut edits = Vec::new();
     let mut playlists=document.audio_playlists.clone();
     let mut sources = document.sources.clone();
     let mut clips = document.clips.clone();
     let mut order = document.clip_order.clone();
     let mut created = next.midi.commit(&mut clips,&mut order,next.rate)?;
+    created.extend(next.automation.commit(&mut clips,&mut order,next.rate,playlists.extra_count())?);
     let mut used_clip_ids = clips.keys().cloned().collect::<BTreeSet<_>>();
     let mut next_clip_id=1usize;
     used_clip_ids.extend(playlists.extra_ids());
@@ -459,18 +624,30 @@ fn commit(document: &mut Document, next: &mut State) -> Result<Vec<String>, Stri
         if take.frames == 0 {
             continue;
         }
-        let data = take
-            .chunks
-            .iter()
-            .flat_map(|c| c.iter().copied())
-            .collect::<Vec<_>>();
+        let samples=take.writer.lock().map_err(|_|"Recording file writer unavailable")?.finish(take.frames*take.channels)?;
         let source_id=identity("record-source",&sources.keys().cloned().collect());
-        sources.insert(source_id.clone(),Source {sample_rate:next.rate,channels:take.channels,samples:Arc::from(data)});
-        if sources.len()>MAX_SOURCES{return Err("recording commit exceeds source capacity; pending audio retained".into());}
+        sources.insert(source_id.clone(),Source {sample_rate:next.rate,channels:take.channels,samples});
         let mut consumed = 0;
         let last_lane=playlists.lane_count(&take.track);
+        let grouped=playlists.grouped(&take.track);
         while consumed < take.frames {
             let raw = take.start + consumed as u64;
+            let pass=take.loop_range.map_or(0,|[a,b]| (raw.saturating_sub(a)/(b-a)) as usize);
+            let destination=if grouped{take.playlist}else if take.playlist==0{0}else{take.playlist.saturating_add(pass).min(last_lane)};
+            // Once all manual comp destinations have received their passes,
+            // earlier complete laps on the final destination are overwritten.
+            // Leave their PCM in the original, but don't construct and split
+            // thousands of throwaway clips when stopping a short loop.
+            if let Some([a,b])=take.loop_range {
+                let period=b-a;
+                if raw>=a && (raw-a)%period==0 && (grouped||destination==0||destination==last_lane) {
+                    let laps=(take.frames-consumed) as u64/period;
+                    if laps>1 {
+                        consumed+=((laps-1)*period) as usize;
+                        continue;
+                    }
+                }
+            }
             let (at, count) = match take.loop_range {
                 Some([a, _b]) if raw < a => (raw, ((a - raw) as usize).min(take.frames - consumed)),
                 Some([a, b]) => {
@@ -484,7 +661,7 @@ fn commit(document: &mut Document, next: &mut State) -> Result<Vec<String>, Stri
             };
             let id=loop{let id=format!("record-clip-{next_clip_id}");next_clip_id+=1;if !used_clip_ids.contains(&id){break id;}};
             used_clip_ids.insert(id.clone());
-            let clip = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
+            let clip = Clip { window:None, style:Default::default(), mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
                 id: id.clone(),
                 track: take.track.clone(),
                 start: at as f64 / next.rate as f64,
@@ -494,9 +671,13 @@ fn commit(document: &mut Document, next: &mut State) -> Result<Vec<String>, Stri
                     duration: count as f64 / next.rate as f64,
                 },
             };
-            let pass=take.loop_range.map_or(0,|[a,b]| ((take.start+consumed as u64).saturating_sub(a)/(b-a)) as usize);
-            let destination=if playlists.grouped(&take.track){take.playlist}else if take.playlist==0{0}else{take.playlist.saturating_add(pass).min(last_lane)};
-            if destination==0 {insert(&mut clips, &mut order, clip)?;}else{playlists.insert_capture(&take.track,destination,clip,&used_clip_ids)?;used_clip_ids.extend(playlists.extra_ids());}
+            if destination == 0 {
+                insert(&mut clips, &mut order, clip, &mut used_clip_ids, &mut edits)?;
+            } else {
+                let changed = playlists.insert_capture(&take.track, destination, clip, &used_clip_ids)?;
+                used_clip_ids.extend(changed.iter().filter_map(|(_,new)|new.clone()));
+                edits.extend(changed);
+            }
             if clips.len()+playlists.extra_count()>MAX_CLIPS{return Err("recording exceeds combined playlist clip capacity".into());}
             created.push(id);
             consumed += count;
@@ -524,6 +705,44 @@ fn commit(document: &mut Document, next: &mut State) -> Result<Vec<String>, Stri
             order[i] = id;
         }
     }
+    if edits.iter().any(|(id, _)| document.warp.entries.get(id).is_some_and(|e| e.map.enabled)) {
+        return Err("Disable Warp on overlapping clips before committing the recording".into());
+    }
+    // A retained piece can itself be split or removed by a later loop pass.
+    // Resolve each final ID back to its original before copying any treatment.
+    let mut original = BTreeMap::new();
+    for (id, split) in edits {
+        let source = original.entry(id.clone()).or_insert(id).clone();
+        if let Some(other) = split {
+            original.insert(other,source);
+        }
+    }
+    let marker_count:usize=clips.keys()
+        .filter_map(|id|document.warp.entries.get(original.get(id).unwrap_or(id)))
+        .map(|w|w.map.markers().len()).sum();
+    if marker_count>super::warp_treatment::MAX_MARKERS {
+        return Err("Splitting these clips exceeds the project warp marker limit".into());
+    }
+    for (key,id) in &original {
+        if key==id || (!clips.contains_key(key) && !playlists.contains(key)) {continue;}
+        if let Some(t) = document.clip_treatments.get(id).cloned() {
+            document.clip_treatments.insert(key.clone(),t);
+        }
+        if let Some(w) = document.warp.entries.get(id).cloned() {
+            document.warp.entries.insert(key.clone(),w);
+        }
+    }
+    for key in original.keys() {
+        if let Some(c) = clips.get(key) {
+            if let (Some(w), Content::Audio {duration,..})=(document.warp.entries.get_mut(key),&c.content) {
+                // The loop window can be longer or shorter than its source.
+                w.set_unwarped_length(*duration);
+            }
+        } else if !playlists.contains(key) {
+            document.clip_treatments.remove(key);
+            document.warp.entries.remove(key);
+        }
+    }
     document.audio_playlists=playlists;
     document.sources = sources;
     document.clips = clips;
@@ -542,17 +761,17 @@ mod tests {
     #[test]
     fn recording_pcm_capacity_distinguishes_takes_from_imported_songs() {
         let document_limit=super::super::drum_sample::MAX_TIMELINE_VALUES;
-        assert!(check_pcm_capacity(MAX_VALUES+1,0,0).is_ok());
+        assert!(check_pcm_capacity(FORMER_MAX_VALUES+1,0,0).is_ok());
         assert!(check_pcm_capacity(document_limit,0,0).is_ok());
-        assert!(check_pcm_capacity(MAX_VALUES+1,0,2).is_ok());
-        assert!(check_pcm_capacity(0,MAX_VALUES,1).is_err());
-        assert!(check_pcm_capacity(document_limit,0,1).is_err());
+        assert!(check_pcm_capacity(FORMER_MAX_VALUES+1,0,2).is_ok());
+        assert!(check_pcm_capacity(0,FORMER_MAX_VALUES,1).is_ok());
+        assert_eq!(check_pcm_capacity(document_limit,0,1).is_ok(),crate::platform_runtime::pcm_file::AVAILABLE);
         assert!(check_pcm_capacity(usize::MAX,1,1).is_err());
     }
     #[test]
     fn large_import_keeps_monitoring_playback_and_recording_transitions_available() {
         let mut d=doc();
-        d.sources.insert("song".into(),Source{sample_rate:8000,channels:1,samples:vec![0.;MAX_VALUES+1].into()});
+        d.sources.insert("song".into(),Source{sample_rate:8000,channels:1,samples:vec![0.;FORMER_MAX_VALUES+1].into()});
         let mut monitor=block(0,0,&[0.25,-0.25]);monitor["recording"]=json!(false);monitor["playing"]=json!(false);
         let status=capture(&mut d,&monitor).unwrap();assert_eq!(status["pending_samples"],0);
         let mut play=block(2,0,&[0.25,-0.25]);play["recording"]=json!(false);
@@ -607,6 +826,161 @@ mod tests {
         let a = (*offset * s.sample_rate as f64).round() as usize * s.channels;
         let b = a + (*duration * s.sample_rate as f64).round() as usize * s.channels;
         s.samples[a..b].to_vec()
+    }
+    #[test]
+    fn punch_crops_before_write_and_preserves_both_sides_of_existing_clip() {
+        let mut d=doc();
+        capture(&mut d,&block(0,0,&[9.;8])).unwrap();
+        stop(&mut d,8);
+        d.toggle_audio_punch(Some([2./8000.,6./8000.])).unwrap();
+        capture(&mut d,&block(0,0,&[0.,1.,2.,3.])).unwrap();
+        capture(&mut d,&block(4,4,&[4.,5.,6.,7.])).unwrap();
+        assert_eq!(d.recording.status()["pending_frames"],4);
+        stop(&mut d,8);
+        let rows=d.clip_order.iter().map(|id|rendered_source(&d,&d.clips[id])).collect::<Vec<_>>();
+        assert_eq!(rows,[vec![9.,9.],vec![2.,3.,4.,5.],vec![9.,9.]]);
+        assert!(d.toggle_audio_punch(None).is_ok());
+        assert!(d.recording.punch.is_none());
+    }
+    #[test]
+    fn punch_clips_exactly_across_a_loop_boundary(){
+        let parts=punch_segments(4,10,Some([2,8]),[3,6]);
+        assert_eq!(parts,[(4,0..2,Some([3,6])),(3,5..8,Some([3,6]))]);
+    }
+    #[test]
+    fn punch_preserves_window_loop_phase_routing_and_style_on_main_and_comp() {
+        for alternate in [false, true] {
+            let mut d = doc();
+            if alternate {
+                super::super::audio_playlists::command(&mut d,&json!({"action":"new","id":"a"})).unwrap();
+            }
+            capture(&mut d, &block(0, 0, &[1.; 8])).unwrap();
+            stop(&mut d, 8);
+            let id = if alternate {
+                d.audio_playlists.extra_ids().into_iter().next().unwrap()
+            } else {
+                d.clip_order[0].clone()
+            };
+            let c = if alternate {
+                d.audio_playlists.clip_mut(&id).unwrap()
+            } else {
+                d.clips.get_mut(&id).unwrap()
+            };
+            let frame = 1. / 8000.;
+            c.window = Some(super::super::clip_editing::Window { offset:frame, duration:12.*frame });
+            c.loop_range = Some([frame, 4.*frame]);
+            c.gain = 0.65;
+            c.output = "L".into();
+            c.fade_in = frame;
+            c.fade_out = 2.*frame;
+            c.style.color = Some(0x123456);
+            c.style.muted = true;
+            c.style.curve = 3;
+            c.style.out_curve = Some(2);
+            d.toggle_audio_punch(Some([2.*frame,8.*frame])).unwrap();
+            capture(&mut d, &block(0,0,&[2.;12])).unwrap();
+            stop(&mut d,12);
+            let mut clips = d.clips.values().chain(d.audio_playlists.extra_clips()).collect::<Vec<_>>();
+            clips.sort_by(|a,b|a.start.total_cmp(&b.start));
+            assert_eq!(clips.len(), 3);
+            assert_eq!(d.clips.is_empty(), alternate);
+            let (left, take, right) = (clips[0], clips[1], clips[2]);
+            assert_eq!(left.id, id);
+            assert_ne!(right.id, left.id);
+            for (clip, offset, len) in [(left,1.,2.),(right,9.,4.)] {
+                let window = clip.window.as_ref().unwrap();
+                assert!((window.offset - offset*frame).abs() < 1e-10);
+                assert!((window.duration - len*frame).abs() < 1e-10);
+                assert_eq!(clip.loop_range, Some([frame,4.*frame]));
+                assert_eq!(clip.output,"L");
+                assert_eq!(clip.gain,0.65);
+                assert!(clip.style.muted);
+                assert_eq!(clip.style.color,Some(0x123456));
+                assert_eq!((clip.style.curve,clip.style.out_curve),(3,Some(2)));
+                assert_eq!(rendered_source(&d,clip),vec![1.;8]);
+            }
+            assert_eq!((left.fade_in,left.fade_out),(frame,0.));
+            assert_eq!((right.fade_in,right.fade_out),(0.,2.*frame));
+            assert_eq!(rendered_source(&d,take),vec![2.;6]);
+            assert!(!take.style.muted && take.window.is_none() && take.loop_range.is_none());
+        }
+    }
+    #[test]
+    fn punch_preflights_warp_and_disabled_maps_follow_both_pieces() {
+        let mut d = doc();
+        capture(&mut d, &block(0,0,&[0.25;512])).unwrap();
+        stop(&mut d,512);
+        let id = d.clip_order[0].clone();
+        let warp = |d:&mut Document, id:&str, enabled:bool| {
+            super::super::warp_treatment::edit(d,"SetClipWarp",&json!({"id":id,"enabled":enabled})).unwrap();
+        };
+        warp(&mut d,&id,true);
+        d.toggle_audio_punch(Some([128./8000.,256./8000.])).unwrap();
+        let before = d.recording.status();
+        assert!(capture(&mut d,&block(0,0,&[])).unwrap_err().contains("Warp"));
+        assert_eq!(d.recording.status(),before);
+        warp(&mut d,&id,false);
+        capture(&mut d,&block(0,0,&[0.5;512])).unwrap();
+        stop(&mut d,512);
+        assert_eq!(d.warp.entries.len(),2);
+        for key in [d.clip_order[0].clone(),d.clip_order[2].clone()] {
+            assert!(!d.warp.entries[&key].map.enabled);
+            let length = d.clips[&key].duration();
+            warp(&mut d,&key,true);
+            assert!((d.clips[&key].duration()-length).abs()<1e-9);
+        }
+    }
+    #[test]
+    fn punch_after_cursor_requires_a_loop_that_can_reach_the_selection() {
+        let mut d = doc();
+        d.toggle_audio_punch(Some([1./8000.,3./8000.])).unwrap();
+        assert!(capture(&mut d,&block(0,4,&[])).unwrap_err().contains("outside"));
+        let mut resume = block(0,4,&[0.,1.,2.,3.,4.,5.]);
+        resume["loop_enabled"]=json!(true);
+        resume["loop_start_frame"]=json!(0);
+        resume["loop_end_frame"]=json!(6);
+        capture(&mut d,&resume).unwrap();
+        stop(&mut d,6);
+        assert_eq!(rendered_source(&d,&d.clips[&d.clip_order[0]]),vec![3.,4.]);
+    }
+    #[test]
+    fn punch_many_short_laps_keeps_only_last_pass_and_partial_tail_without_losing_pcm() {
+        let mut d = doc();
+        d.toggle_audio_punch(Some([1./8000.,3./8000.])).unwrap();
+        let data=(0..4094).map(|i| (i%59) as f32).collect::<Vec<_>>();
+        let mut input = block(0,0,&data);
+        input["loop_start_frame"]=json!(0);
+        input["loop_end_frame"]=json!(4);
+        capture(&mut d,&input).unwrap();
+        let expected=data.chunks(4).flat_map(|lap|lap.iter().skip(1).take(2).copied()).collect::<Vec<_>>();
+        assert_eq!(d.recording.status()["pending_frames"],expected.len());
+        let result=stop(&mut d,4094);
+        assert_eq!(result["created"].as_array().unwrap().len(),2);
+        assert_eq!(d.sources.len(),1);
+        assert_eq!(&d.sources.values().next().unwrap().samples[..],expected.as_slice());
+        assert_eq!(rendered_source(&d,&d.clips[&d.clip_order[0]]),vec![data[4093]]);
+        assert_eq!(rendered_source(&d,&d.clips[&d.clip_order[1]]),vec![data[4090]]);
+    }
+    #[test]
+    fn punch_checks_split_capacity_on_the_actual_comp_destination() {
+        let mut d = doc();
+        super::super::audio_playlists::command(&mut d,&json!({"action":"new","id":"a"})).unwrap();
+        capture(&mut d,&block(0,0,&[0.5;8])).unwrap();
+        stop(&mut d,8);
+        let template=d.audio_playlists.extra_clips().next().unwrap().clone();
+        for i in 0..MAX_CLIPS-2 {
+            let mut c=template.clone();
+            c.id=format!("existing-{i}");
+            c.track="tracking".into();
+            c.start=(i as f64)*c.duration();
+            d.clip_order.push(c.id.clone());
+            d.clips.insert(c.id.clone(),c);
+        }
+        d.toggle_audio_punch(Some([2./8000.,6./8000.])).unwrap();
+        let before = d.recording.status();
+        assert!(capture(&mut d,&block(0,0,&[])).unwrap_err().contains("clips"));
+        assert_eq!(before,d.recording.status());
+        assert_eq!(d.audio_playlists.extra_count(),1);
     }
     #[test]
     fn recording_latches_only_armed_tracks_and_commits_on_stop() {
@@ -697,7 +1071,7 @@ mod tests {
                 samples: vec![9.; 8].into(),
             },
         );
-        let old = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
+        let old = Clip { window:None, style:Default::default(), mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
             id: "old".into(),
             track: "a".into(),
             start: 0.,
@@ -758,8 +1132,22 @@ mod tests {
         assert_eq!(d.clips.len(), 2);
     }
     #[test]
+    fn recording_preflights_all_armed_sources_before_recording() {
+        let mut d = doc();
+        d.tracks.get_mut("tracking").unwrap().io.arm_mode = 1;
+        for i in 0..MAX_SOURCES-1 {
+            d.sources.insert(format!("s{i}"),Source{sample_rate:8000,channels:1,samples:vec![0.].into()});
+        }
+        let before = d.recording.status();
+        assert!(capture(&mut d,&block(0,0,&[])).unwrap_err().contains("sources"));
+        assert_eq!(before,d.recording.status());
+        assert!(d.clips.is_empty());
+    }
+    #[test]
     fn recording_commit_capacity_rejection_keeps_all_pending_and_document_unchanged() {
         let mut d = doc();
+        capture(&mut d, &block(0, 0, &[1., 2.])).unwrap();
+        // Simulate an unrelated import consuming the last free source during a take.
         for i in 0..MAX_SOURCES {
             d.sources.insert(
                 format!("s{i}"),
@@ -770,7 +1158,6 @@ mod tests {
                 },
             );
         }
-        capture(&mut d, &block(0, 0, &[1., 2.])).unwrap();
         let before = d.recording.status();
         let result = capture(
             &mut d,

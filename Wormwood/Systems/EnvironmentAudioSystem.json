@@ -184,7 +184,7 @@
     "behaviors": [
       {
         "id": "continuous_native_environment_audio",
-        "description": "Own environment sound preparation, a continuous application Audicle and native callback/VM lifetime. While the DAW is open and its default-on Noise Canceling control is enabled, fade direct ambient beds and direct/reflected birds out over 0.35 seconds; restore them on the next frame when disabled or the DAW is parked/closed. Preserve ambient-bed reflection routes, speakers and microphone capture. Compose bird sources, accepted continuous terrain acoustics and current listener response through registered interfaces. Native callback consumes one transferred ChucK output after Go. Share that one native output with a bounded four-bus DAW queue and the authored24-cabinet theatre rig. Own a joined non-real-time preparation worker that continuously drains native input and supplies document/plugin PCM independently of UI and graphics. Main controls serialize with that worker; native callback queues remain lock-free. Cabinet obstruction routing now retains frequency-dependent energy only when a bounded clear detour exists; lower bands diffract more than upper bands. Exact listener/geometry caches keep repeated static poses from retracing. The bounded terrain acoustic worker computes plate-air propagation, obstruction and diffraction together from one immutable geometry/listener snapshot; the control thread uses its latest completed band gains and updates distance/pan immediately without terrain ray queries. The former all-band hard gate remains in the explicit route helper, but production listener and microphone routing use the detour correction. This is an approximate finite-obstacle model, not full room-wave or transmission simulation.",
+        "description": "Own environment sound preparation, a continuous application Audicle and native callback/VM lifetime. While the DAW is open and its default-on Noise Canceling control is enabled, fade direct ambient beds and direct/reflected birds out over 0.35 seconds; restore them on the next frame when disabled or the DAW is parked/closed. Preserve ambient-bed reflection routes, speakers and microphone capture. Compose bird sources, accepted continuous terrain acoustics and current listener response through registered interfaces. Native callback consumes one transferred ChucK output after Go. Share that one native output with a bounded four-bus DAW queue and the authored 24-cabinet theatre rig. Own a joined non-real-time preparation worker that continuously drains native input and supplies document/plugin PCM independently of UI and graphics. Main controls serialize with that worker; native callback queues remain lock-free. Each theatre cabinet uses the three transmission bands of the shared listener estimate. The ambient VM takes its middle band. The player and VM1 each use their own listener batch. Apply transmission once to the cabinet signal, retaining its direct distance, propagation delay, EQ, polar response and stereo or microphone pickup. Each PA path also loses energy in air according to its travel distance and frequency. Use an ISO 9613-1 approximation at 20 °C, 50% RH and 101.325 kPa. The independent cabinet detour solver and obstruction gate are retired by author direction. A blocked centre line is diagnostic and cannot veto the listener estimate. Material Echoes remains a separate delayed signal. The bounded worker computes transmission and plate-air paths. The frame consumes completed observations and updates spatial controls without tracing.",
         "retention": "supported",
         "selection": "Enabled for planet-surface application requests; native and device validation remain separate from source completion.",
         "implements": [
@@ -198,7 +198,9 @@
         "sources": [
           "BaseSystem/LayerFive/EnvironmentAudioSystem.rs",
           "BaseSystem/LayerTwo/RayTracedAudioSystem.rs",
+          "Audio/acoustic.rs",
           "Audio/LineArray.rs",
+          "Audio/AirAbsorption.rs",
           "Audio/Transport.rs",
           "Audio/chuck.rs",
           "BaseSystem/LayerFive/EnvironmentAudioWorker.rs",
@@ -224,8 +226,8 @@
           {
             "id": "theatre_pcm_and_transport",
             "kind": "behavior",
-            "expectation": "Actual pre-monitor L/S/FF/R PCM feeds cabinet EQ, three-band polar response, direct visibility,343m/s propagation and20ms delay-head crossfades. Stereo DAW mode uses its monitoring fold. Independent speaker mute leaves birds and playback position intact. Post-EQ peaks drive the visualizer; no callback JSON, allocation or locking. Native-capture play/pause/seek/record transitions apply validated monitor gain and mode before returning; speaker mute remains independent of stereo monitoring.",
-            "procedure": "Run cabinet EQ/polar/delay, SPSC pause/seek, builtin MIDI and project rendering tests. Verify native output, transport underruns, listener motion, computer focus and close/reopen. Generic listener-reflection audio remains distinct from direct-only cabinet DSP. Run capture_transport_applies_master_gain_mode_and_speaker_controls_before_play through registered Host routes and verify exact monitor PCM."
+            "expectation": "Actual pre-monitor L/S/FF/R PCM feeds cabinet EQ, three-band polar response, one listener transmission factor per band, pressure spreading without a range gate, frequency-dependent air absorption at the unclamped cabinet distance for both receivers, 343 m/s propagation up to the history capacity and 20 ms delay-head crossfades. Stereo DAW mode uses its monitoring fold. Independent speaker mute leaves birds and playback position intact. Post-EQ peaks drive the visualizer; no callback JSON, allocation or locking. Native-capture play/pause/seek/record transitions apply validated monitor gain and mode before returning; speaker mute remains independent of stereo monitoring.",
+            "procedure": "Run far_cabinets_keep_falloff_and_pcm_beyond_the_previous_boundaries, cabinet EQ/polar/delay, SPSC pause/seek, builtin MIDI and project rendering tests. Verify native output, transport underruns, listener motion, computer focus and close/reopen. With the centre path blocked, vary visibility from listener bounces and verify cabinet PCM without the separate material echo return. Compare synchronous and worker results. Run capture_transport_applies_master_gain_mode_and_speaker_controls_before_play through registered Host routes and verify exact monitor PCM."
           },
           {
             "id": "cardinal_loop_transport",
@@ -498,9 +500,9 @@
       },
       {
         "id": "additive_material_reflections",
-        "description": "Preserve existing dry spatial audio and legacy echo unchanged. Add separately switchable material-aware first/second-order reflections and a statistical late reverberation field for environment sources, theatre cabinets and physical plate at independent player/microphone receivers.",
+        "description": "Preserve dry spatial audio and the legacy echo. Material Echoes renders only validated first- and second-order reflections for ambient sources, theatre cabinets and the physical plate, independently for the player and microphone. The author retired the statistical feedback tail and its enclosure estimator on December 18, 2026.",
         "retention": "supported",
-        "selection": "Environment audio playback; material echoes and reverb defaults on and can be disabled in macOS Sound settings or by WORMWOOD_AUDIO_REFLECTIONS=0.",
+        "selection": "Material Echoes defaults on during environment playback. Disable it in Sound settings or with WORMWOOD_AUDIO_REFLECTIONS=0.",
         "implements": [
           "Begin",
           "Frame",
@@ -510,6 +512,7 @@
         "sources": [
           "Audio/Reflections.rs",
           "Audio/ReflectionDsp.rs",
+          "Audio/AirAbsorption.rs",
           "Audio/ReflectionRouting.rs",
           "Audio/ReflectionControl.rs",
           "Audio/ReflectionAuditionTests.rs",
@@ -527,8 +530,8 @@
           {
             "id": "additive_reflections_baseline_and_paths",
             "kind": "behavior",
-            "expectation": "Wet off preserves original dry samples and transport clocks. Reflected arrivals require finite unobstructed image-source paths, respect material band losses and first/last leg direction, and start at geometric travel time. Late decay is a material/enclosure estimate with predelay, not a wave solver. All tracing runs on workers and callback uses preallocated state.",
-            "procedure": "Run reflection tests, legacy acoustic/dsp/transport/capture/theatre tests, offline fixed-gain original/material WAV render, callback throughput benchmark and native Sound settings A/B persistence test. Verify full theatre playback and virtual microphone recording manually; unit tests do not establish real-time device performance."
+            "expectation": "Wet off preserves original dry samples and transport clocks. Reflected arrivals require finite unobstructed image-source paths, respect material band losses and first/last leg direction, and start at geometric travel time. Each PA reflection filters its own original signal once for air absorption over the full path. The reflection mixer must fall silent after the last geometric arrival and crossover settling, including in a closed room. No feedback tail is generated. All tracing runs on workers and callback uses preallocated state.",
+            "procedure": "Run the air absorption tests, cabinet_and_stone_echo_lose_treble_over_their_own_flight_distances and the enclosed-room impulse test for player and microphone. Check acoustic, DSP, transport, capture and theatre regressions, fixed-gain audition renders, callback throughput and Sound settings persistence. Verify full theatre playback and virtual microphone recording manually; unit tests do not establish real-time device performance."
           }
         ]
       },

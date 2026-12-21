@@ -37,6 +37,7 @@
           "Audio/Plugins/CMakeLists.txt",
           "Workstation/PluginRender.rs",
           "Workstation/PluginInserts.rs",
+          "Workstation/Metronome.rs",
           "Workstation/EdisonDemo.rs",
           "BuildSupport/Blender/export_edison_demo.py",
           "Audio/Plugins/native/NativeUI.mm",
@@ -61,6 +62,7 @@
           "Platform/Vst2Compat/native_worker/src/macos/cf.rs",
           "Audio/Plugins/native/InsertAssignment.h",
           "Audio/Plugins/native/StockEq.h",
+          "Audio/Plugins/native/StockEqAutomation.h",
           "Audio/Plugins/native/StockEq.cpp",
           "Workstation/StockEq.rs",
           "Workstation/PluginBrowser.rs",
@@ -184,6 +186,12 @@
             "procedure": "Build using ./Build.command. Author verifies the normal output/macOS/Mirror.app: single-note input, cents indication in each EDO, reference adjustment, bypass, project save/reopen, and unchanged playback/export audio. No native interaction or listening verification is claimed from compilation."
           },
           {
+            "id": "stock_metronome",
+            "kind": "behavior",
+            "expectation": "A stock playback insert on an audio or MIDI lane owns a local tempo and optional count-in before recording. The click follows mute, solo and lane routing. The first audible count-in holds the requested cursor, excludes pre-roll from recorded audio and never plays preceding clips. No metronome is printed in offline renders.",
+            "procedure": "Run metronome tests. Select a lane, add Metronome, drag BPM or tap tempo, choose the count and arm a recording lane. Start recording mid-song. Check the first captured sample and confirm that stop cancels any pending count."
+          },
+          {
             "id": "stock_balance_pan",
             "kind": "behavior",
             "expectation": "Balance / Pan is a stock stereo insert with a shared -1 to +1 position, Balance/Pan mode switch, center reset and bypass. Center preserves the original stereo signal. Balance attenuates only the opposite output without crossing channels. Pan moves the opposite source to the selected side with an equal-power crossfeed; at full left both input channels reach left, and at full right both reach right. Mode, position and bypass changes use a 10 ms smoothing time constant with no added buffering latency. State survives project save/restore and independent export clones. Processing allocates no memory and uses no locks. Summed stereo retains floating-point headroom without automatic limiting.",
@@ -198,8 +206,8 @@
           {
             "id": "stock_vu_monitor",
             "kind": "behavior",
-            "expectation": "VU Meter is a standalone Mirror stock insert, reusing the baked Real Summer dial and 150 ms stereo RMS indication calibrated to 0 VU = -18 dBFS. It observes audio at its insert position without processing or latency; bypass and saved state follow ordinary stock insert ownership. No In The Box module is introduced.",
-            "procedure": "Run stock_vu_meter Cargo tests for calibrated bounded presentation, actual native-host bit-exact stereo PCM, zero latency, bypass, save/restore and render-host cloning at 44.1/48/96 kHz. Run the standalone test_stock_vu.cpp and normal Build.command; verify baked dial and live needle in the packaged app separately."
+            "expectation": "VU Meter is a standalone Mirror stock insert, reusing the baked Real Summer dial and 150 ms stereo RMS indication calibrated to 0 VU = -18 dBFS. The insert also measures stereo K-weighted momentary and gated integrated LUFS, held 4x true peak and a clipping latch. Click the meter to reset measurement history. It preserves audio without adding latency; bypass and saved state follow ordinary stock insert ownership. No In The Box module is introduced.",
+            "procedure": "Run stock_vu_meter Cargo tests for calibrated bounded presentation, actual native-host bit-exact stereo PCM, zero latency, bypass, save/restore and render-host cloning at 44.1/48/96 kHz. Run test_stock_vu.cpp for reference sine loudness, gating, intersample overs and reset. Run Build.command and verify baked dial and live needle in the packaged app separately."
           }
         ]
       },

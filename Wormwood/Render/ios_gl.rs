@@ -14,7 +14,7 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn ww_scene_table_eye(handle:*mut c_void,eye:*const f32,light:*const f32);
     fn ww_scene_view(handle: *mut c_void) -> *mut c_void;
-    fn ww_scene_cloud_frame(handle: *mut c_void, frame: *const f32);
+    fn ww_scene_cloud_frame(handle: *mut c_void, frame: *const f32, lamp: *const f32, rows:i32);
     fn ww_scene_cloud_noise(handle: *mut c_void, width: u32, height: u32, pixels: *const u8);
     fn ww_scene_woodland(handle: *mut c_void, width: u32, height: u32, pixels: *const u8);
     fn ww_scene_workstation(handle: *mut c_void, rows: *const f32, count: u32);
@@ -59,6 +59,7 @@ pub(super) struct Client {
     water_frames: Vec<super::water::data::DrawFrame>,
     water_packets: Vec<crate::water::presentation::Packet>,
     scene_view: Value,
+    lamp: crate::phone::flashlight::Frame,
     scene_triangles: Vec<[f32; 24]>,
     reflection_vegetation: Option<super::vegetation::opengl::Client>,
     vegetation: Option<super::vegetation::opengl::Client>,
@@ -123,6 +124,7 @@ impl Client {
             water_frames: Vec::new(),
             water_packets: Vec::new(),
             scene_view: Value::Null,
+            lamp: [[0.;4];crate::phone::flashlight::ROWS],
             scene_triangles: Vec::new(),
             reflection_vegetation: None,
             vegetation: None,
@@ -162,7 +164,8 @@ impl Client {
         triangles: &[[f32; 24]],
     ) -> Result<(), String> {
         let cloud_frame = crate::base_system::layer_four::cloud_system::read_frame(view)?;
-        ww_scene_cloud_frame(self.handle, cloud_frame.as_ptr().cast());
+        self.lamp = crate::phone::flashlight::read_frame(view)?;
+        ww_scene_cloud_frame(self.handle, cloud_frame.as_ptr().cast(), self.lamp.as_ptr().cast(), self.lamp.len() as i32);
 
         self.water_packets = packets.to_vec();
         self.scene_view = view.clone();
@@ -249,6 +252,7 @@ impl Client {
                             }
                             client.reflection_vegetation.as_mut().unwrap().draw(
                                 &reflected,
+                                &client.lamp,
                                 targets.reflection_framebuffer(),
                                 width,
                                 height,
@@ -309,6 +313,7 @@ impl Client {
                     unsafe {
                         client.vegetation.as_mut().unwrap().draw(
                             packet,
+                            &client.lamp,
                             client
                                 .water_targets
                                 .as_ref()

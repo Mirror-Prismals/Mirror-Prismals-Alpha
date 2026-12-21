@@ -26,6 +26,9 @@ impl State {
             unsafe extern "C" { fn ww_environment_sound_gain(channel:u32)->f32; }
             route.gain*=unsafe {ww_environment_sound_gain(channel as u32)};
         }
+        for (channel,route) in routes.iter_mut().enumerate(){
+            route.gain*=crate::pause_menu::preferences::gain(channel);
+        }
         mute_game_routes(&mut routes, self.game_paused);
         self.session.as_ref().ok_or("ChucK not prepared")?.routes(routes)
     }
@@ -34,6 +37,11 @@ impl State {
         if !microphone {
             unsafe extern "C" {fn ww_environment_sound_gain(channel:u32)->f32;}
             for (channel,route) in snapshot.routes.iter_mut().enumerate(){route.gain*=unsafe {ww_environment_sound_gain(channel as u32)};}
+        }
+        if !microphone {
+            for (channel,route) in snapshot.routes.iter_mut().enumerate(){
+                route.gain*=crate::pause_menu::preferences::gain(channel);
+            }
         }
         if !microphone { mute_game_reflection_routes(&mut snapshot,self.game_paused); }
         self.session.as_ref().ok_or("ChucK not prepared")?.reflection_routes(snapshot,microphone)

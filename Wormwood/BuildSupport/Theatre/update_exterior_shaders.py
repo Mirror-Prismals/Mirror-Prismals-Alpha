@@ -77,19 +77,7 @@ for name in ['triangle.wgsl','triangle.frag','triangle.gl.frag','theatre_camera.
  else:
   marker='@fragment fn fs_main' if wg else 'vec4 surface('
   pos=s.index(marker);s=s[:pos]+block+s[pos:]
-  if wg:
-   needle=' if i.material>=106.0'
-   if 'return exteriorSurface(i.data,' not in s:s=s.replace(needle,' if (i.material>=112. && i.material<=116. && i.material!=114.){return exteriorSurface(i.data,max(length(dpdx(i.data.xyz)),length(dpdy(i.data.xyz))));}\n'+needle)
-  else:
-   needle=' if(material>=106.0'
-   if 'return exteriorSurface(data,' not in s:s=s.replace(needle,' if(material>=112. && material<=116. && material!=114.)return exteriorSurface(data,max(length(dFdx(data.xyz)),length(dFdy(data.xyz))));\n'+needle)
+  assert 'return exteriorSurface(theatreData,' in s, name
  p.write_text(s)
-# Embedded camera shares the same material, with derivatives outside selection.
-p=ROOT/'generate_workstation.py';s=p.read_text()
-if 'return exteriorSurface(input.cameraData,' not in s:s=s.replace('if(input.cameraData.w>=106.0', 'if(input.cameraData.w>=112. && input.cameraData.w<=116. && input.cameraData.w!=114.){return exteriorSurface(input.cameraData,max(length(dpdx(input.cameraData.xyz)),length(dpdy(input.cameraData.xyz))));}if(input.cameraData.w>=106.0')
-if 'pixel=exteriorSurface(cameraData,' not in s:s=s.replace('if(cameraData.w>=106.0','if(cameraData.w>=112. && cameraData.w<=116. && cameraData.w!=114.){pixel=exteriorSurface(cameraData,max(length(dFdx(cameraData.xyz)),length(dFdy(cameraData.xyz))));return;}if(cameraData.w>=106.0')
-p.write_text(s)
-p=ROOT.parents[1]/'Render/WorkstationCameraColor.wgsl';s=p.read_text()
-if 'return exteriorSurface(input.cameraData,' not in s:s=s.replace('if(input.cameraData.w>=106.0','if(input.cameraData.w>=112. && input.cameraData.w<=116. && input.cameraData.w!=114.){return exteriorSurface(input.cameraData,max(length(dpdx(input.cameraData.xyz)),length(dpdy(input.cameraData.xyz))));}if(input.cameraData.w>=106.0');p.write_text(s)
 import runpy
 runpy.run_path(str(ROOT/'generate_workstation.py'),run_name='__main__')

@@ -552,6 +552,7 @@ impl Session {
                 }
                 // Failed submissions retain invalidation for a later retry.
                 self.1.presented();
+                crate::world_loading::presented();
             } else if self.1.workstation || self.1.paused_game {
                 // Draw deferral does not stop the control side publishing GPU
                 // writes. Complete their staging lifetime without presenting.
@@ -640,6 +641,7 @@ impl Session {
     }
     pub(super) fn park(&mut self)->Result<(),String>{
         self.input_mode(true)?;
+        if let Backend::WebGPU(c)=&mut self.0 {c.discard_monitor();}
         unsafe { match &self.0 {
             Backend::OpenGL(c)=>c.window.hide(), Backend::Vulkan(c)=>c.window.hide(), Backend::WebGPU(c)=>c.window.hide(),
         }}
@@ -648,17 +650,26 @@ impl Session {
     pub(super) fn hidden_scene(&mut self)->Result<(),String>{
         unsafe {match &mut self.0 {Backend::WebGPU(c)=>c.draw_hidden_scene(),_=>Err("hidden preload requires WebGPU".into())}}
     }
-    pub(super) fn background_capture(&mut self)->Result<Vec<u8>,String>{
+    pub(super) fn poll_background(&mut self)->Result<Option<Vec<u8>>,String>{
+        match &mut self.0 {Backend::WebGPU(c)=>unsafe{c.monitor_ready()}, _=>Ok(None)}
+    }
+    pub(super) fn background_capture(&mut self, parked:bool)->Result<Option<Vec<u8>>,String>{
+        if parked {
+            return match &mut self.0 {
+                Backend::WebGPU(c)=>unsafe{c.draw_background(true)?; Ok(c.monitor_capture.take())},
+                _=>Err("resident display requires WebGPU".into()),
+            };
+        }
         self.capture_next();
         *self.monitor_capture()=Some(Vec::new());
         let result=unsafe {match &mut self.0 {
-            Backend::WebGPU(c)=>c.draw_background(),
+            Backend::WebGPU(c)=>c.draw_background(false),
             _=>Err("resident display requires WebGPU".into()),
         }};
         let image=self.monitor_capture().take().unwrap_or_default();
         result?;
         if image.is_empty(){return Err("resident display readback is empty".into());}
-        Ok(image)
+        Ok(Some(image))
     }
     pub(super) fn capture_camera_feed(&mut self)->Result<(),String>{
         match &mut self.0 {Backend::WebGPU(c)=>unsafe{c.capture_camera_feed().map(|_|())},_=>Err("computer camera requires baked WebGPU".into())}

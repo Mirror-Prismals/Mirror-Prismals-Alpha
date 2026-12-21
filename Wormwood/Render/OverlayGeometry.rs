@@ -2,13 +2,13 @@
 //! Font pixels are an offline asset; no font rasterizer or scene lighting runs here.
 use std::{collections::BTreeMap,path::Path};
 use serde_json::Value;
-pub(super) struct Atlas {pub width:u32,pub height:u32,pub pixels:Vec<u8>,glyphs:BTreeMap<char,(usize,f64)>,logo:[f64;4],title_logo:Option<[f64;4]>,drag:BTreeMap<String,[f64;4]>}
+pub(super) struct Atlas {pub width:u32,pub height:u32,pub pixels:Vec<u8>,glyphs:BTreeMap<char,(usize,f64)>,languages:BTreeMap<String,[f64;4]>,logo:[f64;4],title_logo:Option<[f64;4]>,drag:BTreeMap<String,[f64;4]>}
 impl Atlas {
  pub fn load(root:&Path)->Result<Self,String>{
   let root=root.join("Procedures/Fonts/DesktopOverlay");
   let v:Value=serde_json::from_slice(&std::fs::read(root.join("atlas.json")).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
   let width=v["width"].as_u64().filter(|v|*v==1024).ok_or("overlay atlas width")? as u32;
-  let height=v["height"].as_u64().filter(|v|*v==640||*v==1024).ok_or("overlay atlas height")? as u32;
+  let height=v["height"].as_u64().filter(|v|*v==640||*v==1024||*v==1536).ok_or("overlay atlas height")? as u32;
   let pixels=std::fs::read(root.join("atlas.rgba8")).map_err(|e|e.to_string())?;
   if pixels.len()!=width as usize*height as usize*4{return Err("overlay atlas byte count".into());}
   let mut glyphs=BTreeMap::new();
@@ -23,7 +23,10 @@ impl Atlas {
    .filter_map(|(name,rect)|Some((name.clone(),in_atlas(rect)?))).collect();
   // Older installs already have the original Edison cell.
   if let Some(rect)=in_atlas(&v["edison"]){drag.entry("Edison".into()).or_insert(rect);}
-  Ok(Self{width,height,pixels,glyphs,logo,title_logo:in_atlas(&v["title_logo"]),drag})
+  // Old atlases lack these cells. Keep the original glyph fallback for them.
+  let languages=v["language_labels"].as_object().into_iter().flatten()
+   .filter_map(|(name,rect)|Some((name.clone(),in_atlas(rect)?))).collect();
+  Ok(Self{width,height,pixels,glyphs,languages,logo,title_logo:in_atlas(&v["title_logo"]),drag})
  }
 }
 pub(super) struct Geometry {pub vertices:Vec<[f32;8]>,size:[f64;2],clip:[f64;4],white:[f64;2]}
@@ -149,11 +152,25 @@ pub(super) fn build(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_menu::Frame>
   g.text(&m.help,m.help_rect,22.,[1.;4],a);g.clip=[0.,0.,size[0],size[1]];
   g.text(&m.notice,m.footer,18.,[0.85,0.85,0.85,1.],a);
  }else if let Some(p)=pointer.filter(|p|p.visible){
-  let len=p.overflow[0].hypot(p.overflow[1]).max(1.);let d=[p.overflow[0]/len,p.overflow[1]/len];let n=[-d[1],d[0]];
-  let center=[p.anchor[0].clamp(12.,size[0].max(24.)-12.),p.anchor[1].clamp(12.,size[1].max(24.)-12.)];
-  for (front,back,side,color) in [(11.,-8.,8.,[0.,0.,0.,0.9]),(8.,-5.,5.,[1.;4])]{
-   g.triangle([[center[0]+front*d[0],center[1]+front*d[1]],[center[0]+back*d[0]+side*n[0],center[1]+back*d[1]+side*n[1]],[center[0]+back*d[0]-side*n[0],center[1]+back*d[1]-side*n[1]]],color);
+  // Logical pixels throughout. One atlas, arrow shape and distance readout
+  // for every WebGPU desktop. Scale the whole bubble only for tiny windows.
+  let scale = (size[0].min(size[1])/68.).min(1.);
+  let radius = 34.*scale;
+  let [x,y] = std::array::from_fn(|i|p.anchor[i].clamp(radius,(size[i]-radius).max(radius)));
+  let distance = p.overflow[0].hypot(p.overflow[1]);
+  let [dx,dy] = p.overflow.map(|n|n/distance);
+  let white=[1.;4];
+  for (r,color) in [(33.,[0.55,0.88,1.,1.]),(31.,[0.07,0.16,0.22,1.])] {
+      let r=r*scale;
+      g.disk([x-r,y-r,2.*r,2.*r],color);
   }
+  let point=|along:f64,across:f64| [x+scale*(along*dx-across*dy),y+scale*(along*dy+across*dx-10.)];
+  g.polygon(&[point(-9.,-1.4),point(2.,-1.4),point(2.,1.4),point(-9.,1.4)],white);
+  g.triangle([point(10.,0.),point(1.,-6.),point(1.,6.)],white);
+  let label=format!("{distance:.0} px");
+  let width:f64=label.chars().filter_map(|ch|a.glyphs.get(&ch)).map(|(_,advance)|advance).sum();
+  let font=scale*(13_f64).min(50.*32./width.max(1.));
+  g.text(&label,[x-radius,y+scale,2.*radius,16.*scale],font,white,a);
  }
  g
 }
@@ -181,7 +198,8 @@ fn draw_drag(g:&mut Geometry,a:&Atlas,drag:&Value){
   Some("midi"|"cc"|"cc3d"|"mida"|"varispeed")=>("Panel0",[24.,64.],[4.,4.],[0.2,0.2]),
   Some("comp")=>("CompLaneIvory",[24.,64.],[4.,4.],[0.2,0.2]),
   Some("matrix"|"mix"|"channel")=>("GemMeter_Ivory",[22.,160.],[0.,2.],[0.,12./180.]),
-  Some("plugin")=>("Edison",[220.,130.],[0.;2],[0.;2]),
+  Some("plugin") if drag["edison_style"]=="2d"&&a.drag.contains_key("Edison2D")=>("Edison2D",[130.,130.],[0.;2],[0.;2]),
+  Some("plugin")=>("Edison",[130.,130.],[0.;2],[0.;2]),
   Some("eq")=>("StockEQ0",[300.,300.*168./230.],[0.;2],[0.;2]),
   Some("tape")=>{
    let asset=match drag["clip_finish"].as_str(){
@@ -193,7 +211,12 @@ fn draw_drag(g:&mut Geometry,a:&Atlas,drag:&Value){
   }
   _=>("",[0.;2],[0.;2],[0.;2]),
  };
- if let Some(&src)=a.drag.get(asset){
+ if let Some(mut src)=a.drag.get(asset).copied(){
+  if asset=="Edison" {
+   for axis in 0..2 {
+    src[axis+2]*=drag["edison_crop"][axis].as_f64().unwrap_or(1.).clamp(0.01,1.);
+   }
+  }
   let w=size[0]*scale[0];let h=size[1]*scale[1];
   let dst=[x,y,w,h];
   if edge==[0.;2]{g.sprite(dst,src,a);}
@@ -210,6 +233,200 @@ fn draw_drag(g:&mut Geometry,a:&Atlas,drag:&Value){
  }else if let Some(text)=drag["text"].as_str(){
   g.label(text,[x,y,220.*scale[0],24.*scale[1]],16.*scale[1],[1.;4],a,false);
  }
+}
+
+// The GPU compositor receives the same validated graph packets as the
+// platform text surface. Draw controls from their exact picking rectangles.
+fn stock_graph(g: &mut Geometry, a: &Atlas, v: &Value) {
+    let (Some([x, y, w, h]), Some([px, py, pw, ph])) = (bounds(&v["rect"]), bounds(&v["plot"]))
+    else {
+        return;
+    };
+    let scale = v["scale"].as_f64().unwrap_or(1.);
+    let text = [0.96, 0.94, 0.89, 1.];
+    let accent = if v["bypassed"] == true {
+        [0.51, 0.54, 0.55, 1.]
+    } else {
+        [0.99, 0.68, 0.26, 1.]
+    };
+    let bed = [0.038, 0.049, 0.063, 0.95];
+    let button = [0.12, 0.15, 0.18, 0.96];
+    let caption = |g: &mut Geometry, txt: &str, r: [f64; 4], sz: f64, tint: [f32; 4]| {
+        let width = txt
+            .chars()
+            .filter_map(|ch| a.glyphs.get(&ch))
+            .map(|(_, advance)| advance)
+            .sum::<f64>();
+        let fit = if width > 0. {
+            ((r[2] - 4. * scale) * 32. / width).max(1.)
+        } else {
+            sz * scale
+        };
+        g.label(txt, r, (sz * scale).min(fit), tint, a, true);
+    };
+    for (key, title) in [
+        ("bypass", if v["bypassed"] == true { "OFF" } else { "ON" }),
+        ("remove", "×"),
+        ("phase", v["phase_label"].as_str().unwrap_or("")),
+    ] {
+        if let Some(r) = bounds(&v[key]) {
+            g.rounded_rect(r, 4. * scale, button);
+            caption(
+                g,
+                title,
+                r,
+                11.,
+                if key == "bypass" { accent } else { text },
+            );
+        }
+    }
+    if v["vu_meter"] != true {
+        let tw = if v["phase"].is_array() {
+            w - 68. * scale
+        } else {
+            w
+        };
+        caption(
+            g,
+            v["title"].as_str().unwrap_or(""),
+            [x, y, tw, 27. * scale],
+            12.,
+            text,
+        );
+    }
+    g.rounded_rect([px, py, pw, ph], 3. * scale, bed);
+    for (r, label) in v["slopes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .zip(v["slope_labels"].as_array().into_iter().flatten())
+    {
+        if let Some(rect) = bounds(r) {
+            g.rounded_rect(rect, 3. * scale, button);
+            caption(g, label.as_str().unwrap_or(""), rect, 10., text);
+        }
+    }
+    for field in v["controls"].as_array().into_iter().flatten() {
+        if let Some(r) = bounds(&field["rect"]) {
+            g.rounded_rect(r, 3. * scale, button);
+            caption(g, field["label"].as_str().unwrap_or(""), r, 10., text);
+        }
+    }
+    if let Some(pos) = v["position"].as_f64() {
+        let fraction = if v["tuner"] == true {
+            pos + 0.5
+        } else if v["balance_pan"] == true {
+            pos * 0.5 + 0.5
+        } else {
+            pos
+        };
+        let middle = py + ph * 0.5;
+        if v["vu_meter"] == true {
+            for i in 0..32 {
+                let active = (i as f64) < fraction * 32.;
+                let c = if !active {
+                    button
+                } else if i > 27 {
+                    [1., 0.25, 0.12, 1.]
+                } else if i > 21 {
+                    accent
+                } else {
+                    [0.25, 0.81, 0.58, 1.]
+                };
+                g.rect(
+                    [
+                        px + i as f64 * pw / 32.,
+                        middle - ph * 0.21,
+                        pw / 38.,
+                        ph * 0.42,
+                    ],
+                    c,
+                );
+            }
+        } else {
+            g.rect([px, middle, pw, 1.5 * scale], button);
+            g.rect(
+                [
+                    px + pw * 0.5 - scale,
+                    middle - 4. * scale,
+                    2. * scale,
+                    9. * scale,
+                ],
+                text,
+            );
+            g.disk(
+                [
+                    px + fraction * pw - 4. * scale,
+                    middle - 4. * scale,
+                    8. * scale,
+                    8. * scale,
+                ],
+                accent,
+            );
+            let label = if v["tuner"] == true {
+                &v["note"]
+            } else {
+                &v["reading"]
+            };
+            caption(
+                g,
+                label.as_str().unwrap_or(""),
+                [px, py, pw, ph * 0.45],
+                15.,
+                accent,
+            );
+            if v["tuner"] == true {
+                caption(
+                    g,
+                    v["reading"].as_str().unwrap_or(""),
+                    [px, middle + 4. * scale, pw, ph * 0.4],
+                    10.,
+                    text,
+                );
+            }
+        }
+    }
+    if let Some(points) = v["response"].as_array() {
+        let prior = g.clip;
+        let x0 = px.max(prior[0]);
+        let y0 = py.max(prior[1]);
+        g.clip = [
+            x0,
+            y0,
+            (px + pw).min(prior[0] + prior[2]) - x0,
+            (py + ph).min(prior[1] + prior[3]) - y0,
+        ];
+        if g.clip[2] > 0. && g.clip[3] > 0. {
+            g.rect([px, py + ph * 0.5, pw, scale], button);
+            for pair in points.windows(2) {
+                let coords = |p: &Value| [p[0].as_f64().unwrap_or(0.), p[1].as_f64().unwrap_or(0.)];
+                let [x0, y0] = coords(&pair[0]);
+                let [x1, y1] = coords(&pair[1]);
+                g.polygon(
+                    &[
+                        [x0, y0 - scale],
+                        [x1, y1 - scale],
+                        [x1, y1 + scale],
+                        [x0, y0 + scale],
+                    ],
+                    accent,
+                );
+            }
+            for x in v["edges"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_f64)
+            {
+                let y = v["gain_y"].as_f64().unwrap_or(py);
+                g.disk(
+                    [x - 4. * scale, y - 4. * scale, 8. * scale, 8. * scale],
+                    text,
+                );
+            }
+        }
+        g.clip = prior;
+    }
 }
 
 pub(super) fn build_workstation(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_menu::Frame>,pointer:Option<crate::platform_pointer::EdgePointer>,surface:&Value,drag:&Value)->Geometry {
@@ -231,6 +448,7 @@ pub(super) fn build_workstation(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_
     for c in &mut colors{for v in &mut c[..3]{*v/=255.;}}geometry.gradient(rect,colors);
    }
   }
+  for graph in group["graphs"].as_array().into_iter().flatten(){stock_graph(&mut geometry,a,graph);}
   for label in group["labels"].as_array().into_iter().flatten() {
    let (Some(rect),Some(text))=(bounds(&label["rect"]),label["text"].as_str()) else { continue; };
    let mut size=label["size"].as_f64().unwrap_or(12.).clamp(1.,128.).min(rect[3]);
@@ -241,7 +459,18 @@ pub(super) fn build_workstation(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_
    let x=clip[0].max(rect[0]);
    let y=clip[1].max(rect[1]);
    geometry.clip=[x,y,(clip[0]+clip[2]).min(rect[0]+rect[2])-x,(clip[1]+clip[3]).min(rect[1]+rect[3])-y];
-   if let (Ok(position),Some(baseline))=(serde_json::from_value::<[f64;2]>(label["reference_position"].clone()),label["baseline"].as_f64()){
+   let name=text.strip_prefix("[x] ").unwrap_or(text);
+   if let Some(&[u,v,w,h])=a.languages.get(name) {
+    // These runs are already shaped in reading order, including RTL scripts.
+    // Keep the selection badge independent of the language's writing direction.
+    let badge=if text==name {0.} else {48.};
+    let scale=(size/32.).min(rect[2]/(w+badge)).min(rect[3]/h);
+    let left=rect[0]+(rect[2]-(w+badge)*scale)*0.5;
+    let mid=rect[1]+rect[3]*0.5;
+    if badge>0. { geometry.text("[x]",[left,mid-16.*scale,badge*scale,32.*scale],32.*scale,color(label),a); }
+    geometry.quad([left+badge*scale,mid-h*scale*0.5,w*scale,h*scale],
+      [u/a.width as f64,v/a.height as f64,w/a.width as f64,h/a.height as f64],color(label));
+   }else if let (Ok(position),Some(baseline))=(serde_json::from_value::<[f64;2]>(label["reference_position"].clone()),label["baseline"].as_f64()){
     geometry.reference_label(text,position,baseline,size,color(label),a);
    }else{geometry.label(text,[rect[0],rect[1]+(rect[3]-size)*0.5,rect[2],size],size,color(label),a,label["center"]==true);}
    geometry.clip=clip;
@@ -254,6 +483,21 @@ pub(super) fn build_workstation(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn language_labels_cover_every_catalog_name_and_selected_form(){
+  let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+  let a=Atlas::load(root).unwrap();
+  let catalog:Value=serde_json::from_slice(&std::fs::read(root.join("Procedures/Locales/catalog.json")).unwrap()).unwrap();
+  for row in catalog.as_array().unwrap(){
+   let name=row["name"].as_str().unwrap();
+   let [x,y,w,h]=a.languages[name].map(|v|v as usize);
+   assert!((y..y+h).any(|j|(x..x+w).any(|i|a.pixels[4*(j*a.width as usize+i)+3]>64)), "{name}");
+   for prefix in ["","[x] "]{
+    let surface=serde_json::json!({"groups":[{"labels":[{"text":format!("{prefix}{name}"),"rect":[0,0,264,38],"size":12}]}]});
+    let g=build_workstation(&a,[300.,100.],None,None,&surface,&Value::Null);
+    assert_eq!(g.vertices.len(),if prefix.is_empty(){6}else{24},"{name}");
+   }
+  }
+ }
  #[test]fn translucent_border_uses_polygon_coverage_and_alpha(){
   let a=Atlas::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();let mut g=Geometry::new([100.;2],&a);
   g.polygon(&[[0.,0.],[100.,0.],[100.,0.7],[0.,0.7]],[1.,1.,1.,55./255.]);
@@ -266,8 +510,26 @@ pub(super) fn build_workstation(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_
  fn portable_drag_uses_the_component_artwork_and_clears() {
   let a=Atlas::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
   let draw=|label:&Value|build_workstation(&a,[800.,600.],None,None,&Value::Null,label);
+  let mut preview=serde_json::json!({"text":"Plugin","position":[100.,80.],"preview":"plugin"});
+  crate::workstation::plugin_inserts::style_drag(&mut preview,"2d");
+  let flat=draw(&preview);
+  crate::workstation::plugin_inserts::style_drag(&mut preview,"3d");
+  let modeled=draw(&preview);
+  let [x,y,w,h]=a.drag["Edison"];
+  let u=modeled.vertices.iter().map(|v|v[2]*a.width as f32).fold(0.,f32::max) as f64;
+  let v=modeled.vertices.iter().map(|v|v[3]*a.height as f32).fold(0.,f32::max) as f64;
+  let [l,t,r,b]=crate::workstation::plugin_inserts::hardware().unwrap().footprint;
+  let side=(u-x)/w*(r-l);
+  assert!((side-160./112.).abs()<1e-5);
+  assert!((side-(v-y)/h*(b-t)).abs()<1e-5);
+  let [left,top,w,h]=a.drag["Edison2D"];
+  assert_eq!(flat.vertices.len(),6);
+  assert!(flat.vertices.iter().all(|v|{
+   let (u,v)=(v[2]*a.width as f32,v[3]*a.height as f32);
+   u>=left as f32 && u<=(left+w)as f32 && v>=top as f32 && v<=(top+h)as f32
+  }));
   for (kind,asset,size,count) in [
-   ("plugin","Edison",[220.,130.],6),("audio","Panel0",[24.,96.],54),
+   ("plugin","Edison",[130.,130.],6),("audio","Panel0",[24.,96.],54),
    ("midi","Panel0",[24.,64.],54),("cc","Panel0",[24.,64.],54),("cc3d","Panel0",[24.,64.],54),
    ("mida","Panel0",[24.,64.],54),("varispeed","Panel0",[24.,64.],54),
    ("comp","CompLaneIvory",[24.,64.],54),("matrix","GemMeter_Ivory",[22.,160.],18),
@@ -293,5 +555,20 @@ pub(super) fn build_workstation(a:&Atlas,size:[f64;2],menu:Option<&crate::pause_
    assert!(draw(&label).vertices.is_empty());
   }
  }
- #[test]fn pointer_indicator_stays_visible_at_every_edge(){let a=Atlas::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();for pos in [[-20.,50.],[120.,50.],[50.,-20.],[50.,120.]]{let p=crate::platform_pointer::edge_pointer(pos,[100.;2],true,true,false,false);let g=build(&a,[100.;2],None,Some(p));assert_eq!(g.vertices.len(),6);assert!(g.vertices.iter().all(|v|v[0].abs()<=1.&&v[1].abs()<=1.));}}
+ #[test]
+ fn pointer_indicator_stays_visible_at_every_edge() {
+    let a=Atlas::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    for size in [[100.,100.],[40.,30.],[1800.,950.]] {
+        for pos in [[-20.,5.],[size[0]+20.,5.],[5.,-20.],[5.,size[1]+20.],[-30.,-12.]] {
+            let p=crate::platform_pointer::edge_pointer(pos,size,true,true,false,false);
+            let g=build_workstation(&a,size,None,Some(p),&Value::Null,&Value::Null);
+            assert!(g.vertices.len()>2*48*3+9,"ring, arrow and distance");
+            assert!(g.vertices.iter().all(|v|v[0].abs()<=1.00001&&v[1].abs()<=1.00001));
+            let hidden=crate::platform_pointer::edge_pointer(pos,size,true,false,false,true);
+            assert!(build(&a,size,None,Some(hidden)).vertices.is_empty());
+        }
+    }
+    let draw=|x|build(&a,[100.;2],None,Some(crate::platform_pointer::edge_pointer([x,50.],[100.;2],true,true,false,false))).vertices;
+    assert_ne!(draw(-15.),draw(-25.),"distance must change even at the same edge");
+ }
 }

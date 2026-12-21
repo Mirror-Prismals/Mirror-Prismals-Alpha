@@ -1,6 +1,6 @@
 // Packed theme colors are unlit display values, independent of baked optics.
 fn bakedIndicatorColor(index:u32,fallback:vec3<f32>)->vec3<f32>{
- if(!THEME_ENABLED){return fallback;}
+ if(!THEME_ENABLED && bakedSprites.rows[CARDINAL_GLOBAL_BASE+31u].w<0.5){return fallback;}
  let word=u32(bakedSprites.rows[CARDINAL_GLOBAL_BASE+31u][index]);
  return vec3<f32>(f32((word>>16u)&255u),f32((word>>8u)&255u),f32(word&255u))/255.0;
 }
@@ -12,8 +12,9 @@ struct BakedSprites {rows:array<vec4<f32>>};
 @group(0) @binding(2) var<storage,read> bakedImages:BakedImages;
 @group(0) @binding(3) var<storage,read> bakedSprites:BakedSprites;
 struct BubbleImages {pixels:array<u32>};
-@group(0) @binding(4) var<storage,read> bubbleImages:BubbleImages;
+@group(0) @binding(4) var<storage,read> themeImages:BubbleImages;
 @group(0) @binding(5) var<storage,read> cameraFeed:BubbleImages;
+@group(0) @binding(6) var<storage,read> noteFilm:BubbleImages;
 struct BakedVertex {@builtin(position) position:vec4<f32>,@location(0) point:vec2<f32>,@location(1) @interpolate(flat) sprite:u32};
 struct BakedFragment {@location(0) color:vec4<f32>,@builtin(frag_depth) depth:f32};
 // Perspective placement changes image coordinates only; lighting stays baked.
@@ -46,7 +47,7 @@ fn bakedTimelineDepth(depth:f32)->f32{return 0.495+clamp(depth,0.0,0.4999)*0.008
 // Material paint preserves the native transport glyph and press response.
 fn materialButtonPaint(input:BakedVertex,paint:vec4f)->vec4f{
  let at=input.sprite*8u;let mode=bakedSprites.rows[at+3u];
- if(mode.x!=1.0){return paint;}
+ if(mode.x!=1.0 || mode.y<4.0 || mode.y>=1028.0){return paint;}
  let rect=bakedSprites.rows[at];var uv=(input.point-rect.xy)/rect.zw*vec2f(0.5,-0.5)+0.5;
  var glyph=false;
  if(cardinalIsClassic(input.sprite)){
@@ -72,10 +73,33 @@ fn rubyTipPaint(uv:vec2f,ruby:vec3f,image:vec3f)->vec3f{
  let glassValue=max(ruby.r,max(ruby.g,ruby.b));
  return mix(ruby,vec3f(glassValue),drain);
 }
+// Material overrides decorate the housing only. Preserve both the live
+// LED aperture and the bare-meter path, including rotated mixer copies.
+fn meterAperture(input:BakedVertex,mode:vec4f)->bool{
+ let lane=mode.x==8.0;
+ let mixer=mode.x==3.0 && mode.y>=800000.0 && mode.y<853760.0 && ((i32(mode.y)-800000)/256)%3==2;
+ if(!lane&&!mixer){return false;}
+ let at=input.sprite*8u;let pose=bakedSprites.rows[at+5u];let rotation=bakedSprites.rows[at+6u];
+ var point=input.point;
+ if(mixer&&rotation.z>0.5){let d=point-rotation.xy;point=rotation.xy+vec2f(-d.y,d.x);}
+ return all(abs((point-pose.xy)/pose.zw)<=vec2f(0.005,0.078));
+}
+
+// Stage lighting uses world space. Panel paint uses the coordinates of the
+// owning panel, so a spot crosses a transport key without restarting on it.
+fn bakedTransportLight(input:BakedVertex,pigment:vec3f,uv:vec2f)->vec3f{
+ if(bakedSprites.rows[133156u].w>0.5){return paintedGlobalLight(pigment,input.point,uv);}
+ if(bakedSprites.rows[133156u].x<=0.0){return pigment;}
+ let panelUV=0.5+(input.point-gemRow(34).xy)/max(gemRow(35).xy,vec2f(0.000001))*vec2f(0.5,-0.5);
+ return cardinalPanelLights(pigment,panelUV,vec4f(0.0));
+}
 @fragment fn fs_baked(input:BakedVertex)->BakedFragment{
  var result=bakedSprite(input);
+ let role=bakedSprites.rows[input.sprite*8u+3u];
+ let transport=role.x==1.0 && role.y>=4.0 && role.y<1028.0 && (u32(role.y)-4u)%256u==0u;
  var material=bakedSprites.rows[133237u+input.sprite];
  let geometry=u32(material.x)/16u;material.x=f32(u32(material.x)%16u);
+ if(!meterAperture(input,role)){
  if(geometry==2u){
   let rect=bakedSprites.rows[input.sprite*8u];let radius=min(rect.z,rect.w)*0.16;let q=abs(input.point-rect.xy)-(rect.zw-radius);
   if(length(max(q,vec2f(0.0)))+min(max(q.x,q.y),0.0)>radius){discard;}
@@ -92,6 +116,7 @@ fn rubyTipPaint(uv:vec2f,ruby:vec3f,image:vec3f)->vec3f{
    if(gradient.x>0.5){pigment=cardinalGradient(uv,cardinalRow(input.sprite,1u).rgb,cardinalRow(input.sprite,2u).rgb,gradient);}
    if(geometry!=1u&&(bakedSprites.rows[133156u].w<0.5||bakedSprites.rows[133156u].z>0.5)){pigment*=relief;}
   }
+  var paintAlpha=result.color.a;
   if(material.x==9.0&&cardinalIsClassic(input.sprite)){
    // Geometry, coverage, depth and the exact logical-pixel extrusion are
    // already owned by cardinalClassicFragment. Only its paint changes here.
@@ -109,10 +134,11 @@ fn rubyTipPaint(uv:vec2f,ruby:vec3f,image:vec3f)->vec3f{
    else if(p.x<0.0){q=vec2f(p.x/bevel*authoredBevel,(p.y-p.x)/size.y*authored.y+p.x/bevel*authoredBevel);}
    let sampleUV=(q+vec2f(authoredBevel))/(authored+vec2f(authoredBevel));
    let color=bubbleSample(u32(material.y),u32(material.z),u32(material.w),sampleUV);
-   result.color=materialButtonPaint(input,vec4f(color.rgb*result.color.a,result.color.a));return result;
+   pigment=color.rgb;
+  }else if((material.x==7.0||material.x==9.0)&&material.z>0.0){
+   let baked=bubbleSample(u32(material.y),u32(material.z),u32(material.w),uv);
+   if(baked.a<0.01){discard;}pigment=baked.rgb;paintAlpha=baked.a;
   }
-  if(material.x==7.0){let baked=bubbleSample(u32(material.y),u32(material.z),u32(material.w),uv);if(baked.a<0.01){discard;}result.color=materialButtonPaint(input,vec4f(baked.rgb*baked.a,baked.a));return result;}
-
   if(material.x==1.0){
    let tl=0.5+0.5*sin(vec3f(0.0,2.0,4.0));let tr=0.5+0.5*sin(vec3f(1.0,3.0,5.0));let br=0.5+0.5*sin(vec3f(2.0,4.0,6.0));let bl=0.5+0.5*sin(vec3f(3.0,5.0,7.0));
    if(uv.x>=uv.y){pigment=tl*(1.0-uv.x)+tr*(uv.x-uv.y)+br*uv.y;}else{pigment=tl*(1.0-uv.y)+br*uv.x+bl*(uv.y-uv.x);}
@@ -132,16 +158,51 @@ fn rubyTipPaint(uv:vec2f,ruby:vec3f,image:vec3f)->vec3f{
   if(material.x==12.0){
    pigment=rubyTipPaint(uv,pigment,material.yzw);
   }
-  // The approved ruby dye must not apply a second finish/light pass.
-  if(material.x!=12.0){
-  pigment=cardinalFinish(pigment,uv,cardinalRow(input.sprite,4u),rect.zw*2.0/max(cardinalLogicalPixel(),0.000001));
-  if(material.x==11.0&&bakedSprites.rows[133156u].w>0.5){pigment=paintedGlobalLight(pigment,input.point,uv);}else{pigment=cardinalPanelLights(pigment,uv,bakedSprites.rows[input.sprite*8u+3u]);}
+  // Baked pairs and the ruby dye already contain their finish. They still
+  // pass through the shared transport lighting and timeline depth below.
+  if(material.x!=12.0&&material.x!=7.0&&material.x!=9.0){
+   pigment=cardinalFinish(pigment,uv,cardinalRow(input.sprite,4u),rect.zw*2.0/max(cardinalLogicalPixel(),0.000001));
   }
-  var paintAlpha=result.color.a;
+  if(transport){
+   pigment=bakedTransportLight(input,pigment,uv);
+  }else if(material.x==11.0&&bakedSprites.rows[133156u].w>0.5){
+   pigment=paintedGlobalLight(pigment,input.point,uv);
+  }else if(material.x!=12.0){
+   pigment=cardinalPanelLights(pigment,uv,role);
+  }
   if(material.x==11.0){paintAlpha*=cardinalRow(input.sprite,0u).a;}
   result.color=materialButtonPaint(input,vec4f(pigment*paintAlpha,paintAlpha));
+ }else if(transport){
+  let rect=bakedSprites.rows[input.sprite*8u];
+  let uv=clamp((input.point-rect.xy)/max(rect.zw,vec2f(0.000001))*vec2f(0.5,-0.5)+0.5,vec2f(0.0),vec2f(1.0));
+  let rgb=bakedTransportLight(input,result.color.rgb/max(0.00001,result.color.a),uv);
+  result.color=vec4f(rgb*result.color.a,result.color.a);
  }
-
+ }
+ // Apply outlet state after the surface, for 2D, baked and custom finishes.
+ if((role.x==1.0||role.x==19.0)&&role.y>=3332.0&&role.y<7428.0){
+  let flags=u32(bakedSprites.rows[input.sprite*8u+6u].w+0.5);
+  var rgb=result.color.rgb;
+  if(role.x==19.0&&(flags&1u)!=0u){rgb=min(rgb*1.04,vec3f(result.color.a));}
+  if((flags&4u)!=0u){rgb*=0.35;}
+  if((flags&2u)!=0u){rgb=mix(rgb,vec3f(0.08,0.3,0.9)*result.color.a,0.35);}
+  result.color=vec4f(rgb,result.color.a);
+ }
+ // Replacing the red/white mini-button artwork must not erase the latch.
+ // Keep the chosen finish, with a contrasting status lamp on active keys.
+ if(role.x==1.0 && role.w>0.5 && (material.x>0.5||cardinalIs2d(input.sprite))){
+  let rect=bakedSprites.rows[input.sprite*8u];
+  let delta=(input.point-rect.xy-rect.zw*vec2f(0.58,0.58))/max(0.000001,min(rect.z,rect.w));
+  if(length(delta)<0.22){
+   let lamp=select(vec3f(0.08,0.10,0.12),vec3f(0.32,1.0,0.75),length(delta)<0.16);
+   result.color=vec4f(lamp,1.0);
+  }
+ }
+ let noteMode=bakedSprites.rows[input.sprite*8u+3u];
+ if(noteMode.x==7.0&&noteMode.w<0.0){
+  let light=dot(result.color.rgb,vec3f(0.2126,0.7152,0.0722));
+  result.color=vec4f(vec3f(light)*0.48,result.color.a*0.62);
+ }
  if(bakedSprites.rows[TIMELINE_LAYER_BASE+input.sprite/4u][input.sprite%4u]>0.5){
   result.depth=bakedTimelineDepth(result.depth);
  }
@@ -166,16 +227,21 @@ fn bakedMeterColor(point:vec3<f32>,spritePanel:i32,frontMaterial:i32)->vec4<f32>
 fn bakedPixel(offset:u32,edge:u32,p:vec2<i32>)->vec4<f32>{let xy=clamp(p,vec2<i32>(0),vec2<i32>(i32(edge)-1));return bakedImages.rows[offset+u32(xy.y)*edge*2u+u32(xy.x)];}
 // Offline reflected radiance was graded BEFORE alpha unpremultiplication.
 // Composite E + (1-alpha)*background; preserve bright glints through clear film.
-fn bubblePixel(address:u32,width:u32,height:u32,p:vec2<i32>)->vec4<f32>{
+fn artworkPixel(film:bool,address:u32,width:u32,height:u32,p:vec2<i32>)->vec4<f32>{
  let xy=clamp(p,vec2<i32>(0),vec2<i32>(i32(width)-1,i32(height)-1));
- let word=bubbleImages.pixels[address+u32(xy.y)*width+u32(xy.x)];
+ let index=address+u32(xy.y)*width+u32(xy.x);
+ var word:u32;
+ if(film){word=noteFilm.pixels[index];}else{word=themeImages.pixels[index];}
  let rgba=vec4<f32>(f32(word&255u),f32((word>>8u)&255u),f32((word>>16u)&255u),f32(word>>24u))/255.0;
  return rgba;
 }
-fn bubbleSample(address:u32,width:u32,height:u32,uv:vec2<f32>)->vec4<f32>{
+fn artworkSample(film:bool,address:u32,width:u32,height:u32,uv:vec2<f32>)->vec4<f32>{
  let p=uv*vec2<f32>(f32(width),f32(height))-0.5;let low=vec2<i32>(floor(p));let f=fract(p);
- return mix(mix(bubblePixel(address,width,height,low),bubblePixel(address,width,height,low+vec2<i32>(1,0)),f.x),
-            mix(bubblePixel(address,width,height,low+vec2<i32>(0,1)),bubblePixel(address,width,height,low+vec2<i32>(1,1)),f.x),f.y);
+ return mix(mix(artworkPixel(film,address,width,height,low),artworkPixel(film,address,width,height,low+vec2<i32>(1,0)),f.x),
+            mix(artworkPixel(film,address,width,height,low+vec2<i32>(0,1)),artworkPixel(film,address,width,height,low+vec2<i32>(1,1)),f.x),f.y);
+}
+fn bubbleSample(address:u32,width:u32,height:u32,uv:vec2<f32>)->vec4<f32>{
+ return artworkSample(false,address,width,height,uv);
 }
 fn inkSrgbToLinear(c:vec3<f32>)->vec3<f32>{
  return select(c/12.92,pow((c+0.055)/1.055,vec3<f32>(2.4)),c>vec3<f32>(0.04045));
@@ -515,9 +581,9 @@ fn bakedSprite(input:BakedVertex)->BakedFragment{
   let uv=vec2<f32>((x+bounds.y)/(bounds.x+2.0*bounds.y),1.0-(p.y-bounds.z)/(bounds.w-bounds.z));
   if(any(uv<vec2<f32>(0.0))||any(uv>vec2<f32>(1.0))){discard;}
   let images=bakedSprites.rows[at+6u];let timing=bakedSprites.rows[at+7u];let width=u32(timing.z);let height=u32(timing.w);
-  let a=mix(bubbleSample(u32(images.x),width,height,uv),bubbleSample(u32(images.y),width,height,uv),timing.x);
+  let a=mix(artworkSample(true,u32(images.x),width,height,uv),artworkSample(true,u32(images.y),width,height,uv),timing.x);
   var color=a;
-  if(timing.y>0.0){let b=mix(bubbleSample(u32(images.z),width,height,uv),bubbleSample(u32(images.w),width,height,uv),timing.x);color=mix(a,b,timing.y);}
+  if(timing.y>0.0){let b=mix(artworkSample(true,u32(images.z),width,height,uv),artworkSample(true,u32(images.w),width,height,uv),timing.x);color=mix(a,b,timing.y);}
   if(max(max(color.x,color.y),max(color.z,color.w))<=0.001){discard;}
   var rgb=color.xyz;
   if(mode.z>0.5){rgb=mix(rgb,vec3<f32>(0.45,0.6,1.0)*color.w,0.18);}
@@ -586,12 +652,6 @@ fn bakedSprite(input:BakedVertex)->BakedFragment{
  // Fixed control icons are baked into their individual disk images.
  if(mode.x==3.0&&rotation.z<0.5){let engraving=gemMixerEngraving(vec3<f32>(input.point,z+0.000001),vec3<f32>(0.0,0.0,-1.0),panel,10.0);rgb=engraving.xyz+engraving.w*rgb;}
  if(mode.x==1.0&&mode.y<1028.0){rgb*=1.0-0.14*mode.z;}
- // Edison outlet state is a cheap tint over persistent baked artwork.
- if(mode.x==1.0&&mode.y>=3332.0&&mode.y<7428.0){
-  let flags=u32(mode.z+0.5);
-  if((flags&4u)!=0u){rgb*=0.35;}
-  if((flags&2u)!=0u){rgb=mix(rgb,vec3<f32>(0.08,0.3,0.9),0.35);}
- }
  if(mode.x==6.0){rgb*=bakedSprites.rows[at+6u].xyz;}
  var displayColor=rgb;if(!directMeter){if(bakedSprites.rows[at+7u].y<0.5||((mode.x==3.0||mode.x==8.0)&&i32(auxiliary.y+0.5)==131)){displayColor=gemDisplay(rgb);}if(bakedSprites.rows[at+7u].x>0.5){displayColor=cardinalGemColor(displayColor);}}
  // Paused browser: a display tint over fixed artwork, never an optical bake.

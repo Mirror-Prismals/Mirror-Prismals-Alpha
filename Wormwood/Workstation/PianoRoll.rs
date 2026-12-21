@@ -15,8 +15,8 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-const MAX_NOTES: usize = 2048;
-const MAX_DOCUMENT_NOTES: usize = 8192;
+const MAX_NOTES: usize = super::limits::CLIP_NOTES;
+const MAX_DOCUMENT_NOTES: usize = super::limits::DOCUMENT_NOTES;
 const MAX_HISTORY: usize = 32;
 const MAX_HISTORY_NOTES: usize = 16_384;
 const MIN_LENGTH: f64 = 0.000_001;
@@ -50,6 +50,10 @@ impl Rect {
 /// preserves ordered short Enter taps separately from the physical held state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Input {
+    // One-frame actions set by the piano toolbar, consumed by the same
+    // proposal/acknowledgement path as a pointer edit.
+    pub quantize_selection: bool,
+    pub mute_selection: bool,
     pub pointer: Option<[f64; 2]>,
     pub left: bool,
     pub right: bool,
@@ -152,6 +156,7 @@ impl Viewport {
 
 #[derive(Clone, Debug)]
 pub(crate) struct RenderNote {
+    pub muted: bool,
     pub id: String,
     pub quarter: f64,
     pub length_quarters: f64,
@@ -164,6 +169,7 @@ pub(crate) struct RenderNote {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Note {
+    muted: bool,
     bend: f64,
     id: String,
     quarter: f64,
@@ -206,8 +212,11 @@ impl Clip {
         let mut request=json!({"document_revision":revision,"id":self.id,"track":self.track,"kind":"midi",
             "edo":self.edo,"scale":self.scale,"root":self.root,"start_seconds":self.start,"bpm":self.bpm,"length_quarters":self.length,
             "meter":{"numerator":self.numerator,"denominator":self.denominator},
-            "notes":notes.iter().map(|n| super::note_bend::write(super::piano_tuning::note(&json!({"id":n.id,"quarter":n.quarter,
-                "length_quarters":n.length,"pitch":n.pitch,"velocity":n.velocity,"bend_semitones":n.bend}),self.edo),n.bend)).collect::<Vec<_>>()});
+            "notes":notes.iter().map(|n| { let mut value=super::note_bend::write(super::piano_tuning::note(&json!({"id":n.id,"quarter":n.quarter,
+                "length_quarters":n.length,"pitch":n.pitch,"velocity":n.velocity,"bend_semitones":n.bend}),self.edo),n.bend);
+                if n.muted { value["muted"]=json!(true); }
+                value
+            }).collect::<Vec<_>>()});
         request.as_object_mut().unwrap().extend(self.cc_properties.as_object().unwrap().clone());request
     }
 }
@@ -242,19 +251,22 @@ fn identity(v: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("piano roll: invalid {key}"))
 }
 fn read_snapshot(snapshot: &Value, clip_id: &str) -> Result<(u64, Clip, usize), String> {
+    if snapshot["drum_rack"]["instances"][clip_id].is_u64(){
+        return Err("Open this pattern in Steps.".into());
+    }
     let revision = snapshot["revision"]
         .as_u64()
         .ok_or("piano roll: snapshot has no revision")?;
     let clips = snapshot["clips"]
         .as_array()
-        .filter(|a| a.len() <= 512)
+        .filter(|a| a.len() <= super::limits::CLIPS)
         .ok_or("piano roll: snapshot has no bounded clips")?;
     let value = clips
         .iter()
         .find(|v| v["id"] == clip_id)
         .ok_or("piano roll: clip was removed")?;
     let cc_duration = if value["kind"] == "cc" || value["cc_editor"] == true { Some(finite(value,"duration_seconds",MIN_LENGTH,86400.)?) } else { None };
-    let cc_properties=json!(["gain","output","lane","clip_window","loop_range","mida_source"].into_iter().filter_map(|key|value.get(key).map(|v|(key.to_owned(),v.clone()))).collect::<serde_json::Map<String,Value>>());
+    let cc_properties=json!(["gain","output","lane","clip_window","loop_range","mida_source","modulation","clip_style"].into_iter().filter_map(|key|value.get(key).map(|v|(key.to_owned(),v.clone()))).collect::<serde_json::Map<String,Value>>());
     let projected;
     let value = if cc_duration.is_some() { projected = cc_projection(value)?; &projected } else { value };
     if value["kind"] != "midi" {
@@ -293,6 +305,7 @@ fn read_snapshot(snapshot: &Value, clip_id: &str) -> Result<(u64, Clip, usize), 
             return Err("note exceeds piano-roll clip".into());
         }
         notes.push(Note {
+            muted:n["muted"]==true,
             bend: super::note_bend::read(&n["bend_semitones"])?,
             id,
             quarter,
@@ -392,6 +405,10 @@ pub(crate) struct Editor {
     draft: Vec<Note>,
     view: Viewport,
     selected: Option<String>,
+    // Shift-click extends the selection for batch timing and mute edits.
+    // The existing focus remains the target of single-note gestures.
+    selection: BTreeSet<String>,
+    pub(crate) quantize_percent: u8,
     cursor_quarter: f64,
     cursor_pitch: u8,
     mode: Mode,
@@ -421,6 +438,8 @@ impl Default for Editor {
             draft: vec![],
             view: Viewport::default(),
             selected: None,
+            selection: BTreeSet::new(),
+            quantize_percent: 100,
             cursor_quarter: 0.,
             cursor_pitch: 60,
             mode: Mode::Draw,
@@ -525,6 +544,7 @@ impl Editor {
         // to the ruler beneath the cursor at the end of a slow frame.
         edge.time_ruler=false;edge.pitch_ruler=false;edge.velocity_lane=false;
         edge.wheel=[0.;2];edge.key_events=true;edge.enter_pressed=false;
+        edge.quantize_selection=false;edge.mute_selection=false;
         edge.split_clip_pressed=false;edge.create_range_pressed=false;edge.loop_range_pressed=false;edge
     }
     pub(crate) fn prime_input(&mut self, input: &Input) {
@@ -553,7 +573,7 @@ impl Editor {
         let gesture=self.gesture.as_ref()?;
         let note=match &gesture.kind {
             GestureKind::Move{id,..}|GestureKind::Resize{id}|GestureKind::Velocity{id}=>{
-                let note=self.draft.iter().find(|n|n.id==*id)?;(note.pitch,note.velocity)
+                let note=self.draft.iter().find(|n|n.id==*id && !n.muted)?;(note.pitch,note.velocity)
             },
             GestureKind::Stamp => return None,
             GestureKind::Paint{..}=>{
@@ -584,6 +604,7 @@ impl Editor {
         self.draft
             .iter()
             .map(|n| RenderNote {
+                muted:n.muted,
                 id: n.id.clone(),
                 quarter: n.quarter,
                 length_quarters: n.length,
@@ -591,7 +612,7 @@ impl Editor {
                 velocity: n.velocity,
                 placement_age: self.ages.get(&n.id).copied().unwrap_or(0.),
                 bend: n.bend,
-                selected: self.selected.as_ref() == Some(&n.id),
+                selected: self.note_selected(n),
             })
             .collect()
     }
@@ -693,6 +714,7 @@ impl Editor {
         self.other_notes = other_notes;
         self.view.constrain(incoming.length);
         self.clip = Some(incoming);
+        self.selection.retain(|id|self.draft.iter().any(|n| &n.id==id));
         if !self
             .draft
             .iter()
@@ -727,6 +749,39 @@ impl Editor {
     }
     fn minimum(&self) -> f64 {
         self.snap.map_or(0.25, |s| s.min(0.25)).max(MIN_LENGTH)
+    }
+    fn note_selected(&self, n:&Note) -> bool {
+        self.selected.as_ref()==Some(&n.id) || self.selection.contains(&n.id)
+    }
+    pub(crate) fn selection_label(&self) -> String {
+        let mut selected = self.draft.iter().filter(|n| self.note_selected(n)).peekable();
+        if selected.peek().is_none() { return "SELECT".into(); }
+        if selected.all(|n|n.muted) { "UNMUTE".into() } else { "MUTE".into() }
+    }
+    fn edit_selection(&mut self, mute:bool) -> Result<Option<Value>,String> {
+        let before=self.draft.clone();
+        let end = self.clip.as_ref().unwrap().length;
+        let grid = self.step();
+        let strength = f64::from(self.quantize_percent)/100.;
+        let ids: BTreeSet<_> = self.draft.iter().filter(|n|self.note_selected(n))
+            .map(|n|n.id.clone()).collect();
+        if ids.is_empty() {
+            self.notice=Some("Select notes first. Shift-click to add notes.".into());
+            return Ok(None);
+        }
+        let silence=before.iter().any(|n|ids.contains(&n.id) && !n.muted);
+        for n in &mut self.draft {
+            if !ids.contains(&n.id) { continue; }
+            if mute { n.muted=silence; }
+            else {
+                // Keep duration and microtonal expression intact. The last
+                // valid grid line avoids clipping a note at the clip end.
+                let last=((end-n.length)/grid + EPSILON).floor().max(0.);
+                let target=(n.quarter/grid).round().min(last)*grid;
+                n.quarter += strength*(target-n.quarter);
+            }
+        }
+        self.proposal(before,HistoryAction::New)
     }
     fn step(&self) -> f64 {
         self.snap.unwrap_or(0.25)
@@ -821,6 +876,7 @@ impl Editor {
             return Ok(None);
         }
         if input.deselect_pressed {
+            self.selection.clear();
             self.selected=None;self.gesture=None;self.draft=self.clip.as_ref().unwrap().notes.clone();
             return Ok(None);
         }
@@ -851,6 +907,9 @@ impl Editor {
                     Some(self.remembered_snap)
                 };
             }
+            if !self.is_cc() && (input.mute_selection || input.quantize_selection) {
+                return self.edit_selection(input.mute_selection);
+            }
             if input.undo && !previous.undo {
                 if let Some(history) = self.undo.back() {
                     let before = self.draft.clone();
@@ -878,6 +937,16 @@ impl Editor {
             let p = input.pointer.unwrap();
             let before = self.draft.clone();
             let (quarter, pitch) = self.view.locate(p, rect);
+            if !self.is_cc() && input.shift && !input.alt && !input.time_ruler && !input.pitch_ruler && !input.velocity_lane {
+                if let Some(i) = self.hit(p,rect,false) {
+                    let id = self.draft[i].id.clone();
+                    if let Some(primary) = self.selected.take() { self.selection.insert(primary); }
+                    if !self.selection.remove(&id) { self.selection.insert(id.clone()); self.selected=Some(id); }
+                    else { self.selected=self.selection.iter().next_back().cloned(); }
+                    return Ok(None);
+                }
+            }
+            self.selection.clear();
             let kind = if input.time_ruler {
                 Some(GestureKind::TimeRuler { last: p })
             } else if input.pitch_ruler {
@@ -1054,7 +1123,7 @@ impl Editor {
                 self.notice = Some("Arp needs more clip space or note capacity.".into());
                 return Ok(());
             }
-            let note = Note { id: self.next_id()?, quarter: onset, length, pitch, bend: 0., velocity: self.last_velocity.clamp(1./127.,1.) };
+            let note = Note { muted:false, id: self.next_id()?, quarter: onset, length, pitch, bend: 0., velocity: self.last_velocity.clamp(1./127.,1.) };
             if let Some(notes) = place(&self.draft, note, self.clip.as_ref().unwrap().length, self.snap, self.minimum(), false) {
                 self.draft = notes;
             } else {
@@ -1081,7 +1150,7 @@ impl Editor {
         let clip_length = self.clip.as_ref().unwrap().length;
         if let Some(duration)=self.clip.as_ref().and_then(|c|c.cc_duration) {
             let q=snap_floor(quarter.max(0.),self.snap).min(duration);
-            self.draft.push(Note{id:id.clone(),quarter:q,length:0.125,pitch,velocity:f64::from(pitch)/127.,bend:0.});
+            self.draft.push(Note { muted:false,id:id.clone(),quarter:q,length:0.125,pitch,velocity:f64::from(pitch)/127.,bend:0.});
             self.selected=Some(id.clone());self.refresh_ages();return Ok(Some(id));
         }
         let q = snap_floor(quarter.max(0.), self.snap);
@@ -1090,7 +1159,7 @@ impl Editor {
             .max(self.minimum())
             .min((clip_length - q).max(0.));
         let pitch=self.clip.as_ref().map_or(pitch,|c|super::piano_tuning::snap_key(pitch,c.scale,c.root,c.edo));
-        let note = Note {
+        let note = Note { muted:false,
             bend: 0.,
             id: id.clone(),
             quarter: q,
@@ -1395,7 +1464,7 @@ impl Editor {
                 .max(self.minimum())
                 .min((clip_length - start).max(0.));
             let id = self.next_id()?;
-            let note = Note {
+            let note = Note { muted:false,
                 bend: 0.,
                 id: id.clone(),
                 quarter: start,
@@ -1606,6 +1675,31 @@ mod tests {
             request["notes"].clone(),
         ))
         .unwrap();
+    }
+
+    #[test]
+    fn multi_select_quantize_mute_and_undo_preserve_note_expression() {
+        let mut e = editor(json!([note("a",0.2,0.25,60),note("b",0.6,0.125,62),note("c",2.4,0.5,64)]));
+        for (q,pitch) in [(0.25,60),(0.65,62)] {
+            let press=Input {left:true,shift:true,pointer:Some(point(&e,q,pitch)),..Input::default()};
+            assert!(e.update(&press,rect(),0.).unwrap().is_none());
+            e.update(&Input::default(),rect(),0.).unwrap();
+        }
+        assert_eq!(e.notes().iter().filter(|n|n.selected).count(),2);
+        e.quantize_percent=50;
+        let request=e.update(&Input{quantize_selection:true,..Input::default()},rect(),0.).unwrap().unwrap();
+        ack(&mut e,&request);
+        assert!((e.draft[0].quarter-0.225).abs()<1e-9);
+        assert!((e.draft[1].quarter-0.55).abs()<1e-9);
+        assert_eq!(e.draft[2].quarter,2.4);
+        let request=e.update(&Input{mute_selection:true,..Input::default()},rect(),0.).unwrap().unwrap();
+        ack(&mut e,&request);
+        assert_eq!(e.selection_label(),"UNMUTE");
+        assert!(!e.draft[2].muted);
+        assert_eq!(e.draft[1].velocity,0.75);
+        let request=e.update(&Input{undo:true,..Input::default()},rect(),0.).unwrap().unwrap();
+        ack(&mut e,&request);
+        assert!(e.draft.iter().all(|n|!n.muted));
     }
 
     #[test]
@@ -1843,7 +1937,7 @@ mod tests {
     #[test]
     fn failed_collision_placement_does_not_mutate_predecessor() {
         let source = vec![
-            Note {
+            Note { muted:false,
                 bend: 0.,
                 id: "a".into(),
                 quarter: 0.,
@@ -1851,7 +1945,7 @@ mod tests {
                 pitch: 60,
                 velocity: 1.,
             },
-            Note {
+            Note { muted:false,
                 bend: 0.,
                 id: "b".into(),
                 quarter: 0.6,
@@ -1860,7 +1954,7 @@ mod tests {
                 velocity: 1.,
             },
         ];
-        let n = Note {
+        let n = Note { muted:false,
             bend: 0.,
             id: "new".into(),
             quarter: 0.5,
@@ -1873,7 +1967,7 @@ mod tests {
     }
     #[test]
     fn equal_onset_with_short_existing_note_always_advances() {
-        let source = vec![Note {
+        let source = vec![Note { muted:false,
             bend: 0.,
             id: "a".into(),
             quarter: 0.,
@@ -1881,7 +1975,7 @@ mod tests {
             pitch: 60,
             velocity: 1.,
         }];
-        let n = Note {
+        let n = Note { muted:false,
             bend: 0.,
             id: "new".into(),
             quarter: 0.,

@@ -42,7 +42,7 @@ mod tests {
 
     #[test]
     fn near_surface_mesh_retains_closed_ground_across_windows() {
-        let data: Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave=Field::parse(&data).unwrap().unwrap();
         let mut tested=0;
         let mut previous_failures=0;
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn deep_surface_net_preserves_original_vertical_sampling() {
-        let data: Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave=Field::parse(&data).unwrap().unwrap();
         let eye=world([-51.,-44.,16.]);
         assert!(deep_view(eye));
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn low_outdoor_surface_keeps_refinement_within_mesh_budget() {
-        let data: Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave=Field::parse(&data).unwrap().unwrap();
         let up=super::super::regions::southern_normal(0.,20_000.);
         let height=super::super::height(up);
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn depths_mesh_window_encloses_the_main_chamber_walls() {
-        let data:Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave=Field::parse(&data).unwrap().unwrap();let center=world([-51.,-44.,16.]);
         assert!(cave.patch_half_extent(center)>28.);
         let mesh=cave.mesh(center,&[]).unwrap();
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn expansive_upper_perlin_caves_extend_beyond_the_old_local_prototype() {
-        let data:Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave=Field::parse(&data).unwrap().unwrap();
         assert!(cave.organic.unwrap().legacy_perlin);
         let mut air=0;let mut solid=0;let mut example=None;
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn cardinal_depths_extend_beyond_the_authored_cave_and_carve_rivers() {
-        let data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave = Field::parse(&data).unwrap().unwrap();
         let mut found = None;
         for x in (400..800).step_by(4) {
@@ -176,7 +176,7 @@ mod tests {
     }
     #[test]
     fn authored_cave_windows_fit_triangle_budget() {
-        let data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave = Field::parse(&data).unwrap().unwrap();
         for point in [[12., 2., -8.], [20., -8., -13.], [-51., -44., 16.], [-20., -48., -15.], [-75., -52., 35.]] {
             let mesh = cave.mesh(world(point), &[]).unwrap();
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn experimental_surface_net_samples_authored_cave_field() {
-        let data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave = Field::parse(&data).unwrap().unwrap();
         let center = world([-51., -44., 16.]);
         let c = window(center).map(|n| n as f64 * 4.);
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn selectable_surface_net_cave_mesh_stays_in_patch_and_near_collision_field() {
-        let mut data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let mut data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         data["meshing"] = serde_json::json!("surface_net");
         let cave=Field::parse(&data).unwrap().unwrap();
         for center in [[12.,2.,-8.],[-51.,-44.,16.],[-75.,-52.,35.]] {
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn bounded_organic_caves_share_collision_and_surface_net_field() {
-        let mut data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let mut data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         data["meshing"] = serde_json::json!("surface_net");
         data["organic_noise"] = serde_json::json!({"enabled":true,"center":[-25.,-12.],"radius":80.,"min_depth":5.,"max_depth":36.});
         let cave=Field::parse(&data).unwrap().unwrap();
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn organic_air_overlaps_existing_cave_route() {
-        let data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave=Field::parse(&data).unwrap().unwrap();
         let mut overlap=None;
         for x in (-80..=40).step_by(2) { for z in (-70..=40).step_by(2) { for depth in (6..=34).step_by(2) {
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn cave_surface_stays_world_anchored_across_window_shifts() {
-        let data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave=Field::parse(&data).unwrap().unwrap();
         let a=world([12.,-8.,-8.]); let b=world([16.,-8.,-8.]);
         let mesh_a=cave.mesh(a,&[]).unwrap(); let mesh_b=cave.mesh(b,&[]).unwrap();
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn cave_patch_exposes_boundary_samples_for_surface_join() {
-        let data: Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave=Field::parse(&data).unwrap().unwrap();
         let point=world([12.,-8.,-8.]);
         let center=window(point).map(|n|n as f64*4.);
@@ -308,6 +308,7 @@ pub(crate) struct Field {
     source: Value,
     domains:Vec<super::material_domain::Domain>,
     theatre_basement: bool,
+    basement_only: bool,
 }
 #[derive(Clone, Copy)]
 struct OrganicBounds { center: [f64; 2], radius: f64, min_depth: f64, max_depth: f64, legacy_perlin: bool }
@@ -400,7 +401,13 @@ impl Field {
             }
             chambers.push(Chamber { center, radii });
         }
-        if tunnels.is_empty() || chambers.is_empty() {
+        let basement_only = value["basement_only"] == true;
+        if basement_only {
+            if value["theatre_basement"] != true || !tunnels.is_empty() || !chambers.is_empty()
+                || value["organic_noise"]["enabled"] == true || value["formations"]["enabled"] == true {
+                return Err("basement-only profile cannot include a cave network".into());
+            }
+        } else if tunnels.is_empty() || chambers.is_empty() {
             return Err("connected cave profile requires tunnels and chambers".into());
         }
         let organic=&value["organic_noise"];
@@ -424,6 +431,7 @@ impl Field {
             chambers,
             organic,
             source: value.clone(),
+            basement_only,
             theatre_basement: value["theatre_basement"] == true,
             domains:super::material_domain::from_edits(value["material_domains"].as_array().map(Vec::as_slice).unwrap_or(&[])),
         };
@@ -444,7 +452,7 @@ impl Field {
         if super::nightworld::active(point){return true;}
         if self.theatre_basement && super::theatre_void::distance(point)>-margin {return true;}
         if self.domains.iter().any(|d|d.distance(point)<margin) || length(point)-super::RADIUS < super::BEDROCK_ELEVATION+margin {return true;}
-        if point[1] <= 0. {
+        if self.basement_only || point[1] <= 0. {
             return false;
         }
         let p = local(point);
@@ -495,6 +503,9 @@ impl Field {
     pub(crate) fn geological_distance(&self, point:V,height:f64)->f64 {
         if super::nightworld::active(point){return super::nightworld::distance(point,height);}
         let ground=length(point) - super::RADIUS - height;
+        // The base theatre still needs its excavated rooms for collision and
+        // acoustics. Skip BVH, Perlin fields and deep rivers for this case.
+        if self.basement_only { return ground.max(super::theatre_void::distance(point)); }
         // Only void distances below -ground can change max(ground, -void).
         // Seed the existing conservative index with that competing bound;
         // retain the exact leaf formulas and basement contribution.
@@ -844,7 +855,7 @@ mod bounded_field_tests {
     use super::*;
     #[test]
     fn capped_noise_rejection_preserves_original_field_bits() {
-        let source:Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let source:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         for legacy in [false,true] {
             let mut source=source.clone();
             source["organic_noise"]["field"]=serde_json::json!(if legacy {"legacy_perlin"} else {"value_noise"});
@@ -865,7 +876,7 @@ mod bounded_field_tests {
 #[cfg(test)]mod void_index_tests {
  use super::*;
  #[test] fn bounded_void_query_preserves_ground_union_bits(){
-  let profile:Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+  let profile:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
   let field=Field::parse(&profile).unwrap().unwrap();
   for x in [-600.,-100.,0.,35.,400.] {for z in [-500.,-44.,0.,100.,500.] {
    for y in [-90.,-64.,-40.,-18.,-3.,0.,15.] {
@@ -879,7 +890,7 @@ mod bounded_field_tests {
   }}
  }
  #[test] fn indexed_cave_distance_matches_original_union_bits(){
-  let profile:Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();let field=Field::parse(&profile).unwrap().unwrap();
+  let profile:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();let field=Field::parse(&profile).unwrap().unwrap();
   let start=std::time::Instant::now();let mut points=Vec::new();let mut seed=2718281828u64;
   for _ in 0..24000{let p=std::array::from_fn(|i|{seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);let x=(seed>>11)as f64/(1u64<<53)as f64;if i==1{-120.+x*220.}else{-600.+x*1200.}});points.push(world(p));}
   for t in &field.tunnels {for t0 in [0.,0.25,0.5,0.75,1.]{let c=add(t.start,mul(sub(t.end,t.start),t0));for axis in 0..3 {for offset in [-t.radius-1e-8,0.,t.radius+1e-8]{let mut p=c;p[axis]+=offset;points.push(world(p));}}}}
@@ -894,7 +905,7 @@ mod bounded_field_tests {
 #[cfg(test)]mod sample_cache_tests {
  use super::*;
  #[test]fn overlapping_cave_windows_reuse_exact_field_samples(){
-  let source:Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();let field=Field::parse(&source).unwrap().unwrap();
+  let source:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();let field=Field::parse(&source).unwrap().unwrap();
   for p in [[0.,-32.,-13.],[4.,-32.,-13.],[8.,-32.,-13.],[8.,-32.,-9.],[400.,-40.,400.]] {
    let center=world(p);let a=field.surface_net_mesh_cached(center,&[],false).unwrap();let b=field.surface_net_mesh_cached(center,&[],true).unwrap();assert_eq!(a.len(),b.len());
    for (a,b)in a.iter().zip(&b){for (a,b)in a.iter().flatten().zip(b.iter().flatten()){assert_eq!(a.to_bits(),b.to_bits());}}

@@ -26,7 +26,7 @@ impl State {
             let forward=[sy*ct,-st,cy*ct];let up=[sy*st,ct,cy*st];
             crate::audio::line_array::Cabinet{id:i as u64+1,bus:s.bus as usize,
                 position:self.world(add(s.position,mul(forward,s.size[2]*0.51+0.02))),forward,up,
-                horizontal:s.horizontal.map(|n|n as f32),vertical:s.vertical.map(|n|n as f32),band_gain:s.bands.map(|n|n as f32),gain:s.gain as f32}
+                horizontal:s.horizontal.map(|n|n as f32),vertical:s.vertical.map(|n|n as f32),off_axis_pressure:s.off_axis_pressure.map(|v|v as f32),band_gain:s.bands.map(|n|n as f32),gain:s.gain as f32}
         }).collect()).unwrap_or_default()
     }
 }
@@ -113,8 +113,20 @@ pub(crate) fn dispatch(host:&mut Host,hook:&str,input:&Value)->Result<Value,Stri
         },
         "AcousticGeometry"=>{
             let position=vector(&input["position"])?;
-            if let Some(city)=crate::theatre::regional_cities::nearby(position,1_000.) {return Ok(city.venue.geometry_snapshot(city.origin));}
-            if length(host.theatre.local(position))>700.{return Ok(Value::Null);}
+            // Distant listeners still need the walls surrounding the source.
+            // Keep regional surfaces local for bounces and test the source
+            // venue as well when connecting those bounces to the PA.
+            let rig = host.theatre.venue.as_ref().filter(|v| !v.speakers.is_empty());
+            if let Some(city)=crate::theatre::regional_cities::nearby(position,1_000.) {
+                let mut local = city.venue.geometry_snapshot(city.origin);
+                if let Some(venue) = rig {
+                    local["source_venue"] = venue.geometry_snapshot(host.theatre.origin);
+                    local["revision"] = json!(local["revision"].as_u64().unwrap_or(0).rotate_left(17)
+                        ^ local["source_venue"]["revision"].as_u64().unwrap_or(0));
+                }
+                return Ok(local);
+            }
+            if rig.is_none() && length(host.theatre.local(position))>700.{return Ok(Value::Null);}
             Ok(host.theatre.venue.as_ref().map_or(Value::Null,|v|v.geometry_snapshot(host.theatre.origin)))
         },
         _=>Err("unknown theatre hook".into())

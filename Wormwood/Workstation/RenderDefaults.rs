@@ -27,7 +27,7 @@ const APPROVED: &[&str] = &[
 pub(crate) fn enabled(name: &str) -> bool {
     // Platform bring-up must retain the production baked compositor. A new
     // desktop target is not permission to fall back to live optical rendering.
-    resolve(name, cfg!(any(target_os = "macos", target_os = "linux", target_os = "windows")), &|key| std::env::var(key).ok())
+    resolve(name, crate::platform_profile::CURRENT.native_desktop(), &|key| std::env::var(key).ok())
 }
 
 fn resolve(name: &str, desktop: bool, value: &impl Fn(&str) -> Option<String>) -> bool {

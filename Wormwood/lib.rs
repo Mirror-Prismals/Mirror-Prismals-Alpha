@@ -11,6 +11,8 @@ pub(crate) mod terrain;
 
 #[path = "Platform/Desktop.rs"]
 mod desktop;
+#[path = "Platform/WorldLoading.rs"]
+pub(crate) mod world_loading;
 #[path = "Platform/Profile.rs"]
 pub(crate) mod platform_profile;
 #[path = "Platform/Pointer.rs"]

@@ -442,7 +442,7 @@ impl Game {
             let z=dotd(center,forward);
             // Sphere/plane rejection is conservative, including material which
             // crosses the near plane. No simulation or collision is culled.
-            z+radius>=0.05 && (cfg!(target_os="ios") || dotd(center,right).abs()<=z*horizontal+radius*(1.+horizontal*horizontal).sqrt())
+            z+radius>=0.05 && (crate::platform_profile::CURRENT.touch() || dotd(center,right).abs()<=z*horizontal+radius*(1.+horizontal*horizontal).sqrt())
                 && dotd(center,up).abs()<=z*vertical+radius*(1.+vertical*vertical).sqrt()
         }))
     }
@@ -1033,7 +1033,7 @@ impl Game {
         if caption_changed {
             self.caption_clock = 0.;
         }
-        let controls = if mining { "Primary: dig · Secondary: refill cut" } else if cfg!(target_os = "ios") {
+        let controls = if mining { "Primary: dig · Secondary: refill cut" } else if crate::platform_profile::CURRENT.touch() {
             "Select tool · Hold Work, release · Pour"
         } else {
             "1 Shovel  2 Pickaxe  3 Axe  4 Bucket · Hold LMB, release · RMB empty"
@@ -1915,7 +1915,7 @@ mod cave_mining_checks {
     use super::*;
     #[test]
     fn mineral_refinement_keeps_names_mass_and_color_after_movement() {
-        let config:Value=serde_json::from_str(include_str!("../../Procedures/caves.json")).unwrap();
+        let config:Value=serde_json::from_str(include_str!("../../Terrain/Fixtures/caves.json")).unwrap();
         let field=world_field::Field::from_surface(&json!({"underground":config,"edits":[]})).unwrap();
         for name in ["ruby","silver","blue_crystal","magenta_crystal"] {
             let instance=field.caves.as_ref().unwrap().formations.iter().find(|f|f.mineral==Some(name)).unwrap();

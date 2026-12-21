@@ -2,14 +2,32 @@
 use super::{document::{Content,State,Track},track_io::CcLane};
 use serde_json::{Value,json};
 
+// The picker and the render path must agree on slot order. Yield references
+// in two stable passes so render-side lookup neither sorts nor duplicates a
+// plug-in's full parameter list. Slot zero is reserved for the lane fader.
+fn playback_devices<'a>(id: &'a str, catalog: &'a Value) -> impl Iterator<Item=&'a Value> {
+    let rows = catalog["devices"].as_array().into_iter().flatten().filter(move |d| {
+        d["track"] == id && d["chain"].as_str().unwrap_or("playback") == "playback"
+    });
+    rows.clone().filter(|d| d["instrument"] == true)
+        .chain(rows.filter(|d| d["instrument"] != true))
+}
+
+// Unlike the picker, never substitute a nearby control if a slot is gone.
+pub(super) fn writable_plugin(track: &Track, catalog: &Value) -> Option<(u64, u32)> {
+    let CcLane::Track(id) = &track.cc_lane else { return None };
+    let device = playback_devices(id, catalog).nth(track.cc_device_slot.checked_sub(1)?)?;
+    let parameter = device["parameters"].as_array()?.get(track.cc_parameter_slot)?;
+    if parameter["writable"] == false { return None; }
+    Some((device["id"].as_u64()?, u32::try_from(parameter["id"].as_u64()?).ok()?))
+}
+
 pub(super) fn devices(track:&Track,catalog:&Value)->Vec<Value>{
+    if track.cc_lane==CcLane::Varispeed&&!super::varispeed::ENABLED{return vec![];}
     if track.cc_lane==CcLane::Varispeed{return vec![json!({"id":"varispeed","label":"VARISPEED","parameters":[{"id":0,"label":"0.25× / 1× / 4×","writable":true}]})];}
     if track.cc_lane==CcLane::Workspace{return crate::theatre::lighting::catalog()["devices"].as_array().unwrap().iter().cloned().collect();}
     let CcLane::Track(id)=&track.cc_lane else{return Vec::new();};
-    let mut result=catalog["devices"].as_array().map_or_else(Vec::new,|rows|rows.iter()
-        .filter(|device|device["track"]==*id&&device["chain"].as_str().unwrap_or("playback")=="playback").cloned().collect::<Vec<_>>());
-    // Stable sort retains the real effect order, including after reordering.
-    result.sort_by_key(|device|device["instrument"]!=true);
+    let mut result=playback_devices(id,catalog).cloned().collect::<Vec<_>>();
     result.insert(0,json!({"id":"fader","label":"FADER","parameters":[{"id":0,"label":"GAIN","writable":true}]}));result
 }
 pub(super) fn resolved(track:&Track,catalog:&Value)->Value{
@@ -54,45 +72,60 @@ pub(super) fn apply_compensated(state:&State,destination:&str,clock:&super::rend
     })
 }
 
+fn playback_rows<'a>(state: &'a State, destination: &'a str) -> impl Iterator<Item=&'a Track> {
+    state.track_order.iter().map(|id| &state.tracks[id]).filter(move |track| {
+        matches!(track.kind.as_str(), "cc" | "cc3d")
+            && matches!(&track.cc_lane, CcLane::Track(id) if id == destination)
+            && track.cc_device_slot > 0
+            && !state.recording.automation.active(&track.id)
+    })
+}
+
 /// Control grids and exact clip edges shifted to each effect's incoming audio.
 pub(super) fn latency_schedules(state:&State,destination:&str,input_latency:usize,rate:u32)->Result<Vec<(usize,Vec<u64>)>,String>{
-    if !state.tracks.values().any(|track|matches!(track.kind.as_str(),"cc"|"cc3d")&&track.cc_lane==CcLane::Track(destination.into())){return Ok(Vec::new());}
-    let catalog=state.plugins.automation_catalog_cached()?;let mut schedules=Vec::new();
-    for track in state.tracks.values(){
-        if !matches!(track.kind.as_str(),"cc"|"cc3d")||track.cc_lane!=CcLane::Track(destination.into()){continue;}
-        let Some(device)=resolved(track,&catalog)["cc_target_device"].as_u64()else{continue;};
-        let delay=input_latency.checked_add(state.plugins.latency_before_insert(device)).ok_or("Automation latency overflow")?;
-        let mut edges=Vec::new();
-        for clip in state.clips.values().filter(|clip|clip.track==track.id){
-            if let Content::Cc{duration,..}|Content::Cc3d{duration,..}=&clip.content{
-                edges.extend([clip.start,clip.start+duration].map(|s|(s*rate as f64).ceil().max(0.)as u64));
+    let mut tracks = playback_rows(state, destination).peekable();
+    if tracks.peek().is_none() { return Ok(Vec::new()); }
+    state.plugins.with_automation_catalog(|catalog| {
+        let mut schedules = Vec::new();
+        for track in tracks {
+            let Some((device, _)) = writable_plugin(track, catalog) else { continue };
+            let delay = input_latency.checked_add(state.plugins.latency_before_insert(device))
+                .ok_or("Automation latency overflow")?;
+            let mut edges = Vec::new();
+            for clip in state.clips.values().filter(|clip| clip.track==track.id) {
+                if let Content::Cc{duration,..}|Content::Cc3d{duration,..}=&clip.content {
+                    edges.extend([clip.start,clip.start+duration].map(|s|(s*rate as f64).ceil().max(0.)as u64));
+                }
+            }
+            if !edges.is_empty() {
+                edges.sort_unstable();
+                edges.dedup();
+                schedules.push((delay,edges));
             }
         }
-        edges.sort_unstable();edges.dedup();schedules.push((delay,edges));
-    }
-    Ok(schedules)
+        Ok(schedules)
+    })
 }
 
 fn apply_with(state:&State,destination:&str,mut seconds:impl FnMut(u64,&Track)->Option<f64>)->Result<(),String>{
     state.plugins.reset_stock_automation(destination)?;
-    if !state.tracks.values().any(|track|matches!(track.kind.as_str(),"cc"|"cc3d")&&track.cc_lane==CcLane::Track(destination.into())){return Ok(());}
-    let catalog=state.plugins.automation_catalog_cached()?;
-    for id in &state.track_order {
-        let track=&state.tracks[id];
-        if !matches!(track.kind.as_str(),"cc"|"cc3d")||track.cc_lane!=CcLane::Track(destination.into()){continue;}
-        let target=resolved(track,&catalog);
-        if target["cc_parameter_writable"]!=true{continue;}
-        let(Some(device),Some(parameter))=(target["cc_target_device"].as_u64(),target["cc_parameter_id"].as_u64())else{continue;};
-        let Some(seconds)=seconds(device,track)else{continue;};
-        for clip_id in &state.clip_order {
-            let clip=&state.clips[clip_id];if clip.track!=*id{continue;}
-            if let Some(value)=normalized_value(&clip.content,seconds-clip.start,track.cc_mod) {
-                state.plugins.automate(device,u32::try_from(parameter).map_err(|_|"Plugin parameter id exceeds u32")?,value)?;
-                break;
+    let mut tracks = playback_rows(state, destination).peekable();
+    if tracks.peek().is_none() { return Ok(()); }
+    state.plugins.with_automation_catalog(|catalog| {
+        for track in tracks {
+            let Some((device, parameter)) = writable_plugin(track, catalog) else { continue };
+            let Some(seconds) = seconds(device,track) else { continue };
+            for clip_id in &state.clip_order {
+                let clip = &state.clips[clip_id];
+                if clip.track != track.id { continue; }
+                if let Some(value)=normalized_value(&clip.content,seconds-clip.start,track.cc_mod) {
+                    state.plugins.automate(device,parameter,value)?;
+                    break;
+                }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Adapter for legacy normalized plugin/fader/fixture destinations. The 3D
@@ -114,6 +147,35 @@ pub(super) fn value_for_target(content:&Content,seconds:f64,cc_mod:bool,cyclic:b
 #[cfg(test)] mod tests {
  use super::*;use super::super::document::dispatch;
  fn edit(s:&mut State,hook:&str,mut v:Value)->Value{v["document_revision"]=json!(s.revision);dispatch(s,hook,&v).unwrap()}
+ #[test]
+ fn playback_slot_lookup_matches_picker_and_never_substitutes_a_missing_control() {
+     let mut s=State::default();
+     edit(&mut s,"PutTrack",json!({"id":"cc","name":"CC","kind":"cc"}));
+     let track=s.tracks.get_mut("cc").unwrap();
+     track.cc_lane=CcLane::Track("a".into());
+     let catalog=json!({"devices":[
+         {"id":1,"track":"b","parameters":[{"id":1}]},
+         {"id":2,"track":"a","chain":"preamp","parameters":[{"id":2}]},
+         {"id":3,"track":"a","parameters":[{"id":3},{"id":93}]},
+         {"id":4,"track":"a","instrument":true,"parameters":[{"id":4}]},
+         {"id":5,"track":"a","parameters":[{"label":"Unavailable","writable":false}]},
+         {"id":6,"track":"a","parameters":[{"id":6},{"id":65,"writable":false}]}
+     ]});
+     assert_eq!(writable_plugin(track,&catalog),None); // lane fader
+     for (slot,id) in [(1,4u64),(2,3),(4,6)] {
+         track.cc_device_slot=slot;
+         assert_eq!(writable_plugin(track,&catalog),Some((id,id as u32)));
+         assert_eq!(resolved(track,&catalog)["cc_target_device"],id);
+     }
+     for (slot,parameter) in [(3,0),(4,1),(4,2),(5,0)] {
+         track.cc_device_slot=slot;
+         track.cc_parameter_slot=parameter;
+         assert_eq!(writable_plugin(track,&catalog),None);
+     }
+     track.cc_device_slot=2;
+     track.cc_parameter_slot=1;
+     assert_eq!(writable_plugin(track,&catalog),Some((3,93)));
+ }
  #[test]fn dropdown_fader_selection_drives_rendered_gain_and_disconnects(){
   let mut s=State::default();
   for (id,kind) in [("a","audio"),("cc","cc")]{edit(&mut s,"PutTrack",json!({"id":id,"name":id,"kind":kind}));}

@@ -3,7 +3,7 @@
 use std::{path::PathBuf,sync::{OnceLock,mpsc,atomic::{AtomicU64,Ordering}}};
 static GENERATION:AtomicU64=AtomicU64::new(0);
 struct Cue{root:PathBuf,script:String,gain:f64,generation:u64}
-pub(crate) fn native()->bool{crate::platform_profile::CURRENT==crate::platform_profile::Target::MacOS}
+pub(crate) fn native()->bool{crate::native_services::independent_ui_audio()}
 pub(crate) fn presentation(root:&std::path::Path,open:bool,music:bool){
  // Changing the song must not cancel an already requested button cue.
  if !open{GENERATION.fetch_add(1,Ordering::Relaxed);}

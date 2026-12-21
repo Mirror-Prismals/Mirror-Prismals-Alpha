@@ -16,8 +16,6 @@ impl Stage{
   };
   if self.saved.is_none(){self.saved=Some(Saved{motion:motion.clone(),piano:*piano,spatial:*spatial,pages:super::panel_pages::config().active});}
   *piano=false;*spatial=false;
-  let changing_layout=|hint:Hint|hint.key[0]==2&&hint.key[1]==3;
-  if changing_layout(next)||self.hint.is_some_and(changing_layout){if let Some(saved)=&mut self.saved{saved.pages=super::panel_pages::config().active;}}
   let changed=self.hint!=Some(next);
   if changed{
    let reveal=self.hint.is_none_or(|old|old.panels!=next.panels);

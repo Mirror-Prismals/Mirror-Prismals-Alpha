@@ -7,10 +7,10 @@ const QUIET: f64 = 0.003981;
 const MAX_TRIANGLES: usize = 24576;
 const VISUAL_SPEED: f64 = 12.; // Cardinal's intentionally slowed visual front.
 #[derive(Clone, Copy, Default)]
-struct Beam { origin: V, direction: V, limit: f64, valid: bool }
+struct Beam { origin: V, direction: V, range:f64, revision:u64, limit: f64, valid: bool }
 struct Grid { beams: Vec<Beam>, columns: usize, next: usize, forward: V, up: V }
 #[derive(Default)]
-pub(crate) struct State { pub(crate) sources:Value, pub(crate) show_speakers:bool, grids: BTreeMap<u64, Grid>, next_source: usize, revision: u64 }
+pub(crate) struct State { pub(crate) sources:Value, pub(crate) show_speakers:bool, grids: BTreeMap<u64, Grid>, next_source: usize }
 #[derive(Clone, Copy)]
 struct Signal { id:u64, origin:V, forward:V, up:V, peak:f64, gain:f64, omni:bool, range:f64, power:f64 }
 type Vertex = (V, [f32;4]);
@@ -58,7 +58,7 @@ impl State {
     fn geometry(&mut self,signals:&[Signal],segments:&Value,geometry:&dyn Geometry,camera:V,time:f64)->Vec<Vertex> {
         // Accepted soil/wood can change every capture. Refresh cached limits
         // round-robin instead of continually starving the later emitters.
-        self.revision=geometry.revision();
+        let revision=geometry.revision();
         self.grids.retain(|id,_|signals.iter().any(|s|s.id==*id));
         for signal in signals {
             let columns=if signal.omni {17}else{13};
@@ -75,8 +75,13 @@ impl State {
             let grid=self.grids.get_mut(&signal.id).unwrap();
             let index=grid.next%grid.beams.len();grid.next=grid.next.wrapping_add(1);
             let direction=beam_direction(signal,grid.columns,index);
+            // Cache the exact ray query, never its animated vertices. Even a
+            // small source motion or a new acoustic snapshot requires a trace.
+            let previous=grid.beams[index];
+            if previous.valid && previous.revision==revision && previous.origin==signal.origin
+                && previous.direction==direction && previous.range==signal.range {continue;}
             let limit=geometry.trace(signal.origin,direction,signal.range).map_or(signal.range,|h|(h.distance-0.02).max(0.));
-            grid.beams[index]=Beam{origin:signal.origin,direction,limit,valid:true};
+            grid.beams[index]=Beam{origin:signal.origin,direction,range:signal.range,revision,limit,valid:true};
         }
         // Keep intersected ribbons pinned at both endpoints, even while they wiggle.
         for row in segments.as_array().into_iter().flatten().take(256) {
@@ -167,9 +172,11 @@ pub(crate) fn frame(host:&mut Host,input:&Value)->Result<Vec<[f32;24]>,String> {
     let vertices=host.audio_visualizer.geometry(&signals,&segments,geometry,camera,input["time"].as_f64().unwrap_or(0.));
     let local:Vec<[f32;6]>=vertices.iter().map(|(p,c)|[(p[0]-camera[0])as f32,(p[1]-camera[1])as f32,(p[2]-camera[2])as f32,c[0],c[1],c[2]]).collect();
     let mut view=input.clone();view["position"]=json!([0.,0.,0.]);view["two_sided"]=json!(true);view["far"]=json!(length(camera)+2.*crate::terrain::RADIUS);
-    // The shared scene pass writes depth. Opaque thin strokes retain correct
-    // occlusion with later vegetation/water; fractional alpha here would not.
-    speakers.extend(super::appearance_system::projection::project(&local,&view));
+    // Mark only the ribbons, never the physical cabinets. The final overlay
+    // has its own blended pass after water, with depth tests but no writes.
+    let mut rays=super::appearance_system::projection::project(&local,&view);
+    for triangle in &mut rays{for i in [15,19,23]{triangle[i]=-2047.;}}
+    speakers.extend(rays);
     Ok(speakers)
 }
 pub(crate) fn dispatch(host:&mut Host,hook:&str,input:&Value)->Result<Value,String> {
@@ -183,6 +190,30 @@ mod tests {
         fn revision(&self)->u64{1}
         fn trace(&self,o:V,d:V,_:f64)->Option<geometry::Hit>{Some(geometry::Hit{position:add(o,mul(d,2.)),normal:mul(d,-1.),distance:2.})}
         fn wall_distance(&self,_:V,_:V,_:f64)->f64{0.}
+    }
+    #[test]
+    fn visual_ray_cache_tracks_geometry_and_source_motion(){
+        struct Count { revision:u64, traces:std::sync::atomic::AtomicUsize }
+        use std::sync::atomic::Ordering::Relaxed;
+        impl Geometry for Count {
+            fn revision(&self)->u64{self.revision}
+            fn trace(&self,o:V,d:V,r:f64)->Option<geometry::Hit>{
+                self.traces.fetch_add(1,Relaxed);
+                Wall.trace(o,d,r)
+            }
+            fn wall_distance(&self,_:V,_:V,_:f64)->f64{0.}
+        }
+        let mut state=State::default();
+        let mut scene=Count{revision:1,traces:Default::default()};
+        let mut signal=Signal{id:1,origin:[0.;3],forward:[0.,0.,1.],up:[0.,1.,0.],peak:1.,gain:1.,omni:false,range:128.,power:1.};
+        for i in 0..20 {state.geometry(&[signal],&Value::Null,&scene,[0.,0.,-5.],i as f64*0.01);}
+        assert_eq!(scene.traces.load(Relaxed),13*5);
+        scene.revision+=1;
+        state.geometry(&[signal],&Value::Null,&scene,[0.,0.,-5.],0.2);
+        assert_eq!(scene.traces.load(Relaxed),65+32);
+        signal.origin[0]=1.;
+        state.geometry(&[signal],&Value::Null,&scene,[0.,0.,-5.],0.3);
+        assert_eq!(scene.traces.load(Relaxed),65+64);
     }
     #[test]
     fn silence_is_empty_and_all_sampled_fronts_stop_at_geometry(){

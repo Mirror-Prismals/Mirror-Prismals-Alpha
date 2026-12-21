@@ -222,6 +222,13 @@ void main(){
  }
  vec3 view=normalize(-worldPosition),light=normalize(sunDirection);
  vec3 linear=plantIllumination(plantLinear(clamp(base,vec3(0.0),vec3(1.0))),n,view,light,roughness,transmission,occlusion,sunVisibility(n,light));
+ // Add the phone after sunlight shadowing and before the display transform.
+ if(lampRow(0).w>0.0){
+  vec3 p=vec3(lampClip.xy*lampRow(0).xy,lampClip.z-lampRow(1).z);
+  float face=abs(dot(n,view));
+  if(materialKind>=8.0 && materialKind<=9.0)face=0.55+0.45*face;
+  linear+=plantLinear(clamp(base,vec3(0.0),vec3(1.0)))*lampBeam(p,0.28+0.72*face)*occlusion;
+ }
  vec3 result=plantDisplay(linear);
  float haze=min(0.97,1.0-exp(-length(worldPosition)/max(atmosphere.w,1.0)));
  pixel=vec4(mix(result,atmosphere.rgb,haze),1.0);
@@ -330,7 +337,15 @@ fn plantIllumination(albedo:vec3<f32>,n:vec3<f32>,view:vec3<f32>,light:vec3<f32>
  }
  let light=normalize(scene.sunDirection.xyz);let view=normalize(-i.worldPosition);
  let linear=plantIllumination(plantLinear(clamp(base,vec3<f32>(0.0),vec3<f32>(1.0))),n,view,light,roughness,transmission,occlusion,visibility(i.shadowPosition,n,light));
- let result=plantDisplay(linear);let haze=min(0.97,1.0-exp(-length(i.worldPosition)/max(scene.atmosphere.w,1.0)));
+ // Sun shadowing must never suppress the independent phone source.
+ var lit=linear;
+ if lampRow(0u).w>0.0 {
+  let p=vec3<f32>(i.lampClip.xy*lampRow(0u).xy,i.lampClip.z-lampRow(1u).z);
+  var face=abs(dot(n,view));
+  if i.materialKind>=8.0 && i.materialKind<=9.0 {face=0.55+0.45*face;}
+  lit+=plantLinear(clamp(base,vec3<f32>(0.0),vec3<f32>(1.0)))*lampBeam(p,0.28+0.72*face)*occlusion;
+ }
+ let result=plantDisplay(lit);let haze=min(0.97,1.0-exp(-length(i.worldPosition)/max(scene.atmosphere.w,1.0)));
  return vec4<f32>(mix(result,scene.atmosphere.rgb,haze),1.0);
 }
 @fragment fn fs_shadow(i:Output){

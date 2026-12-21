@@ -227,6 +227,11 @@ using PluginDescriptor = std::pair<VST3::Hosting::Module::Ptr,VST3::Hosting::Cla
             if (plugin->controller) {
                 Steinberg::FUnknownPtr<Steinberg::Vst::IMidiMapping> mapping(plugin->controller);
                 if(mapping) mapping->getMidiControllerAssignment(0,0,Steinberg::Vst::kPitchBend,plugin->channelPitchBend);
+                if(mapping) {
+                    Steinberg::Vst::ParamID modulation=Steinberg::Vst::kNoParamId;
+                    if(mapping->getMidiControllerAssignment(0,0,1,modulation)==Steinberg::kResultOk)
+                        plugin->channelModulation=modulation;
+                }
                 plugin->supportsMpeMapping = static_cast<bool>(mapping);
                 if (mapping) for (int channel = 1; channel <= 15; ++channel) {
                     Steinberg::Vst::ParamID parameter = 0;
@@ -392,6 +397,11 @@ bool Process(Vst3Context& ctx,Vst3Plugin& p,const float* il,const float* ir,floa
     p.eventList.clear();p.inputParameterChanges.clearQueue();
     p.pending.consume([&](uint32_t id,double value){Steinberg::int32 index=0,point=0;
         if(auto* q=p.inputParameterChanges.addParameterData(id,index))q->addPoint(0,value,point);});
+    if(p.isInstrument && ctx.processModulation>=0 && p.channelModulation!=Steinberg::Vst::kNoParamId) {
+        Steinberg::int32 index=0,point=0;
+        if(auto* q=p.inputParameterChanges.addParameterData(p.channelModulation,index))
+            q->addPoint(0,ctx.processModulation/127.,point);
+    }
     if(p.isInstrument && ctx.processPitchBend >= 0.) {
         if(p.channelPitchBend==Steinberg::Vst::kNoParamId && ctx.processPitchBend!=0.5)return false;
         if(p.channelPitchBend!=Steinberg::Vst::kNoParamId){Steinberg::int32 index=0,point=0;

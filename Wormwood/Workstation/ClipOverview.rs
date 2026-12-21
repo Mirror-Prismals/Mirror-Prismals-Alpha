@@ -12,6 +12,13 @@ pub(crate) fn extent(clips:&[Value], include_zero:bool)->[f64;2] {
     }
     if !lo.is_finite()||!hi.is_finite()||hi<=lo {[0.,16.]}else{[lo,hi]}
 }
+/// Storage padding before the first clip is not an overview landmark.
+/// Always include musical zero, even if every clip finishes before it.
+pub(crate) fn arrangement_extent(clips: &[Value], zero: f64) -> [f64; 2] {
+    if clips.is_empty() { return [zero, zero + 16.]; }
+    let [a, b] = extent(clips, false);
+    [a.min(zero), b.max(zero)]
+}
 /// Cardinal's adaptive time spacing, with a pixel budget for readable labels.
 /// These are elapsed seconds, never beat/bar positions.
 pub(crate) fn time_labels(start:f64,span:f64,width:f64)->Vec<(f64,String)> {
@@ -45,14 +52,11 @@ pub(crate) fn clip_to_opening(mut group:Value,opening:[f64;4])->Value {
     group
 }
 pub(crate) fn surface(bars:&Value,clips:&[Value],tracks:&[Value])->Value {
-    let Some(mut r)=rect(&bars["overview"])else{return Value::Null;};
-    let Some(mut window)=rect(&bars["overview_window"])else{return Value::Null;};
+    let Some(r)=rect(&bars["overview"])else{return Value::Null;};
+    let Some(window)=rect(&bars["overview_window"])else{return Value::Null;};
     let overview_bounds=r;
     let Some(lo)=bars["overview_start_seconds"].as_f64()else{return Value::Null;};
     let Some(hi)=bars["overview_end_seconds"].as_f64().filter(|n|n.is_finite()&&*n>lo)else{return Value::Null;};
-    // Reserve the upper part of this slot for the engraved seconds ruler.
-    let label_height=14f64.min(r[3]*0.55);
-    r[1]+=label_height;r[3]-=label_height;window[1]+=label_height;window[3]-=label_height;
     let x=|t:f64|(r[0]+(t-lo)/(hi-lo)*r[2]).clamp(r[0],r[0]+r[2]);
     let mut faces=Vec::new();
     let mut face=|bounds:[f64;4],color:[f64;3],alpha:f64|{
@@ -61,7 +65,18 @@ pub(crate) fn surface(bars:&Value,clips:&[Value],tracks:&[Value])->Value {
     face(r,[8.,10.,14.],0.32);
     let row_count=tracks.len().max(1);let row_height=(r[3]-6.)/row_count as f64;
     let budget=(3000/clips.len().max(1)).clamp(2,48);
-    for source_clip in clips.iter().take(512) {
+    for source_clip in clips.iter().take(super::limits::CLIPS) {
+        // At high densities keep every clip visible within the shared surface
+        // budget. Individual waveform bars would be narrower than a pixel.
+        if clips.len()>1500 {
+            let start=source_clip["start_seconds"].as_f64().unwrap_or(0.);
+            let end=start+source_clip["duration_seconds"].as_f64().unwrap_or(0.);
+            if end>lo && start<hi {
+                let row=tracks.iter().position(|t|t["id"]==source_clip["track"]).unwrap_or(0);
+                face([x(start),r[1]+3.+row as f64*row_height,(x(end)-x(start)).max(0.5),row_height.max(0.6)],[161.,189.,195.],0.65);
+            }
+            continue;
+        }
         let mut projected=source_clip.clone();super::clip_editing::display_notes(&mut projected,lo,hi);let c=&projected;
         let Some(start)=c["start_seconds"].as_f64()else{continue;};
         let Some(duration)=c["duration_seconds"].as_f64().filter(|n|*n>0.)else{continue;};
@@ -115,10 +130,7 @@ pub(crate) fn surface(bars:&Value,clips:&[Value],tracks:&[Value])->Value {
         let t=thickness.min(h*0.5).min(w*0.5);
         for bounds in [[a,b,w,t],[a,b+h-t,w,t],[a,b,t,h],[a+w-t,b,t,h]]{face(bounds,red,alpha);}
     }
-    let mut labels=time_labels(lo,hi-lo,r[2]).into_iter().map(|(fraction,text)|{
-        let x=r[0]+fraction*r[2];
-        json!({"text":text,"rect":[x-22.,overview_bounds[1]+1.,44.,12.],"size":9.,"center":true,"color":[255.,222.,171.]})
-    }).collect::<Vec<_>>();
+    let mut labels=Vec::new();
     if let Some(playhead)=bars["playhead_seconds"].as_f64().filter(|t|t.is_finite()&&*t>=lo&&*t<=hi){
         let px=x(playhead);
         face([px-0.7,r[1],1.4,r[3]],[255.,82.,72.],0.95);
@@ -128,7 +140,7 @@ pub(crate) fn surface(bars:&Value,clips:&[Value],tracks:&[Value])->Value {
     if let Some(zoom)=rect(&bars["zoom"]).filter(|z|*z!=overview_bounds){
         let start=bars["view_start_seconds"].as_f64().unwrap_or(lo);
         let span=bars["view_span_seconds"].as_f64().unwrap_or(hi-lo);
-        for (fraction,text) in time_labels(start,span,zoom[2]){labels.push(json!({"text":text,"rect":[zoom[0]+fraction*zoom[2]-22.,zoom[1]+7.,44.,12.],"size":9.,"center":true,"color":[65.,36.,40.]}));}
+        for (fraction,text) in time_labels(start,span,zoom[2]){labels.push(json!({"text":text,"rect":[zoom[0]+(fraction*zoom[2]-22.).clamp(0.,(zoom[2]-44.).max(0.)),zoom[1]+7.,44.,12.],"size":9.,"center":true,"color":[255.,255.,255.]}));}
         let left=bounds[0].min(zoom[0]);let top=bounds[1].min(zoom[1]);let right=(bounds[0]+bounds[2]).max(zoom[0]+zoom[2]);let bottom=(bounds[1]+bounds[3]).max(zoom[1]+zoom[3]);bounds=[left,top,right-left,bottom-top];
     }
     json!({"clip":bounds,"labels":labels,"browser_faces":faces})
@@ -137,6 +149,20 @@ pub(crate) fn surface(bars:&Value,clips:&[Value],tracks:&[Value])->Value {
  use super::*;
  #[test] fn seconds_ruler_crosses_zero_and_adapts_to_zoom(){let labels=time_labels(-4.,8.,800.);assert!(labels.iter().any(|(_,s)|s=="-2s"));assert!(labels.iter().any(|(_,s)|s=="0s"));assert!(labels.iter().any(|(_,s)|s=="2s"));assert!(time_labels(-0.01,0.02,800.).iter().any(|(_,s)|s.contains(".00")));assert!(time_labels(0.,f64::NAN,800.).is_empty());}
 
+ #[test]fn only_zoom_has_a_white_time_scale(){
+  let bars=json!({"overview":[0.,0.,800.,26.],"overview_window":[50.,0.,50.,26.],
+   "overview_start_seconds":0.,"overview_end_seconds":16.,"zoom":[0.,36.,800.,26.],
+   "view_start_seconds":8.,"view_span_seconds":1.});
+  let group=surface(&bars,&[],&[]);
+  let labels=group["labels"].as_array().unwrap();
+  assert!(!labels.is_empty());
+  for label in labels {
+   assert_eq!(label["color"],json!([255.,255.,255.]));
+   assert!(label["rect"][1].as_f64().unwrap()>=36.);
+   let x=label["rect"][0].as_f64().unwrap();
+   assert!(x>=0. && x+44.<=800.);
+  }
+ }
  #[test]fn overview_is_bounded_and_uses_real_midi_and_waveform_data(){
   let clips=vec![json!({"kind":"midi","track":"m","start_seconds":2.,"duration_seconds":4.,"bpm":120.,"notes":[{"quarter":1.,"length_quarters":1.,"pitch":60}]}),json!({"kind":"audio","track":"a","start_seconds":8.,"duration_seconds":2.,"fft_waveform":[[-0.5,0.5,-0.2,0.2]]})];
   assert_eq!(extent(&clips,true),[0.,10.]);

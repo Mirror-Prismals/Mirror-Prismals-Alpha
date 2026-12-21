@@ -175,6 +175,7 @@ pub(super) struct Client {
     reflected_plants: Option<crate::vegetation::packet::Packet>,
     vegetation: Option<super::vegetation::opengl::Client>,
     plant_packet: Option<crate::vegetation::packet::Packet>,
+    lamp: crate::phone::flashlight::Frame,
     cloud_noise: u32,
     mod_surface_revision:u64,
     program: u32,
@@ -220,6 +221,7 @@ impl Client {
             reflected_plants: None,
             vegetation: None,
             plant_packet: None,
+            lamp: [[0.;4];crate::phone::flashlight::ROWS],
             cloud_noise: 0,
             mod_surface_revision:0,
             program: 0,
@@ -388,6 +390,12 @@ impl Client {
             (self.gl.GetUniformLocation)(self.scene_program(), c"cloudFrame".as_ptr()),
             12,
             cloud_frame.as_ptr().cast(),
+        );
+        self.lamp = crate::phone::flashlight::read_frame(view)?;
+        (self.gl.Uniform4fv)(
+            (self.gl.GetUniformLocation)(self.scene_program(), c"phoneLamp".as_ptr()),
+            if self.lamp[0][3] > 0. {self.lamp.len() as i32} else {2},
+            self.lamp.as_ptr().cast(),
         );
 
         self.water_frames.clear();
@@ -620,7 +628,7 @@ impl Client {
                 if let (Some(client), Some(packet)) =
                     (&mut self.reflection_vegetation, &self.reflected_plants)
                 {
-                    client.draw(packet, targets.reflection_framebuffer(), w, h)?;
+                    client.draw(packet, &self.lamp, targets.reflection_framebuffer(), w, h)?;
                 }
                 (self.gl.BufferData)(
                     0x8892,
@@ -653,6 +661,7 @@ impl Client {
         if let (Some(client), Some(packet)) = (&mut self.vegetation, &self.plant_packet) {
             client.draw(
                 packet,
+                &self.lamp,
                 self.water_targets
                     .as_ref()
                     .filter(|_| !self.water_frames.is_empty())

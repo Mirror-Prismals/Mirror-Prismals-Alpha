@@ -239,6 +239,7 @@ impl Client {
     pub unsafe fn draw(
         &mut self,
         packet: &Packet,
+        lamp: &crate::phone::flashlight::Frame,
         target: u32,
         width: u32,
         height: u32,
@@ -288,6 +289,11 @@ impl Client {
         (self.gl.Viewport)(0, 0, width as i32, height as i32);
         (self.gl.ColorMask)(1, 1, 1, 1);
         (self.gl.UseProgram)(self.program);
+        (self.gl.Uniform4fv)(
+            (self.gl.GetUniformLocation)(self.program, c"phoneLamp".as_ptr()),
+            if lamp[0][3]>0. {lamp.len() as i32} else {2},
+            lamp.as_ptr().cast(),
+        );
         (self.gl.Uniform1i)((self.gl.GetUniformLocation)(self.program,c"treeAtlas".as_ptr()),15);
         self.matrix(
             self.program,

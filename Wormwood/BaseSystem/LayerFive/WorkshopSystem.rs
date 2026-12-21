@@ -292,7 +292,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
             render_seconds += pump_start.elapsed().as_secs_f64();
             frames += 1;
             if window["closed"] == true
-                || (!cfg!(target_os = "ios") && window["keys"][1] == true)
+                || (!crate::platform_profile::CURRENT.touch() && window["keys"][1] == true)
                 || input["frames"].as_u64().is_some_and(|n| frames >= n)
             {
                 performance.record(
@@ -317,7 +317,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
             #[cfg(not(target_os = "ios"))]
             let mobile_actions = 0u32;
             let keys = [
-                !cfg!(target_os = "ios") && window["flight"]["pause"] == true,
+                !crate::platform_profile::CURRENT.touch() && window["flight"]["pause"] == true,
                 window["flight"]["step"] == true,
                 window["flight"]["reset"] == true,
             ];

@@ -15,6 +15,8 @@ name = "wormwood"
 path = "main.rs"
 
 [dependencies]
+base64 = "=0.22.1"
+rayon-core = "=1.13.0"
 mirror-mod-api = { path = "Modding/API" }
 serde = { version = "=1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "=1.0.145", features = ["raw_value"] }

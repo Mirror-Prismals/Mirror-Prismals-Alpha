@@ -98,6 +98,7 @@ impl Session {
  pub(super) fn require_world_backdrop(&self)->Result<(),String>{request(7,Value::Null).map(|_|())}
  pub(super) fn set_water_numeric(&mut self,_root:&Path,packets:&[crate::water::presentation::Packet],view:&Value,triangles:&[[f32;24]])->Result<(),String>{
   self.table_eye(view)?;
+  upload_bytes(1,crate::scene_assets::CLOUD_FRAME_OFFSET,&crate::scene_assets::camera_light_bytes(view)?)?;
   request(8,json!({"count":packets.len()}))?;
   let camera=scene::camera(view,self.info["width"].as_u64().unwrap_or(1280)as u32,self.info["height"].as_u64().unwrap_or(720)as u32,false)?;
   for (i,packet)in packets.iter().enumerate(){
@@ -143,7 +144,8 @@ impl Session {
  pub(super) fn request_close(&self)->Result<(),String>{request(11,Value::Null).map(|_|())}
  pub(super) fn capture_next(&mut self){self.info["capture_requested"]=json!(true);}
  pub(super) fn capture_exit_frame(&mut self)->Result<(Value,Vec<u8>),String>{Err("browser readback is asynchronous; capture adapter not connected".into())}
- pub(super) fn background_capture(&mut self)->Result<Vec<u8>,String>{Err("browser retained background readback adapter not connected".into())}
+ pub(super) fn poll_background(&mut self)->Result<Option<Vec<u8>>,String>{Ok(None)}
+ pub(super) fn background_capture(&mut self,_parked:bool)->Result<Option<Vec<u8>>,String>{Err("browser retained background readback adapter not connected".into())}
  pub(super) fn capture_camera_feed(&mut self)->Result<(),String>{request(12,Value::Null).map(|_|())}
  pub(super) fn hidden_scene(&mut self)->Result<(),String>{request(13,Value::Null).map(|_|())}
  pub(super) fn park(&mut self)->Result<(),String>{request(14,Value::Null).map(|_|())}

@@ -147,7 +147,11 @@ def main():
         destination = out / name
         destination.mkdir(exist_ok=False)
         case = clean_env()
-        case.update(WORMWOOD_ASSET_ROOT=str(assets), WORMWOOD_OUTPUT_ROOT=str(destination))
+        # Keep first-run setup and personal panel choices out of these captures.
+        settings = destination / 'settings.json'
+        settings.write_text(json.dumps({'onboarding_skip_new_worlds': True}), encoding='utf8')
+        case.update(WORMWOOD_ASSET_ROOT=str(assets), WORMWOOD_OUTPUT_ROOT=str(destination),
+                    WORMWOOD_SETTINGS_PATH=str(settings), WORMWOOD_USER_ROOT=str(destination / 'user'))
         return destination, case
 
     def verify_intent(log):
@@ -174,12 +178,16 @@ def main():
         require(all(value.get(k) is None for k in ('editor_error', 'arrangement_error', 'spatial_error')),
                 f'{kind} reports an editor/arrangement/spatial error')
         rows = read_json(destination / 'workstation-optical-frame.json')['rows']
-        require(len(rows) == 49408, f'{kind} optical packet size differs')
+        # The full packet now extends through routing_rack::END after timeline controls.
+        require(len(rows) == 335_961, f'{kind} optical packet size differs')
         if kind == 'controls':
             require(value.get('complete') is True and value.get('mixer_controls_visible') is True
                     and value.get('controls_mixer') is True and value.get('controls_settled') is True,
                     'Authored mixer controls were not captured')
-            require(all(rows[192 + i*2][3] > 0 for i in range(10)), 'Transport/mixer instance hidden')
+            controls = value['mixer_control_rows']
+            require(all(rows[192 + i*2][3] > 0 for i in range(4)), 'Transport instance hidden')
+            require(len(set(controls)) == 6 and all(rows[i][3] > 0 for i in controls),
+                    'Lane fader or meter hidden')
         elif kind == 'arrangement':
             require(rows[248][0] >= 2, 'Arrangement timeline instances missing')
         elif kind == 'bubbles':

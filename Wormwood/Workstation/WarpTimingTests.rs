@@ -32,6 +32,15 @@ fn fixture(rate: u32) -> State {
 fn warp(s: &mut State) {
     edit(s, "SetClipWarp", json!({"id":"warped","enabled":true})).unwrap();
 }
+// The shared clock applies to imported legacy beat maps. Today's Warp
+// switch creates a clip-local seconds map, unaffected by project tempo.
+fn legacy_warp(s: &mut State) {
+    let rate=s.sources["src"].sample_rate;
+    let map=super::warp_map::Map::new(0,u64::from(rate),120.,rate).unwrap();
+    let entry=serde_json::from_value(json!({"source_id":"src","map":map,"bpm":120.,"dry_duration":1.})).unwrap();
+    s.warp.entries.insert("warped".into(),entry);
+    warp(s);
+}
 fn pump(s: &mut State) {
     let start = std::time::Instant::now();
     loop {
@@ -68,9 +77,20 @@ fn real_default_map_creates_identity_without_retiming_free_time() {
     assert!(warp_treatment::ready_for_export(&s).is_ok());
 }
 #[test]
+fn local_warp_stays_in_seconds_through_tempo_and_before_zero_edits() {
+    let mut s=fixture(48000);
+    warp(&mut s);
+    let before=pcm(&mut s,48000,3000);
+    edit(&mut s,"SetMusicalTime",json!({"bpm":80.})).unwrap();
+    edit(&mut s,"MoveClip",json!({"id":"warped","start_seconds":-1.})).unwrap();
+    assert_eq!(s.clips["warped"].duration(),1.);
+    let frame=(s.clips["warped"].start*48000.).round() as u64;
+    assert_eq!(pcm(&mut s,48000,frame+3000),before);
+}
+#[test]
 fn publishing_shared_tempo_stretches_only_enabled_warp_clips_and_keeps_source_end() {
     let mut s = fixture(48000);
-    warp(&mut s);
+    legacy_warp(&mut s);
     let before = warp_treatment::source_span(&s, "warped").unwrap();
     edit(&mut s, "SetMusicalTime", json!({"bpm":80.})).unwrap();
     assert_eq!(s.clips["warped"].duration(), 1.5);
@@ -99,7 +119,7 @@ fn rebase_captures_endpoint_before_start_and_origin_move() {
 #[test]
 fn rejected_map_publication_leaves_clock_pcm_and_document_atomic() {
     let mut s = fixture(48000);
-    warp(&mut s);
+    legacy_warp(&mut s);
     edit(
         &mut s,
         "MoveClip",

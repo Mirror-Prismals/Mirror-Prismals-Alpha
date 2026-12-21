@@ -1,9 +1,20 @@
 struct SceneVertex {position:vec4<f32>,data:vec4<f32>};
-struct Appearance {vertices:array<SceneVertex>};
+struct Appearance {rows:array<vec4<f32>>};
 @group(0) @binding(0) var<storage,read> appearance:Appearance;
+// The game can upload projection output in its original triangle order.
+// Embedded worlds and their overlays share the workstation's interleaved buffer.
+const gameTriangleRows = false;
+fn sceneVertex(index:u32)->SceneVertex {
+    if gameTriangleRows {
+        // Each face has three clip positions followed by three attributes.
+        let base = (index / 3u) * 6u + index % 3u;
+        return SceneVertex(appearance.rows[base], appearance.rows[base + 3u]);
+    }
+    return SceneVertex(appearance.rows[index * 2u], appearance.rows[index * 2u + 1u]);
+}
 struct PlayerTexture {width:u32,height:u32,pixels:array<u32>};
 @group(0) @binding(1) var<storage,read> playerTexture:PlayerTexture;
-struct VertexOutput {@builtin(position) position:vec4<f32>,@location(0) data:vec4<f32>,@location(1) @interpolate(flat) material:f32,@location(3) viewDistance:f32,@location(4) soilUV:vec2<f32>,@location(2) screen:vec2<f32>};
+struct VertexOutput {@location(5) lampClip:vec4<f32>,@builtin(position) position:vec4<f32>,@location(0) data:vec4<f32>,@location(1) @interpolate(flat) material:f32,@location(3) viewDistance:f32,@location(4) soilUV:vec2<f32>,@location(2) screen:vec2<f32>};
 // BEGIN ADAPTIVE TERRAIN UV
 fn terrainMaterialUV(encoded:f32)->vec2<f32>{
  let packed=max(encoded-4096.0,0.0);let level=min(floor(packed/4194304.0),2.0);
@@ -11,8 +22,62 @@ fn terrainMaterialUV(encoded:f32)->vec2<f32>{
  return vec2<f32>(code%2048.0,floor(code/2048.0))/scale;
 }
 // END ADAPTIVE TERRAIN UV
-@vertex fn vs_main(@builtin(vertex_index) index:u32)->VertexOutput {var o:VertexOutput;o.position=appearance.vertices[index].position;o.screen=o.position.xy/o.position.w;o.viewDistance=o.position.w;o.data=appearance.vertices[index].data;o.material=o.data.w;o.soilUV=terrainMaterialUV(o.data.w);if o.data.w<=-4096.{var rockCode=-o.data.w-4096.;let tag=floor(rockCode/1048576.);rockCode=rockCode%1048576.;o.soilUV=vec2<f32>(rockCode%1024.,floor(rockCode/1024.))/64.;o.material=-4096.-tag;}return o;}
+@vertex fn vs_main(@builtin(vertex_index) index:u32)->VertexOutput {let v=sceneVertex(index);var o:VertexOutput;o.position=v.position;o.lampClip=vec4<f32>(o.position.xyw,f32(index/3u));o.screen=o.position.xy/o.position.w;o.viewDistance=o.position.w;o.data=v.data;o.material=o.data.w;o.soilUV=terrainMaterialUV(o.data.w);if o.data.w<=-4096.{var rockCode=-o.data.w-4096.;let tag=floor(rockCode/1048576.);rockCode=rockCode%1048576.;o.soilUV=vec2<f32>(rockCode%1024.,floor(rockCode/1024.))/64.;o.material=-4096.-tag;}return o;}
 fn texel(p:vec2<i32>)->vec4<f32>{let i=clamp(p,vec2<i32>(0),vec2<i32>(i32(playerTexture.width),i32(playerTexture.height))-vec2<i32>(1));return unpack4x8unorm(playerTexture.pixels[u32(i.y)*playerTexture.width+u32(i.x)]);}
+// BEGIN PHONE SPOTLIGHT
+fn lampRow(row:u32)->vec4<f32> {
+    let i=4603750u+row*4u;
+    return bitcast<vec4<f32>>(vec4<u32>(playerTexture.pixels[i],playerTexture.pixels[i+1u],playerTexture.pixels[i+2u],playerTexture.pixels[i+3u]));
+}
+fn lampPlane(n:u32)->f32 {return lampRow(2u+n/4u)[n%4u];}
+fn lampOcclusion(cell:u32,point:vec3<f32>,bias:vec2<f32>)->f32 {
+    let n=3u*cell;
+    let plane=vec3<f32>(lampPlane(n),lampPlane(n+1u),lampPlane(n+2u));
+    return smoothstep(bias.x,bias.y,dot(plane,point));
+}
+fn lampBeam(point:vec3<f32>,facing:f32)->vec3<f32> {
+    let info=lampRow(0u);
+    if info.w<=0.0 || point.z<=0.0 || point.z>=info.z {return vec3<f32>(0.0);}
+    let d=length(point);
+    let cone=lampRow(1u);
+    let cosine=point.z/d;
+    if d>=info.z || cosine<=cone.x {return vec3<f32>(0.0);}
+    // Allow for small differences between soil and collision surfaces.
+    let bias=vec2<f32>(1.002,1.012)+vec2<f32>(0.018,0.085)/d;
+    let cell=clamp((point.xy/point.z*cone.x/sqrt(1.0-cone.x*cone.x)+1.0)*8.0,vec2<f32>(0.),vec2<f32>(16.));
+    let start=min(floor(cell),vec2<f32>(15.));
+    let t=cell-start;
+    let i=u32(start.y)*17u+u32(start.x);
+    let shadow=mix(mix(lampOcclusion(i,point,bias),lampOcclusion(i+1u,point,bias),t.x),
+                   mix(lampOcclusion(i+17u,point,bias),lampOcclusion(i+18u,point,bias),t.x),t.y);
+    let axis=0.5+0.5*cosine;
+    let energy=info.w*smoothstep(cone.x,cone.y,cosine)*axis*axis*(1.0-smoothstep(info.z*0.52,info.z,d));
+    return vec3<f32>(0.917647,0.949020,1.0)*(0.8*energy*clamp(facing,0.0,1.0)*(1.0-shadow));
+}
+
+var<private> phoneEnergy:vec3<f32>;
+var<private> phoneAlbedo:vec3<f32>;
+fn lampSurface(clip:vec4<f32>) {
+    let h=lampRow(0u);
+    let p=vec3<f32>(clip.xy*h.xy,clip.z-lampRow(1u).z);
+    let n=cross(dpdx(p),dpdy(p));
+    if h.w<=0.0 || clip.w>=lampRow(1u).w-0.5 {return;}
+    let incidence=abs(dot(n,p))/max(length(n)*length(p),1e-20);
+    phoneEnergy=lampBeam(p,0.28+0.72*incidence);
+}
+fn lampBaked(rgb:vec3<f32>)->vec3<f32> {
+    if phoneEnergy.b<=0.0 {return rgb;}
+    let peak=max(max(rgb.r,rgb.g),rgb.b);
+    var tint=vec3<f32>(0.4);
+    if peak>1e-6 {tint=rgb*(clamp(peak,0.4,1.0)/peak);}
+    return min(rgb+tint*phoneEnergy,max(rgb,vec3<f32>(1.0)));
+}
+fn lampMaterial(c:vec4<f32>,level:f32)->vec4<f32> {
+    if phoneEnergy.b<=0.0 {return vec4<f32>(c.rgb*pow(level,1./2.2),c.a);}
+    // The phone illuminates the sampled finish independently of house lights.
+    return vec4<f32>(pow(pow(c.rgb,vec3<f32>(2.2))*level+phoneAlbedo*phoneEnergy,vec3<f32>(1./2.2)),c.a);
+}
+// END PHONE SPOTLIGHT
 fn playerSample(uv:vec2<f32>)->vec4<f32>{let p=uv*vec2<f32>(f32(playerTexture.width),f32(playerTexture.height))-vec2<f32>(0.5);let i=vec2<i32>(floor(p));let f=fract(p);return mix(mix(texel(i),texel(i+vec2<i32>(1,0)),f.x),mix(texel(i+vec2<i32>(0,1)),texel(i+vec2<i32>(1,1)),f.x),f.y);}
 fn colorEmotion(effect:vec4<f32>,kind:f32,screen:vec2<f32>,aspect:f32)->vec4<f32>{
  let p=vec2<f32>(screen.x*aspect,screen.y*1.55);let r=length(p);let edge=pow(smoothstep(1.48,2.10,r),0.85);let pulse=0.92+0.08*sin(effect.y*2.2+r*8.0);let charge=clamp(effect.z,0.0,1.0);
@@ -41,7 +106,7 @@ fn theatreSample(d:vec4<f32>)->vec4<f32>{
  let tile=select(u32(round(d.w))-100u,4u,d.w==114.);
  let c=mix(mix(theatreTexel(tile,i), theatreTexel(tile,i+vec2<i32>(1,0)),f.x),
            mix(theatreTexel(tile,i+vec2<i32>(0,1)),theatreTexel(tile,i+vec2<i32>(1,1)),f.x),f.y);
- return vec4<f32>(mix(vec3<f32>(0.22,0.025,0.04),c.rgb,c.a)*d.z*vec3<f32>(1.08,1.0,0.9),1.0);
+ return vec4<f32>(mix(vec3<f32>(0.22,0.025,0.04),c.rgb,c.a)*(vec3<f32>(d.z)+phoneEnergy)*vec3<f32>(1.08,1.0,0.9),1.0);
 }
 fn tableRead(n:u32)->vec4<f32>{return unpack4x8unorm(playerTexture.pixels[arrayLength(&playerTexture.pixels)-81920u-8388620u+n]);}
 fn tableEyeValue()->vec3<f32>{let b=arrayLength(&playerTexture.pixels)-81920u-8388620u;return vec3<f32>(bitcast<f32>(playerTexture.pixels[b]),bitcast<f32>(playerTexture.pixels[b+1u]),bitcast<f32>(playerTexture.pixels[b+2u]));}
@@ -63,7 +128,7 @@ fn tableSurfaceBase(d:vec4<f32>,footprint:f32)->vec4<f32>{
  for(var step=0;step<4;step++){let h=tableMap(2,uv,lod).g-.5;uv=d.xy+travel*h;}
  let packed=tableMap(2,uv,lod);let rough=clamp(packed.r,.24,.85);
  let nm=normalize(tableMap(1,uv,lod).rgb*2.-1.);let n=normalize(T*nm.x+B*nm.y+N*nm.z);
- let albedo=pow(tableMap(0,uv,lod).rgb,vec3<f32>(2.2));var color=albedo*.045*packed.a;
+ let albedo=pow(tableMap(0,uv,lod).rgb,vec3<f32>(2.2));phoneAlbedo=albedo;var color=albedo*.045*packed.a;
  let lights=array<vec3<f32>,8>(vec3<f32>(-23,15,-38),vec3<f32>(23,15,-38),vec3<f32>(-23,15,-16),vec3<f32>(23,15,-16),vec3<f32>(-23,15,6),vec3<f32>(23,15,6),vec3<f32>(-23,15,18),vec3<f32>(23,15,18));
  for(var j=0;j<8;j++){
   let delta=lights[j]-p;let L=normalize(delta);let H=normalize(L+V);
@@ -83,7 +148,7 @@ fn tableSurface(d:vec4<f32>,f:f32)->vec4<f32>{
  let lamps=array<vec3<f32>,4>(vec3<f32>(-16,16,27),vec3<f32>(16,16,27),vec3<f32>(-16,16,42),vec3<f32>(16,16,42));
  for(var j=0;j<4;j++){let delta=lamps[j]-p;level+=work*0.6/(1.+dot(delta,delta)/140.);}
  let c=tableSurfaceBase(vec4<f32>(d.xyz,floor(d.w)),f);
- return vec4<f32>(c.rgb*pow(level,1./2.2),c.a);
+ return lampMaterial(c,level);
 }
 
 // BEGIN GENERATED CAVE ROCK
@@ -156,7 +221,7 @@ fn exteriorSurfaceBase(data:vec4<f32>,footprint:f32)->vec4<f32>{
  for(var j=0;j<4;j++){uv=baseUV+travel*(exteriorMap(2,uv,lod).g-.5);}
  let packed=exteriorMap(2,uv,lod);let rough=clamp(packed.r,.68,.96);
  let nm=normalize(exteriorMap(1,uv,lod).rgb*2.-1.);let n=normalize(T*nm.x+B*nm.y+N*nm.z);
- let albedo=pow(exteriorMap(0,uv,lod).rgb,vec3<f32>(2.2));
+ let albedo=pow(exteriorMap(0,uv,lod).rgb,vec3<f32>(2.2));phoneAlbedo=albedo;
  let direct=exteriorFrame(0);let tint=exteriorFrame(1).rgb;
  let L=normalize(direct.xyz);let H=normalize(L+V);
  let nl=max(dot(n,L),0.);let nv=max(dot(n,V),.02);let nh=max(dot(n,H),0.);let vh=max(dot(V,H),0.);
@@ -174,7 +239,7 @@ fn exteriorSurface(d:vec4<f32>,f:f32)->vec4<f32>{
  let lamps=array<vec3<f32>,4>(vec3<f32>(-16,16,27),vec3<f32>(16,16,27),vec3<f32>(-16,16,42),vec3<f32>(16,16,42));
  for(var j=0;j<4;j++){let delta=lamps[j]-p;level+=work*0.6/(1.+dot(delta,delta)/140.);}
  let c=exteriorSurfaceBase(vec4<f32>(d.xyz,floor(d.w)),f);
- return vec4<f32>(c.rgb*pow(level,1./2.2),c.a);
+ return lampMaterial(c,level);
 }
 // END EXTERIOR LIMESTONE
 // BEGIN RED CARPET
@@ -199,7 +264,7 @@ fn carpetSurfaceBase(data:vec4<f32>,footprint:f32)->vec4<f32>{
  for(var j=0;j<4;j++){uv=baseUV+travel*(carpetMap(2,uv,lod).g-.5);}
  let packed=carpetMap(2,uv,lod);let rough=clamp(packed.r,.86,.99);
  let nm=normalize(carpetMap(1,uv,lod).rgb*2.-1.);let n=normalize(T*nm.x+B*nm.y+N*nm.z);
- let albedo=pow(carpetMap(0,uv,lod).rgb,vec3<f32>(2.2));var color=albedo*.045*packed.a;
+ let albedo=pow(carpetMap(0,uv,lod).rgb,vec3<f32>(2.2));phoneAlbedo=albedo;var color=albedo*.045*packed.a;
  let lamps=array<vec3<f32>,8>(vec3<f32>(-23,15,-38),vec3<f32>(23,15,-38),vec3<f32>(-23,15,-16),vec3<f32>(23,15,-16),vec3<f32>(-23,15,6),vec3<f32>(23,15,6),vec3<f32>(-23,15,18),vec3<f32>(23,15,18));
  for(var j=0;j<8;j++){
   let delta=lamps[j]-p;let L=normalize(delta);let H=normalize(L+V);
@@ -221,7 +286,7 @@ fn carpetSurface(d:vec4<f32>,f:f32)->vec4<f32>{
  let lamps=array<vec3<f32>,4>(vec3<f32>(-16,16,27),vec3<f32>(16,16,27),vec3<f32>(-16,16,42),vec3<f32>(16,16,42));
  for(var j=0;j<4;j++){let delta=lamps[j]-p;level+=work*0.6/(1.+dot(delta,delta)/140.);}
  let c=carpetSurfaceBase(vec4<f32>(d.xyz,floor(d.w)),f);
- return vec4<f32>(c.rgb*pow(level,1./2.2),c.a);
+ return lampMaterial(c,level);
 }
 // END RED CARPET
 // BEGIN GENERATED CLOUDS
@@ -626,11 +691,12 @@ fn objectSurface(data:vec4<f32>,footprint:f32)->vec4<f32>{
  let packed=u32(round(fract(data.w)*32768.0));
  var tint=vec3<f32>(1.0);
  if packed!=0u {tint=vec3<f32>(f32((packed>>10u)&31u),f32((packed>>5u)&31u),f32(packed&31u))/31.0;}
- return vec4<f32>(c.rgb*tint*max(data.z,0.0),1.0);
+ return vec4<f32>(c.rgb*tint*(vec3<f32>(max(data.z,0.0))+phoneEnergy),1.0);
 }
 // END OBJECT SURFACES
 
 @fragment fn fs_main(i:VertexOutput)->@location(0) vec4<f32>{
+ lampSurface(i.lampClip);
  let footprint=max(length(dpdx(i.data.xy)),length(dpdy(i.data.xy)));
  let aspect=abs(dpdy(i.screen.y))/max(abs(dpdx(i.screen.x)),0.000001);
 
@@ -638,6 +704,11 @@ fn objectSurface(data:vec4<f32>,footprint:f32)->vec4<f32>{
  let cell=i.data.xy*24.0;let width=max(fwidth(cell),vec2<f32>(0.00001));
  let rockFootprint=max(length(dpdx(i.soilUV)),length(dpdy(i.soilUV)));
  let soilFade=1.0-smoothstep(0.008,0.035,max(length(dpdx(i.soilUV)),length(dpdy(i.soilUV))));
+ // Audio ribbons arrive in the translucent, depth-tested overlay. Fade
+ // each fragment near the listener so a long ray cannot cover the view.
+ if i.material == -2047.0 {
+   return vec4<f32>(i.data.rgb,0.85*smoothstep(0.24,1.35,i.viewDistance));
+ }
  // Incense smoke: soft radial coverage, blended back-to-front with scene depth.
  if i.material==121. {
   let radius=dot(i.data.xy,i.data.xy);
@@ -646,20 +717,23 @@ fn objectSurface(data:vec4<f32>,footprint:f32)->vec4<f32>{
   return vec4<f32>(0.63,0.66,0.67,coverage);
  }
  if i.material>=300. && i.material<324.{return objectSurface(vec4<f32>(i.data.xyz,i.material),footprint);}
- if i.material<=-4096.{return vec4<f32>(rockDiffuse(i.data.rgb,i.soilUV,i32(-i.material-4096.),rockFootprint),1.);}
- if ((i.material>=112. && i.material<117. && floor(i.material)!=114.)){return exteriorSurface(i.data,max(length(dpdx(i.data.xyz)),length(dpdy(i.data.xyz))));}
- if i.material>=117. && i.material<121.{return carpetSurface(i.data,max(length(dpdx(i.data.xyz)),length(dpdy(i.data.xyz))));}
- if i.material>=106.0 && i.material<112.0{return tableSurface(i.data,footprint);}
+ if i.material<=-4096.{return vec4<f32>(rockDiffuse(lampBaked(i.data.rgb),i.soilUV,i32(-i.material-4096.),rockFootprint),1.);}
+ // XYZ varies across the face. W packs the material ID and the lighting state.
+ // Interpolating 113 can give 112.99999, swapping the wall side and work lights.
+ let theatreData=vec4<f32>(i.data.xyz,i.material);
+ if ((i.material>=112. && i.material<117. && floor(i.material)!=114.)){return exteriorSurface(theatreData,max(length(dpdx(i.data.xyz)),length(dpdy(i.data.xyz))));}
+ if i.material>=117. && i.material<121.{return carpetSurface(theatreData,max(length(dpdx(i.data.xyz)),length(dpdy(i.data.xyz))));}
+ if i.material>=106.0 && i.material<112.0{return tableSurface(theatreData,footprint);}
  if i.material==105.0 {
   let xy=vec2<u32>(clamp(i.data.xy*vec2<f32>(512.,288.),vec2<f32>(0.),vec2<f32>(511.,287.)));
   let n=arrayLength(&playerTexture.pixels)-81920u-8388620u-147456u+xy.y*512u+xy.x;
   return vec4<f32>(unpack4x8unorm(playerTexture.pixels[n]).rgb,1.);
  }
- if i.material>=100.0 && (i.material<=104.0 || i.material==114.0){return theatreSample(i.data);}
- if i.material>=4096.0{let detail=1.0-smoothstep(192.0,320.0,1.0/i.position.w);if detail<=0.0{return vec4<f32>(i.data.rgb,1.0);}return vec4<f32>(mix(i.data.rgb,soilDiffuse(i.data.rgb,i.soilUV,soilFade,rockFootprint),detail),1.0);}
+ if i.material>=100.0 && (i.material<=104.0 || i.material==114.0){return theatreSample(theatreData);}
+ if i.material>=4096.0{let detail=1.0-smoothstep(192.0,320.0,1.0/i.position.w);if detail<=0.0{return vec4<f32>(lampBaked(i.data.rgb),1.0);}return vec4<f32>(mix(lampBaked(i.data.rgb),soilDiffuse(lampBaked(i.data.rgb),i.soilUV,soilFade,rockFootprint),detail),1.0);}
  if i.material<=-9.5{return cloudComposite(i.data.xyz,expanseSky(i.data.xyz,i.material));}
  if i.material<=-3.5{let e=colorEmotion(i.data,i.material,i.screen,aspect);if e.a<=0.001{discard;}return e;}
  if i.material < -1.5 && i.material > -2.5 {let t=playerSample(i.data.xy);if t.a<=0.002{discard;}return vec4<f32>(t.rgb*i.data.z,t.a);}
  if i.material < -0.5 {let line=clamp((vec2<f32>(0.03)-fract(cell))/width+vec2<f32>(0.5),vec2<f32>(0.0),vec2<f32>(1.0));let coverage=max(line.x,line.y)*(1.0-smoothstep(0.35,1.0,max(width.x,width.y)));let base=select(vec3<f32>(0.27,0.40,0.22),vec3<f32>(0.45,0.29,0.13),i.material < -2.5);return vec4<f32>(base*i.data.z*(1.0-coverage),1.0);}
- return vec4<f32>(i.data.rgb,1.0);
+ return vec4<f32>(lampBaked(i.data.rgb),1.0);
 }

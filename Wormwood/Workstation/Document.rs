@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 const MAX_SECONDS: f64 = 86_400.;
-const MAX_NOTES: usize = 8192;
+const MAX_NOTES: usize = super::limits::DOCUMENT_NOTES;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Note {
+    #[serde(default)]
+    pub muted: bool,
     pub bend: f64,
     pub id: String,
     pub quarter: f64,
@@ -33,6 +35,9 @@ pub(super) enum Content {
         numerator: u64,
         denominator: u64,
         notes: Vec<Note>,
+        /// MIDI CC1 wheel positions on this clip's own quarter clock.
+        #[serde(default, skip_serializing_if="Vec::is_empty")]
+        modulation: Vec<(f64,u8)>,
     },
     Cc {
         duration: f64,
@@ -42,6 +47,8 @@ pub(super) enum Content {
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Clip {
+    #[serde(default)]
+    pub style: super::clip_editing::Style,
     #[serde(default, skip_serializing_if="Option::is_none")]
     pub mida_source: Option<String>,
     #[serde(default,skip_serializing_if="Option::is_none")]
@@ -67,13 +74,13 @@ impl Clip {
             Content::Cc { duration, .. } | Content::Cc3d { duration, .. } => *duration,
         }
     }
-    fn note_count(&self) -> usize {
+    pub(super) fn note_count(&self) -> usize {
         match &self.content {
             Content::Midi { notes, .. } => notes.len(),
             _ => 0,
         }
     }
-    fn point_count(&self) -> usize {
+    pub(super) fn point_count(&self) -> usize {
         match &self.content {
             Content::Cc { points, .. } => points.len(),
             Content::Cc3d { generator, .. } => generator.point_count(),
@@ -83,7 +90,7 @@ impl Clip {
     pub(super) fn snapshot(&self) -> Value {
         let mut value = json!({"id":self.id,"track":self.track,"start_seconds":self.start,
             "duration_seconds":self.duration(),"gain":self.gain,"output":self.output,"lane":if self.lane.fract()==0.{json!(self.lane as u64)}else{json!(self.lane)},"trackless":self.track.is_empty()});
-        value["clip_window"]=json!(self.window);value["loop_range"]=json!(self.loop_range);
+        value["clip_style"]=json!(self.style);value["clip_window"]=json!(self.window);value["loop_range"]=json!(self.loop_range);
         if let Some(source)=&self.mida_source {value["mida_source"]=json!(source);}
         match &self.content {
             Content::Meter{frames,rate,numerator,denominator}=>{
@@ -120,8 +127,9 @@ impl Clip {
                 quarters,
                 numerator,
                 denominator,
-                notes,
+                notes, modulation,
             } => {
+                if !modulation.is_empty() { value["modulation"] = json!(modulation); }
                 value["kind"] = json!("midi");
                 value["edo"] = json!(edo);value["scale"] = json!(scale);value["root"] = json!(root);
                 value["bpm"] = json!(bpm);
@@ -132,7 +140,7 @@ impl Clip {
                         .iter()
                         .map(|n| super::note_bend::write(json!({"id":n.id,
                     "quarter":n.quarter,"length_quarters":n.length,"pitch":n.pitch,
-                    "velocity":n.velocity,"tuning_cents":n.tuning_cents,"bend_semitones":n.bend,"time_seconds":self.start+n.quarter*60./bpm,
+                    "velocity":n.velocity,"muted":n.muted,"tuning_cents":n.tuning_cents,"bend_semitones":n.bend,"time_seconds":self.start+n.quarter*60./bpm,
                     "duration_seconds":n.length*60./bpm}),n.bend))
                         .collect::<Vec<_>>()
                 );
@@ -211,6 +219,7 @@ pub(crate) struct State {
     pub(super) delay_signature: std::cell::RefCell<String>,
     pub(crate) plugins: crate::base_system::layer_one::plugin_connection_system::Connection,
     pub(super) revision: u64,
+    pub(super) markers:Vec<f64>,
     pub(super) timeline_zero_seconds:f64,
     pub(super) musical_time:super::musical_time::Timing,
     pub(super) undo: Box<super::undo::Journal>,
@@ -223,6 +232,8 @@ pub(crate) struct State {
     pub(super) clip_order: Vec<String>,
     pub(super) sources: BTreeMap<String, playback::Source>,
     pub(super) warp: super::warp_treatment::Engine,
+    #[cfg(test)]
+    pub(super) test_spectral_edits: bool,
     pub(super) clip_treatments: BTreeMap<String, super::clip_treatment::Treatment>,
     pub(super) transient_cache:std::cell::RefCell<super::source_transients::Cache>,
     pub(super) recording: super::recording::State,
@@ -341,7 +352,7 @@ fn parse_clip(input: &Value) -> Result<Clip, String> {
             };
             let source = input["notes"]
                 .as_array()
-                .filter(|n| n.len() <= 2048)
+                .filter(|n| n.len() <= super::limits::CLIP_NOTES)
                 .ok_or("notes must be an array of at most 2048 notes")?;
             let mut ids = BTreeSet::new();
             let mut notes = Vec::with_capacity(source.len());
@@ -362,6 +373,10 @@ fn parse_clip(input: &Value) -> Result<Clip, String> {
                 let velocity = number(n, "velocity", 0., 1.)?;
                 let tuning_cents=super::piano_tuning::cents(&n["tuning_cents"],pitch)?;
                 notes.push(Note {
+                    muted: match n.get("muted") {
+                        None => false,
+                        Some(value) => value.as_bool().ok_or("MIDI note mute must be boolean")?,
+                    },
                     bend: super::note_bend::read(&n["bend_semitones"])?,
                     tuning_cents,
                     id,
@@ -372,7 +387,24 @@ fn parse_clip(input: &Value) -> Result<Clip, String> {
                 });
             }
             notes.sort_by(|a, b| a.quarter.total_cmp(&b.quarter).then(a.id.cmp(&b.id)));
-            Content::Midi { edo, scale, root,
+            let modulation: Vec<(f64,u8)> = if input["modulation"].is_null() {
+                Vec::new()
+            } else {
+                let points = input["modulation"].as_array().filter(|p| p.len()<=65536)
+                    .ok_or("invalid MIDI modulation point count")?;
+                let mut values = Vec::with_capacity(points.len());
+                let mut last = 0.;
+                for p in points {
+                    let (quarter,value): (f64,u8) = serde_json::from_value(p.clone()).map_err(|_| "invalid MIDI modulation point")?;
+                    if !quarter.is_finite() || quarter < last || quarter > quarters || value > 127 {
+                        return Err("MIDI modulation must be ordered and inside the clip, CC1 0..127".into());
+                    }
+                    values.push((quarter,value));
+                    last=quarter;
+                }
+                values
+            };
+            Content::Midi { edo, scale, root, modulation,
                 bpm,
                 quarters,
                 numerator,
@@ -387,7 +419,7 @@ fn parse_clip(input: &Value) -> Result<Clip, String> {
         let b=v[1].as_f64().filter(|v|v.is_finite()&&*v>a&&*v<=MAX_SECONDS).ok_or("invalid loop end")?;
         if !matches!(content,Content::Audio{..}|Content::Midi{..}) {return Err("loop range requires audio or MIDI".into());} Ok([a,b])
     }).transpose()?;
-    let clip = Clip { window:input.get("clip_window").filter(|v|!v.is_null()).map(|v|serde_json::from_value(v.clone()).map_err(|_|"invalid clip window")).transpose()?, mida_source:input["mida_source"].as_str().map(str::to_owned), loop_range,
+    let clip = Clip { window:input.get("clip_window").filter(|v|!v.is_null()).map(|v|serde_json::from_value(v.clone()).map_err(|_|"invalid clip window")).transpose()?, style:Default::default(), mida_source:input["mida_source"].as_str().map(str::to_owned), loop_range,
         output: input["output"].as_str().unwrap_or("OFF").into(),
         lane: input.get("lane").map(|_|number(input,"lane",0.,511.)).transpose()?.unwrap_or(0.),
         gain: input.get("gain").map(|_|number(input,"gain",0.,16.)).transpose()?.unwrap_or(1.),
@@ -442,6 +474,7 @@ impl State {
     pub(super) fn freeze_for_export(&self) -> Box<Self> {
         Box::new(Self {
             revision: self.revision,
+            markers:self.markers.clone(),
             timeline_zero_seconds:self.timeline_zero_seconds,
             musical_time:self.musical_time.clone(),
             drum_rack:self.drum_rack.frozen(),
@@ -453,6 +486,8 @@ impl State {
             clip_order: self.clip_order.clone(),
             audio_playlists:self.audio_playlists.clone(),
             sources: self.sources.clone(),
+            #[cfg(test)]
+            test_spectral_edits: self.test_spectral_edits,
             clip_treatments: self.clip_treatments.clone(),
             warp:self.warp.frozen(),
             ..Self::default()
@@ -499,7 +534,7 @@ impl State {
         }value
     }
     fn snapshot_document(&self)->Value {
-        json!({"schema_version":1,"revision":self.revision,"time_basis":"seconds","timeline_zero_seconds":self.timeline_zero_seconds,"musical_time":self.musical_time.snapshot(),
+        json!({"schema_version":1,"revision":self.revision,"time_basis":"seconds","markers":self.markers,"timeline_zero_seconds":self.timeline_zero_seconds,"musical_time":self.musical_time.snapshot(),
             "tracks":self.track_order.iter().map(|id|self.track_snapshot(id)).collect::<Vec<_>>(),
             "clips":self.clip_order.iter().map(|id|self.clip_snapshot(id)).collect::<Vec<_>>(),
             "drum_rack":self.drum_rack.snapshot(&self.sources),"take_lists":self.audio_playlists.take_lists(),"audio_playlists":self.audio_playlists.snapshot(self),
@@ -509,7 +544,7 @@ impl State {
             "bus_order":["L","S","FF","R"],"export_tap":"pre_stereo_master","rhythm_source":"master_bus"})
     }
     fn snapshot(&self) -> Value {
-        json!({"schema_version":1,"revision":self.revision,"time_basis":"seconds","timeline_zero_seconds":self.timeline_zero_seconds,"musical_time":self.musical_time.snapshot(),
+        json!({"schema_version":1,"revision":self.revision,"time_basis":"seconds","markers":self.markers,"timeline_zero_seconds":self.timeline_zero_seconds,"musical_time":self.musical_time.snapshot(),
             "plugins":self.plugins.status(),"tracks":self.track_order.iter().map(|id|self.track_snapshot(id)).collect::<Vec<_>>(),
             "clips":self.clip_order.iter().map(|id|self.clip_snapshot(id)).collect::<Vec<_>>(),
             "drum_rack":self.drum_rack.snapshot(&self.sources),
@@ -552,7 +587,7 @@ impl State {
                 .cloned().collect::<Vec<_>>();
             if targets.is_empty() { continue; }
             let staged = (|| -> Result<Vec<Clip>, String> {
-                if self.clips.len()+self.audio_playlists.extra_count() + targets.len() > 512 {
+                if self.clips.len()+self.audio_playlists.extra_count() + targets.len() > super::limits::CLIPS {
                     return Err("clip capacity reached for the complete selected track group".into());
                 }
                 for clip in self.clips.values() {
@@ -620,7 +655,7 @@ impl State {
         let start = number(input, "start_seconds", 0., MAX_SECONDS)?;
         let path = input["path"].as_str().filter(|p| !p.is_empty() && p.len() <= 4096).ok_or("WAV path missing or too long")?;
         let rate = input["sample_rate"].as_u64().filter(|r| (8000..=192000).contains(r)).ok_or("invalid audio import sample rate")?;
-        if self.clips.len()+self.audio_playlists.extra_count() >= 512 || self.sources.len() >= 256 { return Err("audio import document capacity reached".into()); }
+        if self.clips.len()+self.audio_playlists.extra_count() >= super::limits::CLIPS || self.sources.len() >= super::limits::SOURCES { return Err("audio import document capacity reached".into()); }
         let mut source = super::drum_sample::read_timeline(std::path::Path::new(path))?;
         let policy=input["rate_policy"].as_str().unwrap_or("reject");
         if !matches!(policy,"reject"|"convert"|"project"){return Err("Unknown sample-rate import choice".into());}
@@ -633,7 +668,7 @@ impl State {
                 _=>return Err(format!("WAV is {} Hz; playback is {rate} Hz. Choose Convert and import copy or Change project rate and import copy.",source.sample_rate)),
             }
         }
-        if self.sources.values().map(|s|s.samples.len()).sum::<usize>() + source.samples.len() > super::drum_sample::MAX_TIMELINE_VALUES {
+        if self.sources.values().map(|s|s.samples.resident_len()).sum::<usize>() + source.samples.resident_len() > super::drum_sample::MAX_TIMELINE_VALUES {
             return Err("decoded source memory capacity reached".into());
         }
         let duration = (source.samples.len()/source.channels) as f64 / source.sample_rate as f64;
@@ -643,7 +678,7 @@ impl State {
             if !self.clips.contains_key(&id) && !self.audio_playlists.contains(&id) && !self.sources.contains_key(&source_id) {break (id,source_id);}
             serial+=1;
         };
-        let clip=Clip { window:None, mida_source:None, loop_range:None,output:if track.is_empty(){super::channels::default_output(self)}else{"OFF".into()},lane:input.get("lane").map(|_|number(input,"lane",0.,511.)).transpose()?.unwrap_or(0.),gain:1., fade_in:0.,fade_out:0.,id:id.clone(),track,start,content:Content::Audio{source:source_id.clone(),offset:0.,duration}};
+        let clip=Clip { window:None, style:Default::default(), mida_source:None, loop_range:None,output:if track.is_empty(){super::channels::default_output(self)}else{"OFF".into()},lane:input.get("lane").map(|_|number(input,"lane",0.,511.)).transpose()?.unwrap_or(0.),gain:1., fade_in:0.,fade_out:0.,id:id.clone(),track,start,content:Content::Audio{source:source_id.clone(),offset:0.,duration}};
         fits(&clip)?;
         if lane>0{self.audio_playlists.append_clip(&clip.track.clone(),lane,clip)?;}else{self.clip_order.push(id.clone());self.clips.insert(id.clone(),clip);}
         if policy!="reject"{self.musical_time.allow_rate_conversion=true;}
@@ -668,7 +703,9 @@ impl State {
             if last<=first{return Err("Meter ruler must span at least one sample".into());}
             request["start_seconds"]=json!(first/rate);request["duration_seconds"]=json!((last-first)/rate);
         }
-        let clip = parse_clip(&request)?;
+        let mut clip = parse_clip(&request)?;
+        // Piano roll rewrites note content. Retain independent arrangement properties.
+        if let Some(old)=self.clips.get(&clip.id){clip.style=old.style;}
         let track = self.tracks.get(&clip.track);
         let kind = match &clip.content {
             Content::Meter { .. } => "meter",
@@ -687,7 +724,7 @@ impl State {
             if self.warp.entries.get(&clip.id).is_some_and(|e|e.map.enabled){return Err("Disable warp before looping".into());}
         }
         if self.audio_playlists.contains(&clip.id){return Err("clip ID belongs to a comp lane".into());}
-        if self.clips.len()+self.audio_playlists.extra_count() >= 512 && !self.clips.contains_key(&clip.id) {
+        if self.clips.len()+self.audio_playlists.extra_count() >= super::limits::CLIPS && !self.clips.contains_key(&clip.id) {
             return Err("clip capacity reached".into());
         }
         let old_count = self.clips.get(&clip.id).map_or(0, Clip::note_count);
@@ -699,7 +736,7 @@ impl State {
         let old_points = self.clips.get(&clip.id).map_or(0, Clip::point_count);
         if self.clips.values().map(Clip::point_count).sum::<usize>() - old_points
             + clip.point_count()
-            > 8192
+            > super::limits::DOCUMENT_POINTS
         {
             return Err("document CC point capacity reached".into());
         }
@@ -949,7 +986,7 @@ fn split_audio_clip(state:&mut State,input:&Value)->Result<Value,String>{
     if state.recording.busy(&original.track){return Err("track is busy recording or awaiting commit".into());}
     let local=time-original.start;
     if local<=0. || local>=duration{return Err("Place the edit cursor inside the selected clip".into());}
-    if state.clips.len()+state.audio_playlists.extra_count()>=512{return Err("clip capacity reached".into());}
+    if state.clips.len()+state.audio_playlists.extra_count()>=super::limits::CLIPS{return Err("clip capacity reached".into());}
     if state.warp.entries.get(id).is_some_and(|e|e.map.enabled){return Err("Disable clip warp before splitting".into());}
     if local<original.fade_in || duration-local<original.fade_out{return Err("Place the split outside the fade ramps".into());}
     state.revision.checked_add(1).ok_or("document revision exhausted")?;
@@ -964,6 +1001,39 @@ fn split_audio_clip(state:&mut State,input:&Value)->Result<Value,String>{
     state.clip_order.insert(index+1,right_id.clone());
     state.clips.insert(id.to_owned(),left);state.clips.insert(right_id.clone(),right);
     let mut result=state.changed();result["selected_clip"]=json!(id);result["right_clip"]=json!(right_id);Ok(result)
+}
+
+/// Translate absolute document positions together. Source offsets, note
+/// times and automation inside a clip remain local. The caller publishes
+/// the revision only once the entire edit has succeeded.
+pub(super) fn prepend_time(state: &mut State, shift: f64) -> Result<(), String> {
+    if !shift.is_finite() || shift <= 0. || shift > MAX_SECONDS {
+        return Err("invalid timeline extension".into());
+    }
+    if state.freeze.any() || state.freeze.busy() {
+        return Err("Flatten frozen tracks before extending the timeline".into());
+    }
+    if !state.recording.can_rebase() {
+        return Err("Finish recording before extending the timeline".into());
+    }
+    if state.markers.iter().any(|t| t + shift > MAX_SECONDS)
+        || state.audio_punch().is_some_and(|p| p[1] + shift > MAX_SECONDS) {
+        return Err("Timeline extension exceeds the marker or punch range".into());
+    }
+    if state.timeline_zero_seconds+shift>MAX_SECONDS||state.clips.values().any(|c|c.start+c.duration()+shift>MAX_SECONDS){return Err("timeline rebase exceeds the document's one-day domain".into());}
+    state.revision.checked_add(1).ok_or("document revision exhausted")?;
+    let mut next=state.musical_time.clone();next.revision=next.revision.checked_add(1).ok_or("musical time revision exhausted")?;
+    let zero=state.timeline_zero_seconds+shift;next.map.zero_sample=(zero*next.map.sample_rate).round()as i64;
+    // Read old endpoints at OLD starts/origin before any mutation. The
+    // preparation validates durations at candidate starts/new origin.
+    let prepared=super::warp_timing::prepare(state,&next,zero,shift)?;
+    state.audio_playlists.rebase(shift)?;
+    for clip in state.clips.values_mut(){clip.start+=shift;}
+    super::warp_treatment::apply_clock_change(state,prepared);
+    state.timeline_zero_seconds=zero;state.musical_time=next;
+    for marker in &mut state.markers { *marker += shift; }
+    state.recording.shift_punch(shift);
+    Ok(())
 }
 
 pub(crate) fn dispatch(state: &mut State, hook: &str, input: &Value) -> Result<Value, String> {
@@ -991,7 +1061,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
     }
     if matches!(
         hook,
-        "ImportAudio"
+        "ImportAudio" | "ImportMidi"
             | "PutTrack"
             | "RemoveTrack"
             | "PutClip"
@@ -1062,7 +1132,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
             let end=((offset+range[1])*pcm.sample_rate as f64).round() as usize;
             let channels=pcm.channels;
             if first>=end || end>pcm.samples.len()/channels{return Err("reverse range exceeds decoded source".into());}
-            if state.sources.len()>=256{return Err("audio source capacity reached".into());}
+            if state.sources.len()>=super::limits::SOURCES{return Err("audio source capacity reached".into());}
             // Immutable clip-local copy; shared clips and imported files stay intact.
             // Swap complete interleaved frames so stereo channels keep their identity.
             let mut samples=pcm.samples.to_vec();
@@ -1105,9 +1175,13 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
         },
         "SplitClip" => split_audio_clip(state,input),
         "SetClipFades" => super::clip_fades::edit(state,input),
+        "ImportMidi" => super::midi_file::insert(state,input),
         "ImportAudio" => state.import_audio(input),
         "DrumRack" => {state.require_revision(input)?;super::drum_rack::command(state,input)?;if matches!(input["action"].as_str(),Some("trigger"|"stop_sample")){Ok(json!({"revision":state.revision,"drum_rack":state.drum_rack.snapshot(&state.sources)}))}else{Ok(state.changed())}},
-        "BeginRetrospectiveAudio"|"AppendRetrospectiveAudio"|"CommitRetrospectiveAudio"|"AbortRetrospectiveAudio"|"InsertRetrospectiveMidi"|"UndoRetrospective"|"RedoRetrospective"=>super::retrospective_insert::dispatch(state,hook,input),
+        "BeginRetrospectiveAudio"|"AppendRetrospectiveAudio"|"CommitRetrospectiveAudio"|"AbortRetrospectiveAudio"|"InsertRetrospectiveMidi"|"UndoRetrospective"|"RedoRetrospective"=>{
+            if !super::retrospective_runtime::ENABLED {return Err("Capture history is unavailable".into());}
+            super::retrospective_insert::dispatch(state,hook,input)
+        },
         "ExportBegin" => {
             state.require_revision(input)?;
             if state.export.active() {
@@ -1142,17 +1216,8 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
         },
         "RebaseTimeline"=>{
             let shift=number(input,"shift_seconds",f64::MIN_POSITIVE,MAX_SECONDS)?;
-            if state.timeline_zero_seconds+shift>MAX_SECONDS||state.clips.values().any(|c|c.start+c.duration()+shift>MAX_SECONDS){return Err("timeline rebase exceeds the document's one-day domain".into());}
-            state.revision.checked_add(1).ok_or("document revision exhausted")?;
-            let mut next=state.musical_time.clone();next.revision=next.revision.checked_add(1).ok_or("musical time revision exhausted")?;
-            let zero=state.timeline_zero_seconds+shift;next.map.zero_sample=(zero*next.map.sample_rate).round()as i64;
-            // Read old endpoints at OLD starts/origin before any mutation. The
-            // preparation validates durations at candidate starts/new origin.
-            let prepared=super::warp_timing::prepare(state,&next,zero,shift)?;
-            state.audio_playlists.rebase(shift)?;
-            for clip in state.clips.values_mut(){clip.start+=shift;}
-            super::warp_treatment::apply_clock_change(state,prepared);
-            state.timeline_zero_seconds=zero;state.musical_time=next;
+            prepend_time(state,shift)?;
+            let zero=state.timeline_zero_seconds;
             let mut result=state.changed();result["shift_seconds"]=json!(shift);result["timeline_zero_seconds"]=json!(zero);Ok(result)
         },
         "SetClipWarp"|"SetWarpMap"=>{super::warp_timing::edit(state,hook,input)?;Ok(state.changed())},
@@ -1194,6 +1259,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
             let color=input.get("color").map(super::track_color::parse).transpose()?;
             if state.buses.contains(&id)||(!state.tracks.contains_key(&id)&&state.plugins.has_track(&id,false)){return Err("identity already belongs to a bus".into());}
             let varispeed = input["kind"]=="varispeed";
+            if varispeed && !super::varispeed::ENABLED {return Err("Varispeed is disabled".into());}
             let normalized_kind=if varispeed {json!("cc")}else if input["kind"]=="mida" {json!("midi")}else{input["kind"].clone()};
             let kind = normalized_kind
                 .as_str()
@@ -1254,6 +1320,9 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
                 if input.as_object().is_some_and(|fields|fields.keys().any(|key|!matches!(key.as_str(),"document_revision"|"id"|"cc_action"|"cc_parameter_slot"|"cc_lane"))) {
                     return Err("CC row actions cannot change audio routing".into());
                 }
+                if state.recording.automation.owns(&id) && !matches!(input["cc_action"].as_str(),Some("arm"|"mod")) {
+                    return Err("Stop recording before changing the automation target".into());
+                }
                 match input["cc_action"].as_str(){
                     Some("arm")=>track.io.arm_mode=if track.io.arm_mode>0{0}else{1},
                     Some("mod")=>track.cc_mod=!track.cc_mod,
@@ -1266,6 +1335,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
                     },
                     Some("target_lane_pick")=>{
                         let lane=&input["cc_lane"];
+                        if lane["kind"]=="varispeed" && !super::varispeed::ENABLED {return Err("Varispeed is disabled".into());}
                         track.cc_lane=if lane.is_null(){super::track_io::CcLane::None}else if lane["kind"]=="varispeed"{super::track_io::CcLane::Varispeed}else if lane["kind"]=="workspace"{super::track_io::CcLane::Workspace}else{
                             let id=lane["track"].as_str().ok_or("invalid automation track")?;
                             if !state.tracks.get(id).is_some_and(|t|matches!(t.kind.as_str(),"audio"|"midi")){return Err("automation track disappeared".into());}
@@ -1382,17 +1452,17 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
         "PutSource" => {
             let id = name(input, "id")?;
             let source = playback::Source::parse(input)?;
-            if state.sources.len() >= 256 && !state.sources.contains_key(&id) {
+            if state.sources.len() >= super::limits::SOURCES && !state.sources.contains_key(&id) {
                 return Err("source capacity reached".into());
             }
-            let existing = state.sources.get(&id).map_or(0, |s| s.samples.len());
+            let existing = state.sources.get(&id).map_or(0, |s| s.samples.resident_len());
             if state
                 .sources
                 .values()
-                .map(|s| s.samples.len())
+                .map(|s| s.samples.resident_len())
                 .sum::<usize>()
                 - existing
-                + source.samples.len()
+                + source.samples.resident_len()
                 > super::drum_sample::MAX_TIMELINE_VALUES
             {
                 return Err("decoded source memory capacity reached".into());
@@ -1484,7 +1554,8 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
 #[cfg(test)] mod shared_snapshot_tests {
  use super::*;
  fn edit(s:&mut State,hook:&str,mut input:Value)->Value {input["document_revision"]=json!(s.revision);dispatch(s,hook,&input).unwrap()}
- fn fixture()->State {let mut s=State::default();edit(&mut s,"PutTrack",json!({"id":"t","name":"Track","kind":"midi"}));edit(&mut s,"PutClip",json!({"id":"c","track":"t","kind":"midi","start_seconds":0.,"bpm":120.,"length_quarters":4.,"notes":[{"id":"n","quarter":0.,"length_quarters":1.,"pitch":60,"velocity":0.5}]}));s}
+ // Both documents in the cache ownership test need the same explicit lane color.
+ fn fixture()->State {let mut s=State::default();edit(&mut s,"PutTrack",json!({"id":"t","name":"Track","kind":"midi","color":65535}));edit(&mut s,"PutClip",json!({"id":"c","track":"t","kind":"midi","start_seconds":0.,"bpm":120.,"length_quarters":4.,"notes":[{"id":"n","quarter":0.,"length_quarters":1.,"pitch":60,"velocity":0.5}]}));s}
  #[test] fn public_audio_snapshots_reuse_analysis_but_keep_live_playback_metadata(){
   let mut s=State::default();
   edit(&mut s,"PutTrack",json!({"id":"a","kind":"audio","name":"Audio"}));
@@ -1655,11 +1726,25 @@ mod audio_import_tests {
   call(&mut s,"RemoveTrack",json!({"id":"m"})).unwrap();assert_eq!(s.revision,revision+1);assert!(s.tracks.is_empty());assert!(s.clips.is_empty());
   call(&mut s,"Undo",json!({})).unwrap();assert!(s.tracks.contains_key("m"));assert!(s.clips.contains_key("c"));
  }
- #[test] fn deleting_a_drum_track_remaps_surviving_pattern_instances(){
-  let mut s=State::default();for id in ["kick","snare"]{call(&mut s,"DrumRack",json!({"action":"add","track":id,"name":id})).unwrap();}
+ #[test] fn deleting_a_drum_lane_preserves_physical_positions_and_surviving_pattern_links(){
+  let mut s=State::default();
+  // A blank pad alone has no lane to delete. Load both voices first.
+  call(&mut s,"PutSource",json!({"id":"hit","sample_rate":8000,"channels":1,"samples":[0.5,0.]})).unwrap();
+  for id in ["kick","snare"]{call(&mut s,"DrumRack",json!({"action":"add","track":id,"name":id,"source":"hit"})).unwrap();}
   call(&mut s,"DrumRack",json!({"action":"steps","channel":1,"steps":1})).unwrap();
   call(&mut s,"DrumRack",json!({"action":"place","channel":1,"id":"pattern","start_seconds":0.})).unwrap();
-  call(&mut s,"RemoveTrack",json!({"id":"kick"})).unwrap();assert_eq!(s.drum_rack.channels[0].track,"snare");assert_eq!(s.drum_rack.instances["pattern"],0);
+  call(&mut s,"RemoveTrack",json!({"id":"kick"})).unwrap();
+  // Deletion disconnects its pad. Moving the snare to the kick's physical
+  // position would change the performance layout and break pad triggering.
+  assert!(s.drum_rack.channels[0].source.is_none());
+  assert!(!s.tracks.contains_key("kick"));
+  assert_eq!(s.drum_rack.channels[1].track,"snare");
+  assert_eq!(s.drum_rack.instances["pattern"],1);
+  assert_eq!(s.clips["pattern"].track,"snare");
+  call(&mut s,"Undo",json!({})).unwrap();
+  assert!(s.tracks.contains_key("kick"));
+  assert_eq!(s.drum_rack.channels[0].source.as_deref(),Some("hit"));
+  assert_eq!(s.drum_rack.instances["pattern"],1);
  }
 }
 #[cfg(test)] mod edge_trim_tests {
@@ -1698,7 +1783,7 @@ mod audio_import_tests {
  }
  #[test]fn new_track_colors_cover_supported_kinds_and_preserve_explicit_color(){
   let mut s=State::default();
-  for kind in ["audio","midi","mida","cc","cc3d","varispeed"]{
+  for kind in ["audio","midi","mida","cc","cc3d"]{
    call(&mut s,"PutTrack",json!({"id":kind,"name":kind,"kind":kind})).unwrap();
    assert!(super::super::track_color::NEW_TRACK_COLORS.contains(&s.tracks[kind].color));
   }

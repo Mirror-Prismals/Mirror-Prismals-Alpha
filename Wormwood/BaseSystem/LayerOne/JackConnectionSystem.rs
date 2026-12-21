@@ -18,7 +18,7 @@ fn candidates() -> Vec<PathBuf> {
     if let Some(path) = std::env::var_os("WORMWOOD_JACK_LIBRARY") {
         return vec![path.into()];
     }
-    if cfg!(target_os = "macos") {
+    if crate::platform_profile::CURRENT.devices() == crate::platform_profile::DeviceService::CoreAudio {
         [
             "/opt/homebrew/lib/libjack.dylib",
             "/usr/local/lib/libjack.dylib",
@@ -27,7 +27,7 @@ fn candidates() -> Vec<PathBuf> {
         .into_iter()
         .map(PathBuf::from)
         .collect()
-    } else if cfg!(target_os = "windows") {
+    } else if crate::platform_profile::CURRENT.devices().port_audio() {
         [
             r"C:\Windows\libjack64.dll",
             r"C:\Windows\System32\libjack64.dll",
@@ -89,6 +89,10 @@ pub(crate) fn check_connection() -> Result<Value, String> {
             } else {
                 json!(CStr::from_ptr(version).to_string_lossy())
             };
+            if crate::platform_profile::CURRENT.devices().port_audio() && std::env::var_os("WORMWOOD_JACK_OUTPUT").is_some() && std::env::var_os("WORMWOOD_JACK_SERVER").is_none(){
+                result["status"]=json!("managed_server_probe_deferred");
+                return Ok(result);
+            }
             let mut status: c_uint = 0;
             // No optional arguments: NO_START_SERVER does not require any.
             let client = open(c"WormwoodDiagnostic".as_ptr(), NO_START_SERVER, &mut status);
@@ -127,6 +131,7 @@ pub(crate) fn check_connection() -> Result<Value, String> {
 
 #[path = "JackAudio.rs"]
 mod audio;
+pub(crate) use audio::title::command as title_command;
 #[path = "MacAudioRoute.rs"]
 mod route;
 #[derive(Default)]
@@ -167,7 +172,13 @@ pub(crate) fn dispatch(
             let cue = host
                 .active_audicle
                 .ok_or("audio preparation requires Audicle attribution")?;
-            let session = audio::Session::prepare(host.output_root(), id, cue)?;
+            let retained = if input["source"]=="embedded_chuck" {
+                audio::title::take_session(id,cue)
+            } else {None};
+            let session = match retained {
+                Some(session)=>session,
+                None=>audio::Session::prepare(host.output_root(),id,cue)?,
+            };
             let info = session.info();
             host.audio.session = Some(session);
             host.emit(json!({"event":"audio_prepared","entity":id,"configuration":info}))?;

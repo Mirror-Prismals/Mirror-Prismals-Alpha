@@ -79,18 +79,16 @@ impl Rack {
             let Some(channel)=channels.get(*index) else{return false};
             let page=pages.get(id).copied().unwrap_or(0);
             let Some(steps)=channel.patterns.get(page).copied() else{return false};
-            let valid=|clip:&Clip|clip.track==channel.track&&matches!(clip.content,Content::Midi{..});
+            // The notes are a playback cache, never an input to the bank.
+            // An independently edited clip becomes ordinary piano-roll MIDI.
+            // Trims keep all source notes intact and move only the playback
+            // window. A later step edit must not rewrite that private clip.
+            let valid=|clip:&Clip|clip.track==channel.track && clip.window.is_none() &&
+                matches_pattern(&clip.content,steps,channel.bpm,&channel.pitches);
             clips.get(id).is_some_and(valid)
                 || frozen.get(&channel.track).is_some_and(|entry|entry.originals.iter().any(|clip|clip.id==*id&&valid(clip)))
         });
         self.instance_pages.retain(|id,_|self.instances.contains_key(id));
-        for (id,index) in &self.instances {
-            if let Some(Clip{content:Content::Midi{notes,..},..})=clips.get(id){
-                let c=&mut self.channels[*index];let page=self.instance_pages.get(id).copied().unwrap_or(0);
-                let mask=(0..16).filter(|i|notes.iter().any(|n|(n.quarter-*i as f64/4.).abs()<1e-8&&n.pitch==c.pitches[*i]&&n.velocity>0.)).fold(0u16,|m,i|m|(1<<i));
-                c.patterns[page]=mask;if page==self.page{c.steps=mask;}
-            }
-        }
     }
     pub fn remove_track(&mut self,id:&str,removed:&std::collections::BTreeSet<String>){
         self.instances.retain(|key,index|!removed.contains(key)&&self.channels.get(*index).is_some_and(|c|c.track!=id));
@@ -130,31 +128,33 @@ fn number(v: &Value, k: &str, lo: f64, hi: f64) -> Result<f64, String> {
         .filter(|x| x.is_finite() && *x >= lo && *x <= hi)
         .ok_or_else(|| format!("invalid {k}"))
 }
-fn pattern(steps: u16, bpm: f64) -> Content {
-    Content::Midi { edo:12,scale:0,root:0,
+fn pattern(steps: u16, bpm: f64, pitches:&[u8;16]) -> Content {
+    Content::Midi { modulation:vec![], edo:12,scale:0,root:0,
         bpm,
         quarters: 4.,
         numerator: 4,
         denominator: 4,
         notes: (0..16)
             .filter(|i| steps & (1 << i) != 0)
-            .map(|i| Note { bend:0.,tuning_cents:0.,
+            .map(|i| Note { muted:false, bend:0.,tuning_cents:0.,
                 id: format!("step-{i}"),
                 quarter: i as f64 / 4.,
                 length: 0.125,
-                pitch: 48,
+                pitch: pitches[i],
                 velocity: 1.,
             })
             .collect(),
     }
 }
-fn matches_pattern(content:&Content,steps:u16,bpm:f64)->bool {
-    let Content::Midi{edo,scale,root,bpm:actual_bpm,quarters,numerator,denominator,notes}=content else{return false};
-    *edo==12&&*scale==0&&*root==0&&*actual_bpm==bpm&&*quarters==4.&&*numerator==4&&*denominator==4
-        && notes.len()==steps.count_ones()as usize
-        && notes.iter().zip((0..16).filter(|step|steps&(1<<step)!=0)).all(|(note,step)|
-            note.id==format!("step-{step}")&&note.quarter==step as f64/4.&&note.length==0.125
-            &&note.pitch==48&&note.velocity==1.&&note.bend==0.&&note.tuning_cents==0.)
+fn matches_pattern(content:&Content,steps:u16,bpm:f64,pitches:&[u8;16])->bool {
+    let Content::Midi{edo,scale,root,bpm:actual,quarters,numerator,denominator,notes,modulation}=content else{return false};
+    // Older projects used either eighth- or quarter-beat gates and could
+    // append steps out of order. Preserve those links without adopting free notes.
+    modulation.is_empty() && *edo==12 && *scale==0 && *root==0 && *actual==bpm && *quarters==4. &&
+        *numerator==4 && *denominator==4 && notes.len()==steps.count_ones() as usize &&
+        (0..16).filter(|i|steps&(1<<i)!=0).all(|i|notes.iter().any(|n|
+            !n.muted && n.quarter==i as f64/4. && n.pitch==pitches[i] && n.id==format!("step-{i}") &&
+            (n.length==0.125||n.length==0.25) && n.velocity==1. && n.bend==0. && n.tuning_cents==0.))
 }
 fn capacity(s: &State, channel: usize, page: usize, steps: u16, extra: bool) -> Result<(), String> {
     let mut count = 0;
@@ -169,7 +169,7 @@ fn capacity(s: &State, channel: usize, page: usize, steps: u16, extra: bool) -> 
     if extra {
         count += steps.count_ones() as usize;
     }
-    if count > 8192 {
+    if count > super::limits::DOCUMENT_NOTES {
         return Err("document note capacity reached".into());
     }
     Ok(())
@@ -235,11 +235,12 @@ pub(super) fn command(s: &mut State, v: &Value) -> Result<(), String> {
                 }
             }
             s.drum_rack.bpm = bpm;
+            for channel in &mut s.drum_rack.channels {channel.bpm=bpm;}
             s.drum_rack.origin.set(None);
             for (id, ch) in &s.drum_rack.instances {
                 if let Some(clip) = s.clips.get_mut(id) {
                     let page=s.drum_rack.instance_pages.get(id).copied().unwrap_or(0);
-                    clip.content = pattern(s.drum_rack.channels[*ch].patterns[page], bpm);
+                    clip.content = pattern(s.drum_rack.channels[*ch].patterns[page], bpm, &s.drum_rack.channels[*ch].pitches);
                 }
             }
         }
@@ -266,12 +267,6 @@ pub(super) fn command(s: &mut State, v: &Value) -> Result<(), String> {
                 "pitch"=>{
                     let step=v["step"].as_u64().filter(|i|*i<16).ok_or("invalid step")? as usize;
                     let pitch=v["pitch"].as_u64().filter(|i|*i<128).ok_or("invalid pitch")? as u8;
-                    let old=c.pitches[step];
-                    for(id,ch)in &s.drum_rack.instances{if *ch==index{if let Some(Clip{content:Content::Midi{notes,..},..})=s.clips.get_mut(id){
-                        let quarter=step as f64/4.;let enabled=notes.iter().any(|n|(n.quarter-quarter).abs()<1e-8&&n.pitch==old);
-                        notes.retain(|n|!((n.quarter-quarter).abs()<1e-8&&(n.pitch==old||n.pitch==pitch)));
-                        if enabled{notes.push(Note{id:format!("step-{step}"),quarter,length:0.25,pitch,velocity:1.,bend:0.,tuning_cents:0.});}
-                    }}}
                     c.pitches[step]=pitch;
                 }
                 "sample_range" => {
@@ -334,10 +329,10 @@ pub(super) fn command(s: &mut State, v: &Value) -> Result<(), String> {
                         .sources
                         .iter()
                         .filter(|(key, _)| **key != id)
-                        .map(|(_, source)| source.samples.len())
+                        .map(|(_, source)| source.samples.resident_len())
                         .sum::<usize>()
-                        + source.samples.len();
-                    if (!s.sources.contains_key(&id) && s.sources.len() >= 256) || total > super::drum_sample::MAX_TIMELINE_VALUES
+                        + source.samples.resident_len();
+                    if (!s.sources.contains_key(&id) && s.sources.len() >= super::limits::SOURCES) || total > super::drum_sample::MAX_TIMELINE_VALUES
                     {
                         return Err("decoded source capacity reached".into());
                     }
@@ -355,18 +350,18 @@ pub(super) fn command(s: &mut State, v: &Value) -> Result<(), String> {
                 "place" => {
                     let id = text(v, "id")?;
                     let start = number(v, "start_seconds", 0., 86400.)?;
-                    if s.clips.contains_key(&id) || s.clips.len() >= 512 {
+                    if s.clips.contains_key(&id) || s.clips.len() >= super::limits::CLIPS {
                         return Err("pattern identity exists or clip capacity reached".into());
                     }
-                    if start + 240. / s.drum_rack.bpm > 86400. {
+                    if start + 240. / c.bpm > 86400. {
                         return Err("pattern exceeds timeline limit".into());
                     }
                     capacity(s, index, s.drum_rack.page, c.steps, true)?;
-                    let clip = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
+                    let clip = Clip { window:None, style:Default::default(), mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,
                         id: id.clone(),
                         track: c.track.clone(),
                         start,
-                        content: pattern(c.steps, s.drum_rack.bpm),
+                        content: pattern(c.steps, c.bpm, &c.pitches),
                     };
                     // Legacy explicit pattern export creates its own lane; pad setup never does.
                     if !s.tracks.contains_key(&clip.track){let t=pad_voice_track(&c);s.track_order.push(t.id.clone());s.tracks.insert(t.id.clone(),t);}
@@ -377,29 +372,20 @@ pub(super) fn command(s: &mut State, v: &Value) -> Result<(), String> {
                 }
                 _ => return Err("unknown rack action".into()),
             }
-            if action == "steps" {
+            if matches!(action,"steps"|"pitch") {
                 for (id, ch) in &s.drum_rack.instances {
-                    if *ch == index && s.drum_rack.instance_pages.get(id).copied().unwrap_or(0)==s.drum_rack.page {
-                        if let Some(clip) = s.clips.get_mut(id) {
-                            if let Content::Midi{notes,..}=&mut clip.content {
-                                for step in 0..16{let quarter=step as f64/4.;let pitch=c.pitches[step];let on=c.steps&(1<<step)!=0;
-                                    let exists=notes.iter().any(|n|(n.quarter-quarter).abs()<1e-8&&n.pitch==pitch);
-                                    if !on{notes.retain(|n|!((n.quarter-quarter).abs()<1e-8&&n.pitch==pitch));}
-                                    else if !exists{notes.push(Note{id:format!("step-{step}"),quarter,length:0.25,pitch,velocity:1.,bend:0.,tuning_cents:0.});}
-                                }
-                            }
+                    let page=s.drum_rack.instance_pages.get(id).copied().unwrap_or(0);
+                    if *ch==index && (action=="pitch" || page==s.drum_rack.page) {
+                        if let Some(clip)=s.clips.get_mut(id) {
+                            clip.content=pattern(c.patterns[page],c.bpm,&c.pitches);
                         }
                     }
                 }
             }
+            // Loading a voice creates its mixer lane only. Timeline events
+            // are created exclusively by an explicit pattern drop.
             if matches!(action,"source"|"import"|"connect") && !s.tracks.contains_key(&c.track){
-                let id=format!("{}-sequence",c.track);
-                if !s.clips.contains_key(&id){capacity(s,index,s.drum_rack.page,c.steps,true)?;}
                 let t=pad_voice_track(&c);s.track_order.push(t.id.clone());s.tracks.insert(t.id.clone(),t);
-                if !s.clips.contains_key(&id){
-                    s.clips.insert(id.clone(),Clip{window:None,mida_source:None,loop_range:None,output:String::new(),lane:0.,gain:1.,fade_in:0.,fade_out:0.,id:id.clone(),track:c.track.clone(),start:0.,content:{let mut content=pattern(c.steps,c.bpm);if let Content::Midi{notes,..}=&mut content{for note in notes{note.pitch=c.pitches[(note.quarter*4.).round()as usize];}}content}});
-                    s.clip_order.push(id.clone());s.drum_rack.instances.insert(id.clone(),index);s.drum_rack.instance_pages.insert(id,s.drum_rack.page);
-                }
             }
             if let Some(t) = s.tracks.get_mut(&c.track) {
                 if matches!(action, "source" | "import") {
@@ -703,11 +689,28 @@ mod drum_rack_tests {
         assert_eq!(sample_source(source, frames as u64 - 1, 48_000, 1., 1., false), [0.5, -0.5]);
         assert_eq!(s.drum_rack.channels[0].source.as_deref(), Some("song"));
         assert_eq!(s.drum_rack.channels[0].steps, 1);
-        // Shared Arc storage keeps this boundary check small while exercising
-        // the same per-source accounting used by ordinary document imports.
-        let song = source.clone();
-        s.sources.insert("other-song-a".into(), song.clone());
-        s.sources.insert("other-song-b".into(), song);
+        if crate::platform_runtime::pcm_file::AVAILABLE {
+            // Long songs now stream. Sharing their mapping consumes none of
+            // the separate resident sample budget, regardless of song length.
+            assert_eq!(source.samples.resident_len(),0);
+        }
+        // Fill the resident allowance exactly using shared short buffers.
+        // The next import must also be short so it is resident, not streamed.
+        let mut remaining=super::super::drum_sample::MAX_TIMELINE_VALUES-source.samples.resident_len();
+        let block=playback::Source {sample_rate:48_000, channels:2, samples:vec![0.;524_288].into()};
+        while remaining>0 {
+            let mut chunk=block.clone();
+            if remaining<chunk.samples.len(){chunk.samples=vec![0.;remaining].into();}
+            remaining-=chunk.samples.resident_len();
+            s.sources.insert(format!("resident-{remaining}"),chunk);
+        }
+        let mut file=std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(48).unwrap();
+        file.seek(SeekFrom::Start(4)).unwrap();
+        file.write_all(&40u32.to_le_bytes()).unwrap();
+        file.seek(SeekFrom::Start(40)).unwrap();
+        file.write_all(&4u32.to_le_bytes()).unwrap();
+        drop(file);
         let revision = s.revision;
         let error = edit(&mut s, json!({"action":"import","channel":0,"source":"too-much","path":path})).unwrap_err();
         assert!(error.contains("capacity"), "{error}");
@@ -783,18 +786,19 @@ mod drum_rack_tests {
         .unwrap()
     }
     #[test]
-    fn step_edits_preserve_unrelated_midi_and_follow_deletions(){
+    fn editing_midi_detaches_without_rewriting_steps(){
         let mut s=fixture();
         if let Content::Midi{notes,..}=&mut s.clips.get_mut("pattern").unwrap().content{
-            notes.push(Note{id:"free-note".into(),quarter:0.03125,length:0.1,pitch:72,velocity:1.,bend:0.,tuning_cents:0.});
+            notes.push(Note { muted:false,id:"free-note".into(),quarter:0.03125,length:0.1,pitch:72,velocity:1.,bend:0.,tuning_cents:0.});
             notes.retain(|n|n.id!="step-0");
         }
         s.drum_rack.reconcile_instances(&s.clips,&s.freeze.frozen);
-        assert_eq!(s.drum_rack.channels[0].steps,2);
+        assert_eq!(s.drum_rack.channels[0].steps,3);
         edit(&mut s,json!({"action":"steps","channel":0,"steps":6})).unwrap();
         let Content::Midi{notes,..}=&s.clips["pattern"].content else{panic!()};
         assert!(notes.iter().any(|n|n.id=="free-note"));
-        assert!(s.drum_rack.instances.contains_key("pattern"));
+        assert!(!s.drum_rack.instances.contains_key("pattern"));
+        assert_eq!(notes.len(),2);
     }
     fn live_render(s: &mut State, at: u64) -> Value {
         let revision=s.revision;
@@ -1065,6 +1069,8 @@ pub(super) fn standalone_pcm(s:&State,rate:u32,monitor:bool,capture:Option<u64>,
   assert!(s.tracks.is_empty());assert_eq!(s.drum_rack.channels[0].patterns[2],129);
   let revision=s.revision;dispatch(&mut s,"PutSource",&json!({"document_revision":revision,"id":"sample","sample_rate":8000,"channels":1,"samples":[0.5,0.25,0.,0.]})).unwrap();
   let revision=s.revision;dispatch(&mut s,"DrumRack",&json!({"document_revision":revision,"action":"source","channel":0,"source":"sample"})).unwrap();
+  assert!(s.clips.is_empty());
+  let revision=s.revision;dispatch(&mut s,"DrumRack",&json!({"document_revision":revision,"action":"place","channel":0,"id":"blank-pad-sequence","start_seconds":3.})).unwrap();
   let clip=&s.clips["blank-pad-sequence"];assert_eq!(s.drum_rack.instance_pages[&clip.id],2);
   let Content::Midi{notes,..}=&clip.content else{panic!("Expected sequence MIDI")};assert_eq!(notes.len(),2);assert_eq!(notes[0].pitch,48);assert_eq!(notes[1].pitch,60);assert_eq!(notes[1].quarter,1.75);
  }

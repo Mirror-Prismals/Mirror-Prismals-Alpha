@@ -10,6 +10,8 @@ pub(super) struct TrackIo {
     pub input_monitor_mode: u8,
     pub physical_input_index: usize,
     pub stereo_input_pair_12: bool,
+    #[serde(default)]
+    pub stereo_pair:Option<[usize;2]>,
     pub use_virtual_input: bool,
     #[serde(default)]
     pub desktop_audio: bool,
@@ -17,7 +19,7 @@ pub(super) struct TrackIo {
 impl TrackIo {
     pub fn new(kind: &str) -> Self {
         Self { arm_mode: 0, input_monitor_mode: if kind == "midi" {2} else {0},
-            physical_input_index: 0, stereo_input_pair_12: false, use_virtual_input: false, desktop_audio:false }
+            physical_input_index: 0, stereo_pair:None, stereo_input_pair_12: false, use_virtual_input: false, desktop_audio:false }
     }
     pub fn monitors_input(self) -> bool {
         self.input_monitor_mode == 2 || (self.input_monitor_mode == 1 && self.arm_mode > 0)
@@ -25,7 +27,7 @@ impl TrackIo {
     pub fn records(self) -> bool { matches!(self.arm_mode, 1 | 2) }
     pub fn snapshot(self) -> Value {
         json!({"arm_mode":self.arm_mode,"input_monitor_mode":self.input_monitor_mode,
-            "physical_input_index":self.physical_input_index,"stereo_input_pair_12":self.stereo_input_pair_12,
+            "stereo_pair":self.stereo_pair,"physical_input_index":self.physical_input_index,"stereo_input_pair_12":self.stereo_input_pair_12,
             "desktop_audio":self.desktop_audio,"use_virtual_input":self.use_virtual_input})
     }
     pub fn from_patch(input: &Value, old: Self, kind: &str) -> Result<Self,String> {
@@ -36,8 +38,8 @@ impl TrackIo {
         };
         next.arm_mode=mode("arm_mode",3,old.arm_mode)?;
         next.input_monitor_mode=mode("input_monitor_mode",2,old.input_monitor_mode)?;
-        for key in ["physical_input_index","stereo_input_pair_12","use_virtual_input","desktop_audio"] {
-            if input.get(key).is_some() && kind!="audio" {return Err("physical input selection requires an audio track".into());}
+        for key in ["stereo_pair","physical_input_index","stereo_input_pair_12","use_virtual_input","desktop_audio"] {
+            if input.get(key).is_some() && kind!="audio" {return Err("physical input selection requires an audio lane".into());}
         }
         if let Some(v)=input.get("physical_input_index") {
             next.physical_input_index=v.as_u64().filter(|n|*n<=256).ok_or("physical_input_index exceeds 256")? as usize;
@@ -45,6 +47,14 @@ impl TrackIo {
         for (key,target) in [("desktop_audio",&mut next.desktop_audio),("stereo_input_pair_12",&mut next.stereo_input_pair_12),("use_virtual_input",&mut next.use_virtual_input)] {
             if let Some(v)=input.get(key){*target=v.as_bool().ok_or_else(||format!("{key} must be boolean"))?;}
         }
+        if let Some(pair)=input.get("stereo_pair"){
+            next.stereo_pair=if pair.is_null(){None}else{
+                let [l,r]:[usize;2]=serde_json::from_value(pair.clone()).map_err(|_|"Select two input channels")?;
+                if l>=256 || r>=256 || l==r {return Err("Choose two distinct physical channels".into());}
+                Some([l,r])
+            };
+        }
+        if next.stereo_pair.is_some() && (next.desktop_audio || next.use_virtual_input || next.stereo_input_pair_12){return Err("Select only one input source".into());}
         if next.desktop_audio && (next.use_virtual_input || next.stereo_input_pair_12) {return Err("Desktop Audio is a separate stereo source".into());}
         if next.stereo_input_pair_12 && (next.use_virtual_input || next.physical_input_index!=0) {
             return Err("IN1+2 requires physical inputs 1/2 and cannot select VM1".into());
@@ -58,12 +68,12 @@ impl TrackIo {
         let states=desktop+1;
         let current=if self.desktop_audio {desktop} else if self.stereo_input_pair_12 {stereo} else {self.physical_input_index.min(count)};
         let next=(current+1)%states;
-        Self { physical_input_index:if next==desktop||(count>=2&&next==stereo) {0}else{next},
+        Self { stereo_pair:None,physical_input_index:if next==desktop||(count>=2&&next==stereo) {0}else{next},
             stereo_input_pair_12:count>=2&&next==stereo,
             use_virtual_input:next==count,desktop_audio:next==desktop,..self }
     }
     pub fn input_label(self, physical_count:usize) -> String {
-        if self.desktop_audio {"Desktop Audio".into()}
+        if let Some([l,r])=self.stereo_pair {format!("IN{}+{}",l+1,r+1)}else if self.desktop_audio {"Desktop Audio".into()}
         else if self.stereo_input_pair_12 && physical_count>=2 {"IN1+2".into()}
         else if !self.use_virtual_input && self.physical_input_index<physical_count {format!("IN{}",self.physical_input_index+1)}
         else {"VM1".into()}
@@ -103,14 +113,14 @@ impl CcLane {
     pub fn next(&self,tracks:&[Value])->Self {
         let mut lanes=vec![Self::None,Self::Workspace];
         for kind in ["audio","midi"] {for track in tracks.iter().filter(|t|t["kind"]==kind){if let Some(id)=track["id"].as_str(){lanes.push(Self::Track(id.into()));}}}
-        lanes.push(Self::Varispeed);
+        if super::varispeed::ENABLED {lanes.push(Self::Varispeed);}
         let index=lanes.iter().position(|lane|lane==self).unwrap_or(0);
         lanes[(index+1)%lanes.len()].clone()
     }
 }
 fn cc_lane_label(track:&Value,tracks:&[Value])->String {
     let lane=&track["cc_target_lane"];
-    if lane["kind"]=="varispeed" {return "VARISPEED".into();}
+    if lane["kind"]=="varispeed" {return "OFF".into();}
     if lane["kind"]=="workspace" {return "WORKSPACE".into();}
     let Some(id)=lane["track"].as_str()else{return "NONE".into();};
     for (index,dest) in tracks.iter().filter(|t|t["kind"]=="audio").enumerate(){if dest["id"]==id{return format!("AUD{}",index+1);}}
@@ -171,6 +181,9 @@ impl Ui {
         for c in &mut controls {c.rect=c.rect.map(|v|v*scale);}
         controls
     }
+    pub(crate) fn options_grid(&self)->super::keyboard_toggle::OptionsGrid {
+        super::keyboard_toggle::OptionsGrid{theatre:self.theatre.is_some(),headset:self.headset_view.is_some()}
+    }
     fn unscaled_controls(&self,tracks:&[Value],rect:[f64;4],physical_inputs:usize)->Vec<Control>{
         if self.page==1 {
             let mut controls=vec![Control{rect:[0.;4],track:String::new(),key:"learn",text:"LEARN".into(),active:false,arm:0,crosswalk:false},
@@ -183,39 +196,21 @@ impl Ui {
             if let Some(camera)=self.headset_view {controls.push(Control{rect:[0.;4],track:String::new(),key:"headset_view",text:if camera{"CAMERAS"}else{"PLAYER VIEW"}.into(),active:camera,arm:0,crosswalk:false});}
             controls.push(Control{rect:[0.;4],track:String::new(),key:"input_monitoring",text:if self.input_monitoring_visible{"INPUT ON"}else{"INPUT OFF"}.into(),active:self.input_monitoring_visible,arm:0,crosswalk:false});
             controls.push(Control{rect:[0.;4],track:String::new(),key:"follow",text:if self.follow_playhead{"FOLLOW ON"}else{"FOLLOW OFF"}.into(),active:self.follow_playhead,arm:0,crosswalk:false});
-            // Assign every page-two option from the same grid as the keyboard
-            // and lane switches; optional scene controls occupy the final row.
-            let panel = super::panel_layout::Rect { x:rect[0], y:rect[1], width:rect[2], height:rect[3] };
+            for (key,text) in [("load","LOAD"),("save","SAVE"),("origami","ORIGAMI")] {
+                let mode=self.origami_mode;
+                let display=if key=="origami"{mode.map_or(text,|m|m.caption())}else{text};
+                controls.push(Control{rect:[0.;4],track:String::new(),key,text:display.into(),active:key=="origami"&&mode.is_some_and(|m|m!=super::origami_control::Mode::Off),arm:0,crosswalk:false});
+            }
+            controls.push(Control{rect:[0.;4],track:String::new(),key:"lane_layout",text:format!("TRACK {}",["TOP","BOTTOM","FREE"][self.lane_layout.min(2)]),active:false,arm:0,crosswalk:false});
+            let panel=super::panel_layout::Rect{x:rect[0],y:rect[1],width:rect[2],height:rect[3]};
+            let grid=self.options_grid();
             controls.retain_mut(|control| {
-                let slot = match control.key {
-                    "follow" => 0, "learn" => 1, "loop" => 2, "drum_rack" => 3,
-                    "audio_rays" => 4, "input_monitoring" => 6,
-                    "noise_canceling" => 17, "panel_animations" => 18, "theatre" => 10, "headset_view" => 11, _ => unreachable!(),
-                };
-                let mut cell = super::keyboard_toggle::option_rect(panel, slot);
-                cell.y -= self.options_scroll;
-                control.rect = [cell.x, cell.y, cell.width, cell.height];
+                let Some(mut cell)=grid.cell(panel,control.key) else {return false};
+                cell.y-=self.options_scroll;
+                control.rect=[cell.x,cell.y,cell.width,cell.height];
                 super::keyboard_toggle::visible(panel,cell)
             });
             controls.sort_by(|a,b| a.rect[1].total_cmp(&b.rect[1]).then(a.rect[0].total_cmp(&b.rect[0])));
-            let mut cell=super::keyboard_toggle::option_rect(panel,20);
-            cell.y-=self.options_scroll;
-            if super::keyboard_toggle::visible(panel,cell) {
-                let footer=[cell.x,cell.y,cell.width,cell.height];
-                controls.push(Control{rect:footer,track:String::new(),key:"lane_layout",text:format!("TRACK {}",["TOP","BOTTOM","FREE"][self.lane_layout.min(2)]),active:false,arm:0,crosswalk:false});
-            }
-            // Settings moved to the global gear. Retaining the old synthetic
-            // control sends it through track I/O, where it has no track ID and
-            // terminates the workstation with "track I/O target disappeared".
-            for (key,text) in [("load","LOAD"),("save","SAVE"),("origami","ORIGAMI")] {
-                if let Some(mut cell)=super::keyboard_toggle::settings_rect(panel,text) {
-                    cell.y-=self.options_scroll;
-                    if !super::keyboard_toggle::visible(panel,cell){continue;}
-                    let mode=self.origami_mode;
-                    let display=if key=="origami"{mode.map_or(text,|m|m.caption())}else{text};
-                    controls.push(Control{rect:[cell.x,cell.y,cell.width,cell.height],track:String::new(),key,text:display.into(),active:key=="origami"&&mode.is_some_and(|m|m!=super::origami_control::Mode::Off),arm:0,crosswalk:false});
-                }
-            }
             return controls;
         }
         if self.page!=0{return Vec::new();}
@@ -341,7 +336,7 @@ impl Ui {
                 } else { match control.key {
                     "channel_output"=>patch["output"]=json!(next_destination(track,&tracks)),
                     "arm"=>patch["arm_mode"]=json!(next_arm(io(track).arm_mode)),
-                    "input"=>{for (k,v) in io(track).cycle_input(physical_inputs).snapshot().as_object().unwrap(){patch[k]=v.clone();}},
+                    "input"=>{patch["choose_input"]=json!(physical_inputs.min(256));},
                     "solo"=>patch["solo"]=json!(track["solo"]!=true),
                     "mute"=>patch["mute"]=json!(track["mute"]!=true),
                     "output_l"=>patch["output_bus_l"]=json!(next_bus(track["output_bus_l"].as_str().unwrap_or("OFF"))),
@@ -390,7 +385,7 @@ impl Ui {
 
 fn lane_choices(tracks:&[Value])->Vec<CcLane>{
     let mut result=vec![CcLane::None,CcLane::Workspace];
-    for kind in ["audio","midi"]{for t in tracks.iter().filter(|t|t["kind"]==kind){if let Some(id)=t["id"].as_str(){result.push(CcLane::Track(id.into()));}}}result.push(CcLane::Varispeed);result
+    for kind in ["audio","midi"]{for t in tracks.iter().filter(|t|t["kind"]==kind){if let Some(id)=t["id"].as_str(){result.push(CcLane::Track(id.into()));}}}if super::varispeed::ENABLED {result.push(CcLane::Varispeed);}result
 }
 fn picker_choices(track:&Value,tracks:&[Value],key:&str)->(Vec<String>,usize){
     match key {
@@ -527,15 +522,15 @@ mod tests {
         input.left=false;
         assert!(ui.update(&doc,&input,view,&motion,options,2,false,false,0.).unwrap().is_none());
         let action=ui.update(&doc,&input,view,&motion,options,2,false,false,0.).unwrap().unwrap();
-        assert_eq!(action["document_revision"],3);assert_eq!(action["id"],"a");assert_eq!(action["physical_input_index"],1);
+        assert_eq!(action["document_revision"],3);assert_eq!(action["id"],"a");assert_eq!(action["choose_input"],2);
         input.left=true;ui.update(&doc,&input,view,&motion,options,2,false,false,0.).unwrap();
         ui.page=1;input.left=false;assert!(ui.update(&doc,&input,view,&motion,options,2,false,false,0.).unwrap().is_none());
         assert!(ui.presentation()["controls"].as_array().unwrap().iter().all(|c|c["key"]!="theatre"));
     }
     #[test] fn automation_lane_order_and_original_labels(){
         let tracks=vec![json!({"id":"m","kind":"midi","name":"Keys"}),json!({"id":"a","kind":"audio"}),json!({"id":"cc","kind":"cc"})];
-        let mut lane=CcLane::None;let mut order=Vec::new();for _ in 0..5{order.push(lane.clone());lane=lane.next(&tracks);}
-        assert_eq!(order,vec![CcLane::None,CcLane::Workspace,CcLane::Track("a".into()),CcLane::Track("m".into()),CcLane::Varispeed]);
+        let mut lane=CcLane::None;let mut order=Vec::new();for _ in 0..4{order.push(lane.clone());lane=lane.next(&tracks);}assert_eq!(lane,CcLane::None);
+        assert_eq!(order,vec![CcLane::None,CcLane::Workspace,CcLane::Track("a".into()),CcLane::Track("m".into())]);
         assert_eq!(cc_lane_label(&json!({"cc_target_lane":{"track":"a"}}),&tracks),"AUD1");
         assert_eq!(cc_lane_label(&json!({"cc_target_lane":{"track":"m"}}),&tracks),"Keys");
         assert_eq!(cc_lane_label(&json!({"cc_target_lane":{"kind":"workspace"}}),&tracks),"WORKSPACE");
@@ -610,7 +605,7 @@ mod tests {
   motion.advance(1./60.);ui.update(&doc,&input,view,&motion.snapshot(),options,2,false,false,0.).unwrap();
   motion.advance(1./60.);
   let action=ui.update(&doc,&input,view,&motion.snapshot(),options,2,false,false,0.).unwrap();
-  assert_eq!(action.unwrap()["physical_input_index"],1);
+  assert_eq!(action.unwrap()["choose_input"],2);
  }
  #[test]fn blocked_input_cancels_capture_and_pending_without_rearming_held_press(){
   for pending in [false,true] {
@@ -637,7 +632,7 @@ mod tests {
   ui.update(&doc,&input,view,&motion,options,2,false,false,0.).unwrap();
   let r:[f64;4]=serde_json::from_value(test_control(&ui,"solo")["rect"].clone()).unwrap();
   input.pointer=Some([r[0]+18.,r[1]+18.]);input.left=true;
-  let arm=ui.update(&doc,&input,view,&motion,options,2,false,false,0.).unwrap().unwrap();assert_eq!(arm["physical_input_index"],1);
+  let arm=ui.update(&doc,&input,view,&motion,options,2,false,false,0.).unwrap().unwrap();assert_eq!(arm["choose_input"],2);
   doc["revision"]=json!(4);doc["tracks"][0]["physical_input_index"]=json!(1);
   ui.refresh(&doc,view,&motion,options,2,false,0.).unwrap();assert!(ui.owns_pointer());
   assert_eq!(test_control(&ui,"solo")["pressed"],true);assert_eq!(test_control(&ui,"input")["text"],"IN2");
@@ -720,6 +715,8 @@ mod audio_import_button_tests {
         assert!(!controls.iter().any(|c|c["key"]=="import_audio"||c["key"]=="import_plugins"));
         assert!(!controls.iter().any(|c|c["key"]=="lane_layout"));
         ui.page=1;
+        // The enlarged rows scroll. Bring the last row into view.
+        ui.options_scroll=180.;
         ui.refresh(&doc,view,&motion,options,0,false,0.).unwrap();
         let p=ui.presentation();let controls=p["controls"].as_array().unwrap();
         let button=controls.iter().find(|c|c["key"]=="lane_layout").unwrap();
@@ -806,17 +803,23 @@ mod page_two_layout_tests {
     use super::*;
     #[test]
     fn options_and_lane_switches_share_non_overlapping_compact_cells() {
-        for width in [180., 240., 320., 480.] {
-            let mut ui = Ui::default();
-            ui.page = 1;
-            ui.theatre = Some(true);
-            ui.headset_view = Some(false);
-            let panel = super::super::panel_layout::Rect { x:20., y:18., width, height:900. };
-            let mut rects: Vec<_> = ui.controls(&[], [panel.x,panel.y,width,panel.height], 0, 1.0)
+        for (theatre,headset) in [(false,false),(true,false),(false,true),(true,true)] {
+          for width in [120.,180.,240.,320.,480.,640.,1100.] {
+            let mut ui=Ui::default();
+            ui.page=1;
+            ui.theatre=theatre.then_some(true);
+            ui.headset_view=headset.then_some(false);
+            let panel=super::super::panel_layout::Rect{x:20.,y:18.,width,height:2200.};
+            let mut rects:Vec<_>=ui.controls(&[],[panel.x,panel.y,width,panel.height],0,1.)
                 .into_iter().map(|c|c.rect).collect();
-            for slot in [5,7,8,9,16] {
-                let r = super::super::keyboard_toggle::option_rect(panel,slot);
+            for key in ["keyboard","meters","faders","arming","fit_panels"] {
+                let r=ui.options_grid().cell(panel,key).unwrap();
                 rects.push([r.x,r.y,r.width,r.height]);
+            }
+            assert_eq!(rects.len(),17+theatre as usize+headset as usize);
+            for slot in 0..rects.len() {
+                let r=super::super::keyboard_toggle::option_rect(panel,slot);
+                assert!(rects.contains(&[r.x,r.y,r.width,r.height]),"empty slot {slot}");
             }
             for (i,a) in rects.iter().enumerate() {
                 assert!(a[0]>=panel.x && a[0]+a[2]<=panel.x+width);
@@ -825,6 +828,7 @@ mod page_two_layout_tests {
                     assert!(a[0]+a[2]<=b[0] || b[0]+b[2]<=a[0] || a[1]+a[3]<=b[1] || b[1]+b[3]<=a[1]);
                 }
             }
+          }
         }
     }
 }
@@ -868,6 +872,7 @@ mod panel_animation_option_tests {
         let view = Viewport { width:1600., height:1000., canvas_scale:1. };
         let options = Options::default();
         let doc = json!({"revision":0,"tracks":[]});
+        ui.options_scroll=120.;
         for enabled in [true, false] {
             ui.set_panel_animations(enabled);
             ui.refresh(&doc, view, &motion.snapshot(), options, 0, false, 0.).unwrap();

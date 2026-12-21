@@ -10,6 +10,13 @@ pub(crate) struct State {
     field: Option<Field>,
     configured: bool,
 }
+impl State {
+    pub(crate) fn configure_profile(&mut self,data:&Value)->Result<(),String>{
+        self.field=Field::parse(data)?;
+        self.configured=true;
+        Ok(())
+    }
+}
 fn height(normal: V, edits: &[Value]) -> f64 {
     terrain::tool_cut::height(normal, terrain::height(normal), edits, true)
 }
@@ -25,8 +32,7 @@ pub(crate) fn dispatch(
         )
         .map_err(|e| e.to_string())?;
         let data=crate::modding::patch_document(root,"Procedures/caves.json",data)?;
-        state.field = Field::parse(&data)?;
-        state.configured = true;
+        state.configure_profile(&data)?;
         return Ok(json!({"enabled":state.field.is_some()}));
     }
     if !state.configured {

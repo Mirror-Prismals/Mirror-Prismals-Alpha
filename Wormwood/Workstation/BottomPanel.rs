@@ -34,6 +34,7 @@ impl Page {
         }
     }
     pub(crate) fn from_index(index: usize) -> Self {
+        if index == 2 && !super::retrospective_runtime::ENABLED {return Self::Mixer;}
         [Self::Mixer, Self::Plugins, Self::Loopback, Self::ClipEditor, Self::DrumRack][index.min(4)]
     }
 }
@@ -475,12 +476,10 @@ impl State {
         match self.page {
             Page::DrumRack => {},
             Page::Plugins => {
-                // Match the page gems above; wheel scrolls additional groups
-                // without shrinking gems or exceeding the bounded GPU packet.
-                for index in self.plugin_nav_start..(self.plugin_nav_start + 3).min(context.plugin_track_count) {
-                    add(ControlId::SelectPluginTrack(index), &(index + 1).to_string(),
-                        Rect { x: x + (index - self.plugin_nav_start) as f64 * 48., y: y + 54., w: 43.2, h: 43.2 },
-                        context.plugin_track_index == index, true);
+                if context.plugin_track_count>0 {
+                    let w=(panel.w*0.3).clamp(96.,206.);
+                    add(ControlId::SelectPluginTrack(context.plugin_track_index), "INSERTS",
+                        Rect{x:panel.x+panel.w-w-32.,y:panel.y+8.,w,h:24.},false,true);
                 }
             }
             Page::Mixer => {
@@ -502,7 +501,9 @@ impl State {
                 let meter_y = content.y;
                 let meter_height = content.h;
                 for (i, track) in context.tracks.iter().enumerate() {
-                    let column = left + self.mixer_scroll + i as f64 * MIXER_STRIP_PITCH;
+                    // The meter casing extends beyond its five-point aperture. Keep the
+                    // first strip inside the left bevel even when the panel is wide.
+                    let column = left + 26. + self.mixer_scroll + i as f64 * MIXER_STRIP_PITCH;
                     let normalized = gain_to_fader(track.gain);
                     // Authored slider travel inside the 180 mm casing, rather
                     // than a separately inset screen-space rail.
@@ -565,7 +566,7 @@ impl State {
                         Rect{x:column+20.,y,w:40.,h:housing_height},false,true);
                 }
                 let master_start =
-                    left + self.mixer_scroll + (context.tracks.len() as f64 * MIXER_STRIP_PITCH + 30.).max(content.w - context.buses.iter().map(|b|if b["kind"]!="matrix"{120.}else{80.}).sum::<f64>());
+                    left + self.mixer_scroll + (context.tracks.len() as f64 * MIXER_STRIP_PITCH + 56.).max(content.w - context.buses.iter().map(|b|if b["kind"]!="matrix"{120.}else{80.}).sum::<f64>());
                 // Keep the existing casing-aware horizontal pitch. Cardinal
                 // gives track, master and monitor spectra identical Y bounds.
                 let master_spacing = 40.;
@@ -836,11 +837,6 @@ impl State {
             if delete_edge{self.activate(ControlId::WarpRemove,context,&mut result);}
         }
         let layout = self.layout_vertical(panel, context, rotated);
-        if self.page == Page::Plugins && input.wheel.is_finite() && input.wheel != 0. && self.gesture.is_none()
-            && input.pointer.is_some_and(|p| Rect { x: panel.x + 40., y: panel.y + 90., w: 144., h: 43.2 }.contains(p)) {
-            let last = context.plugin_track_count.saturating_sub(1) / 3 * 3;
-            self.plugin_nav_start = if input.wheel > 0. { (self.plugin_nav_start + 3).min(last) } else { self.plugin_nav_start.saturating_sub(3) };
-        }
         if self.page==Page::ClipEditor && self.editor_tab==EditorTab::Waveform
             && input.wheel.is_finite() && input.wheel!=0. && self.gesture.is_none()
             && input.pointer.is_some_and(|p|layout.view.contains(p)) {
@@ -1509,30 +1505,11 @@ mod tests {
         }
     }
     #[test]
-    fn plugin_track_gems_select_directly_and_scroll_without_overflow() {
-        let mut c = context();
-        c.plugin_track_count = 8;
-        let mut s = State { page: Page::Plugins, ..Default::default() };
-        for index in [2, 0, 1] {
-            assert!(matches!(click(&mut s, &c, ControlId::SelectPluginTrack(index)).as_slice(),
-                [Action::SelectPluginTrack(i)] if *i == index));
-        }
-        let row = s.layout(panel(), &c).controls[4].rect;
-        let input = Input { pointer: Some([row.x + 11., row.y + 11.]), wheel: 1., focused: true, ..Default::default() };
-        s.update(&input, panel(), &c);
-        let layout = s.layout(panel(), &c);
-        assert_eq!(layout.controls.len(), 7);
-        assert_eq!(layout.controls[4].id, ControlId::SelectPluginTrack(3));
-        assert!(layout.controls[4..].iter().all(|b| b.rect.w == 43.2 && b.rect.h == 43.2));
-        assert!(matches!(click(&mut s, &c, ControlId::SelectPluginTrack(5)).as_slice(), [Action::SelectPluginTrack(5)]));
-        c.plugin_track_index = 7;
-        s.sync(&c);
-        let layout = s.layout(panel(), &c);
-        assert_eq!(layout.controls.len(), 6);
-        assert!(layout.controls.iter().any(|b| b.id == ControlId::SelectPluginTrack(7) && b.active));
-        c.plugin_track_count = 0;
-        s.sync(&c);
-        assert_eq!(s.layout(panel(), &c).controls.len(), 4);
+    fn inserts_have_one_selector_even_for_large_sessions() {
+        let mut c=context();c.plugin_track_count=32;c.plugin_track_index=7;
+        let mut s=State{page:Page::Plugins,..Default::default()};
+        assert_eq!(s.layout(panel(),&c).controls.iter().filter(|c|matches!(c.id,ControlId::SelectPluginTrack(_))).count(),1);
+        assert!(matches!(click(&mut s,&c,ControlId::SelectPluginTrack(7)).as_slice(),[Action::SelectPluginTrack(7)]));
     }
     #[test]
     fn navigation_requires_press_origin_and_release_inside() {
@@ -1887,16 +1864,15 @@ mod tests {
     #[test]
     fn mixer_meter_labels_and_content_wheel_is_disabled() {
         let mut c = context();
-        c.buses=super::super::buses::Buses::default().snapshot().as_array().unwrap().clone();
+        let mut session = crate::workstation::State::default();
         let mut s = State::default();
-        assert_eq!(
-            s.layout(panel(), &c)
-                .master_meters
-                .iter()
-                .map(|m| m.0.as_str())
-                .collect::<Vec<_>>(),
-            vec!["ML", "MS", "MFF", "MR", "MX1L", "MX1R"]
-        );
+        let labels = |layout: Layout| layout.master_meters.into_iter().map(|m| m.0).collect::<Vec<_>>();
+        c.buses = session.buses.snapshot().as_array().unwrap().clone();
+        assert_eq!(labels(s.layout(panel(), &c)), ["ML", "MS", "MFF", "MR"]);
+        // A stereo pair appears only when the user adds a listening bus.
+        super::super::buses::patch_test_mix(&mut session, "listen", &[]);
+        c.buses = session.buses.snapshot().as_array().unwrap().clone();
+        assert_eq!(labels(s.layout(panel(), &c)), ["ML", "MS", "MFF", "MR", "MX1L", "MX1R"]);
         s.update(
             &Input {
                 pointer: Some([200., 600.]),

@@ -10,6 +10,41 @@ pub(crate) fn map(view:&Value,computer:[f64;3],aspect:f64)->[[f32;4];3]{
  std::array::from_fn(|i|{let basis=v(view,["right","up","forward"][i]);let scale=if i==0{f/aspect}else if i==1{f}else{1.};
  [ (dot(x,basis)*scale) as f32,(dot(y,basis)*scale) as f32,(dot(center,basis)*scale) as f32,1.]})
 }
+/// The parked DAW only paints the monitor texture. Reject a refresh only
+/// when all four corners miss the same plane. Homogeneous coordinates keep
+/// near-plane crossings and a screen covering the camera visible. A small
+/// guard band lets the monitor start updating before it enters the picture.
+pub(crate) fn monitor_in_view(view:&Value,computer:[f64;3],aspect:f64)->bool{
+    if !aspect.is_finite() || aspect<=0. || ["position","right","up","forward"].iter()
+        .any(|key|view[*key].as_array().is_none_or(|a|a.len()!=3 || a.iter().any(|v|v.as_f64().is_none()))){
+        return true;
+    }
+    let m=map(view,computer,aspect);
+    let corners=[(-1.,-1.),(-1.,1.),(1.,-1.),(1.,1.)].map(|(x,y)|{
+        m.map(|r| r[0]*x+r[1]*y+r[2])
+    });
+    if corners.iter().all(|v|v[2]< -0.01){return false;}
+    for axis in 0..2 {
+        for side in [-1.,1.]{
+            if corners.iter().all(|v|side*v[axis]>1.15*v[2]+0.01){return false;}
+        }
+    }
+    true
+}
+
+#[test]
+fn parked_monitor_skips_only_offscreen_display_updates(){
+    let view=json!({"position":[0.,0.,0.],"right":[1.,0.,0.],"up":[0.,1.,0.],"forward":[0.,0.,1.]});
+    for aspect in [0.75,1.,16./9.,2.4]{
+        assert!(monitor_in_view(&view,[0.,0.,2.],aspect));
+        assert!(monitor_in_view(&view,[0.,0.,0.08],aspect));
+        assert!(monitor_in_view(&view,[aspect*1.4,0.,2.],aspect));
+        assert!(!monitor_in_view(&view,[0.,0.,-2.],aspect));
+        assert!(!monitor_in_view(&view,[10.,0.,1.],aspect));
+        assert!(!monitor_in_view(&view,[0.,10.,1.],aspect));
+    }
+    assert!(monitor_in_view(&Value::Null,[0.,0.,-1.],1.));
+}
 /// Forward projection for a pass-through drag sprite above the physical display.
 pub(crate) fn project(m:[[f32;4];3],p:[f64;2],size:[f64;2])->Option<[f64;2]>{
  if size.iter().any(|x|!x.is_finite()||*x<=0.)||p.iter().any(|x|!x.is_finite()){return None;}

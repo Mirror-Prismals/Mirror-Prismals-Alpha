@@ -29,7 +29,12 @@ pub(super) fn run(root:&Path,output:&Path,backend:&str)->Result<(),String>{
     let lighting_check=std::env::var("WORMWOOD_CHECK_STAGE_LIGHTING").as_deref()==Ok("1");
     let object_check=std::env::var("WORMWOOD_CHECK_OBJECT_SURFACES").as_deref()==Ok("1");
     let house_check=std::env::var("WORMWOOD_CHECK_HOUSE_LIGHTING").as_deref()==Ok("1");
-    let cases=if house_check {vec![("house-full",[1.,9.,-52.],[0.,7.,24.],0.5),("all-off",[1.,9.,-52.],[0.,7.,24.],0.5),("work-only",[1.,9.,-52.],[0.,7.,24.],0.5)]}else if object_check {vec![
+    // Grazing angles expose interpolation errors on the lobby ramp (120)
+    // and the inside limestone (113). Keep both in the same frame.
+    let cases=if std::env::var("WORMWOOD_CHECK_LOBBY").as_deref()==Ok("1") { vec![
+        ("lobby-night",[0.,6.6,-58.],[-4.,1.,-75.],0.0),
+        ("lobby-day",[1.,5.8,-60.],[5.,1.,-76.],0.5),
+    ]}else if house_check {vec![("house-full",[1.,9.,-52.],[0.,7.,24.],0.5),("all-off",[1.,9.,-52.],[0.,7.,24.],0.5),("work-only",[1.,9.,-52.],[0.,7.,24.],0.5)]}else if object_check {vec![
         ("desk-legs",[4.7,6.65,-49.0],[3.7,6.45,-47.0],0.5),
         ("chair-fabric",[1.25,7.75,-50.2],[0.,7.5,-48.65],0.5),
         ("ceiling-wood",[3.,15.,-40.],[0.,17.7,-37.],0.5),
@@ -97,6 +102,7 @@ pub(super) fn run(root:&Path,output:&Path,backend:&str)->Result<(),String>{
         }
         if park_check && name=="waterpark-cave" {
             let profile:serde_json::Value=serde_json::from_slice(&std::fs::read(root.join("Procedures/caves.json")).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+ let profile=crate::modding::patch_document(root,"Procedures/caves.json",profile)?;
             if let Some(field)=crate::terrain::underground::Field::parse(&profile)? {
                 let mesh=field.mesh(add(eye,venue_origin),&[])?;
                 let vertices:Vec<[f32;7]>=mesh.iter().flatten().map(|v|[(v[0]-venue_origin[0]) as f32,(v[1]-venue_origin[1]) as f32,(v[2]-venue_origin[2]) as f32,v[3] as f32,v[4] as f32,v[5] as f32,0.]).collect();

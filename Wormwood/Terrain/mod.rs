@@ -95,11 +95,14 @@ fn raw_height(x: f64, z: f64) -> f64 {
 
 /// Metres above the reference sphere. The spawn normal has exactly zero height.
 pub(crate) fn base_height(normal: Point) -> f64 {
-    let (x, z) = coordinates(unit(normal));
-    // This reference value is immutable; avoid repeating its trigonometric
-    // landform evaluation for every terrain and acoustic sample.
-    static ORIGIN_HEIGHT: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    regions::height(normal, raw_height(x, z) - *ORIGIN_HEIGHT.get_or_init(||raw_height(0., 0.)))
+    // Only some regions use the folded ridge field. Defer its trigonometry
+    // until the regional blend actually reads the value. Ground, sky cover,
+    // collision and acoustic samples still evaluate the same height equation.
+    regions::height(normal, || {
+        let (x, z) = coordinates(unit(normal));
+        static ORIGIN_HEIGHT: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        raw_height(x, z) - *ORIGIN_HEIGHT.get_or_init(||raw_height(0., 0.))
+    })
 }
 
 pub(crate) fn height(normal:Point)->f64{if nightworld::active(normal){nightworld::height(normal)}else{drainage::height(normal,base_height(normal))}}
@@ -409,7 +412,8 @@ mod reference_height_cache_tests {
     fn cached_reference_height_matches_original_formula() {
         for n in [[0.,1.,0.],[0.001,1.,-0.002],[0.5,0.8,0.1],[-0.2,0.9,0.3]] {
             let (x,z)=super::coordinates(super::unit(n));
-            let expected=super::regions::height(n,super::raw_height(x,z)-super::raw_height(0.,0.));
+            let relief=super::raw_height(x,z)-super::raw_height(0.,0.);
+            let expected=super::regions::height(n,||relief);
             assert_eq!(super::base_height(n).to_bits(),expected.to_bits());
         }
     }

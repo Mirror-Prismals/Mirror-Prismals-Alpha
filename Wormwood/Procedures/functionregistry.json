@@ -1259,6 +1259,10 @@
           "input": "WorkstationData",
           "output": "WorkstationData"
         },
+        "ImportMidi": {
+          "input": "WorkstationData",
+          "output": "WorkstationData"
+        },
         "ImportAudio": {
           "input": "WorkstationData",
           "output": "WorkstationData"

@@ -209,7 +209,7 @@ pub(crate) fn grass_crown(
 #[cfg(test)]mod aim_field_tests {
  use super::*;
  #[test]fn aim_field_reuses_immutable_geology_and_invalidates_edits(){
-  let cave:Value=serde_json::from_str(include_str!("../../Procedures/caves.json")).unwrap();
+  let cave:Value=serde_json::from_str(include_str!("../../Terrain/Fixtures/caves.json")).unwrap();
   let mut surface=serde_json::json!({"underground":cave,"edits":[]});
   let a=Field::shared_for_aim(&surface).unwrap();let b=Field::shared_for_aim(&surface).unwrap();assert!(std::sync::Arc::ptr_eq(&a,&b));
   surface["edits"]=serde_json::json!([{"normal":[0.,1.,0.],"radius":4.,"depth":1.}]);let c=Field::shared_for_aim(&surface).unwrap();assert!(!std::sync::Arc::ptr_eq(&a,&c));

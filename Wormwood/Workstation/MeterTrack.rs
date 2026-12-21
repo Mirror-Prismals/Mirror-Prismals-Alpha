@@ -91,8 +91,7 @@ pub(crate) fn open_menu(host:&mut crate::host::Host,id:&str)->Result<(),String>{
         edit(&mut s,"Undo",json!({})).unwrap();assert_eq!(s.clips["r"].snapshot(),initial);
         let mut patch=initial.clone();patch["meter"]=json!({"numerator":7,"denominator":8});edit(&mut s,"PutClip",patch).unwrap();
         let ruler=s.clips["r"].snapshot();assert_eq!(ruler["bpm"],120.);assert_eq!(ruler["meter"]["numerator"],7);
-        edit(&mut s,"PutTrack",json!({"id":"speed","name":"Speed","kind":"varispeed"})).unwrap();
-        edit(&mut s,"PutClip",json!({"id":"speed-curve","track":"speed","kind":"cc","start_seconds":0.,"duration_seconds":16.,"points":[{"offset_seconds":0.,"value":1.}]})).unwrap();
+        assert!(edit(&mut s,"PutTrack",json!({"id":"speed","name":"Speed","kind":"varispeed"})).is_err());
         assert_eq!(s.clips["r"].snapshot(),ruler);
         edit(&mut s,"SetMusicalTime",json!({"bpm":93.})).unwrap();assert_eq!(s.clips["r"].snapshot(),ruler);
         let before=dispatch(&mut s,"Snapshot",&Value::Null).unwrap();let revision=s.revision;

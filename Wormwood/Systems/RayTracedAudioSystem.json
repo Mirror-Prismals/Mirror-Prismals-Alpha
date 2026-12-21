@@ -24,9 +24,9 @@
     "behaviors": [
       {
         "id": "listener_ray_propagation",
-        "description": "Port the original twenty-ray six-bounce listener batch and transmission/echo estimator through immutable current-scene geometry.",
+        "description": "Use one twenty-ray, up to six-bounce batch per listener through immutable current-scene geometry. The same bounce positions, verified openings, surface materials and measured wall thickness determine transmission for ambient sources and theatre cabinets. Sky escape supplies no minimum gain. Cabinet identities are separate from the 17 ambient channels. Player and VM1 have independent batches.",
         "retention": "experimental",
-        "selection": "Authorized Mirror restoration; shared integration and native validation pending.",
+        "selection": "Author-directed restoration of shared listener gain. Live output validation remains separate.",
         "implements": [
           "Advance",
           "Snapshot",
@@ -36,7 +36,14 @@
         ],
         "sources": [
           "Audio/acoustic.rs",
+          "Audio/LineArray.rs",
+          "Terrain/MaterialGeometry.rs",
+          "Terrain/Regions.rs",
+          "Terrain/Drainage.rs",
           "Audio/geometry.rs",
+          "Audio/Volumes.rs",
+          "Theatre/mod.rs",
+          "BaseSystem/LayerTwo/TheatreSystem.rs",
           "BaseSystem/LayerTwo/RayTracedAudioSystem.rs",
           "BaseSystem/LayerTwo/TerrainAudio.rs",
           "Host/Host.rs"
@@ -45,20 +52,20 @@
           {
             "id": "restoration_review",
             "kind": "behavior",
-            "expectation": "Port the original twenty-ray six-bounce listener batch and transmission/echo estimator through immutable current-scene geometry.",
-            "procedure": "Rewrite owns validation: compare retained Cardinal formulas/scripts, run new unit checks, wire registered hooks into Mirror, verify native macOS and iOS output, source movement/removal, failure cleanup and callback underrun telemetry. Source presence and compilation alone are not audible verification."
+            "expectation": "Use one twenty-ray, up to six-bounce batch per listener through immutable current-scene geometry. The same bounce positions, verified openings, surface materials and measured wall thickness determine transmission for ambient sources and theatre cabinets. Sky escape supplies no minimum gain. Cabinet identities are separate from the 17 ambient channels. Player and VM1 have independent batches.",
+            "procedure": "Run sealed_wall_has_no_outdoor_floor_and_a_real_opening_carries_sound, theatre_entry_and_sealed_entry_use_the_same_rig_and_listener, surface_tags_colour_the_measured_solid_once_and_seams_do_not_multiply_loss and distant_links_match_the_full_ground_scan. Run full_rig_reuses_one_listener_batch_without_stealing_ambient_channels and listener_transmission_survives_obstruction_and_reaches_audio_once. Verify native output, source movement/removal, failure cleanup and callback underrun telemetry. Source presence and compilation alone are not audible verification."
           },
           {
             "id": "immutable_visibility_reuse",
             "kind": "behavior",
             "expectation": "The twenty-ray work budget and live head/source response remain unchanged. Only identical visibility queries through the same immutable geometry revision may reuse results; endpoint/distance changes and geometry revisions invalidate reuse. Terrain invocation borrows the full accepted geometry under the same contract and Audicle attribution.",
-            "procedure": "Run audio::acoustic::tests including counting-query invalidation, existing reflection/transmission and moving-source checks; benchmark the real embedded game with audio enabled. Caching is off the audio callback."
+            "procedure": "Run audio::acoustic::tests including counting-query invalidation, existing reflection/transmission and moving-source checks; compare cabinet_listener_workload at the foundation and outdoors and benchmark the real embedded game with audio enabled. Caching is off the audio callback."
           },
           {
             "id": "nearest_hit_terrain_bound",
             "kind": "behavior",
             "expectation": "A closer accepted surface or venue hit bounds terrain traversal without changing the original sample spacing, crossing bracket, normal or closest-hit ordering; acoustic ray budgets remain unchanged.",
-            "procedure": "Run bounded_terrain_trace_matches_full_grid_near_venue_and_excavation against full-grid reference results, then real game and embedded audio benchmarks."
+            "procedure": "Skip the ground grid only for segments wholly above the conservative central plains ceiling. Always query authored geometry. Run ground_bound_keeps_venue_and_falls_back_at_earth_and_outside_plains and bounded_terrain_trace_matches_full_grid_near_venue_and_excavation against full-grid reference results, then real game and embedded audio benchmarks."
           }
         ]
       },

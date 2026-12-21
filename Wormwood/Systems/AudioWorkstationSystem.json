@@ -99,6 +99,7 @@
         "PluginConnectionSystem.Menu",
         "PluginConnectionSystem.Status",
         "GraphicsConnectionSystem.CursorLabel",
+        "WorkstationDataSystem.ImportMidi",
         "WorkstationDataSystem.CreateRangeClips",
         "GraphicsConnectionSystem.SelectionRange",
         "GraphicsConnectionSystem.PluginSurface",
@@ -755,6 +756,10 @@
         "sources": [
           "BaseSystem/LayerFive/AudioWorkstationSystem.rs",
           "Workstation/Arrangement.rs",
+          "Workstation/TimelineBars.rs",
+          "Workstation/ClipOverview.rs",
+          "Workstation/Undo.rs",
+          "Audio/Transport.rs",
           "Workstation/TimelineEngravingKernel.glsl",
           "Host/TimelineBarIntegrationTests.rs",
           "Workstation/Browser.rs",
@@ -773,6 +778,12 @@
             "kind": "behavior",
             "expectation": "Clips preserve source offsets and local MIDI clocks when moved; a drag commits once on release. External document changes, Escape, pointer loss and rejection restore authoritative state. Track reordering preserves stable identities and all tracks. Mute and solo use existing document semantics. Browser presses cannot draw through into the note editor or arrangement. CC tapes support click-to-add, drag-to-move and Option-click-to-remove points below a top strip reserved for clip movement. Preview never mutates the document; release commits one revision-checked PutClip. Point time/value clamp to clip duration and 0..1. Cancellation discards preview. Curves and handles use unlit overlay content without optical rebaking. The legacy CC clear-clips control and action are explicitly retired by author request on November 9, 2026; arm and target selectors remain.",
             "procedure": "Run arrangement/browser tests and Host integration cases with stale revisions, held/crossing presses, selection, track ordering, mixing, clip movement and explicit MIDI opening. These tests do not establish native input, sound or visual appearance. Run arrangement::cc_editor_tests and document::cc_row_tests; verify native curve visibility and gestures separately."
+          },
+          {
+            "id": "arrangement_signed_time",
+            "kind": "behavior",
+            "expectation": "The ruler keeps a stable zero. Panning, placing clips, selecting ranges, seeking and looping work across it. Adding earlier material preserves unrelated music, markers, punch and transport positions relative to zero.",
+            "procedure": "Run the before_zero controller, registered host, render, project and export tests. Verify a drag, a seek, playback through zero and undo on the native timeline."
           },
           {
             "id": "arrangement_geometry_and_clock",
@@ -962,10 +973,20 @@
           "Workstation/MidiKeyboard.rs",
           "Workstation/KeyboardPopout.rs",
           "BuildSupport/Blender/bake_keyboard_popout.py",
+          "Platform/NativeServices.rs",
+          "Audio/Plugins/native/MirrorStock.h",
+          "Audio/Plugins/native/NativeUI.mm",
+          "BuildSupport/Workstation/test_stock_keyboard.mm",
           "Workstation/PianoRoll.rs",
           "BaseSystem/LayerFive/AudioWorkstationSystem.rs"
         ],
         "checks": [
+          {
+            "id": "stock_editor_performance_keyboard",
+            "kind": "behavior",
+            "expectation": "Opening a native stock editor and dragging its controls preserve the performance keyboard, held notes and physical releases. Editable fields can request typing while active. Ordinary external plug-in windows keep their own focus behavior.",
+            "procedure": "Run stock_keyboard_ownership, midi_keyboard and keyboard_popout tests. Run BuildSupport/Workstation/test_stock_keyboard.py with the In the Box stock module and check a held chord, a second press, independent releases, preset name entry and return to playing."
+          },
           {
             "id": "original_keyboard_mapping_release_velocity",
             "kind": "behavior",
@@ -1000,9 +1021,9 @@
       },
       {
         "id": "prepare_workstation_before_gameplay",
-        "description": "Prepare and render the baked DAW before spawn, retain its Entity, graphics client, plugin catalog and panel assets for the game session. Computer and AR/VR entry change focus instead of recreating these resources. Retain the game graphics client across focus switches. While gameplay owns input, refresh the computer monitor from the resident DAW without showing or polling its hidden window; existing game audio continues. Prime the real embedded world shaders, water, vegetation and paused image offscreen before the first gameplay frame. Direct startup into the DAW defers the player scene and skips PrimeWorld because RunEmbedded prepares its actual camera view at the hidden window dimensions. World-first startup still uses PrimeWorld to complete the native first presentation before accepting gameplay input; this explicitly replaces the formerly hidden-only world-priming expectation to move the first-window hitch before spawn.",
+        "description": "Retain the baked DAW Entity, graphics client, plugin catalog and panel assets for the game session. macOS prepares them before spawn. Windows parks them after the first successful return from the embedded workstation by default. WORMWOOD_WORKSTATION_PREWARM=1 requests early preparation. Computer and AR/VR entry change focus instead of recreating these resources. Retain the game graphics client across focus switches. While gameplay owns input, refresh the computer monitor from the resident DAW without showing or polling its hidden window; existing game audio continues. Prime the real embedded world shaders, water, vegetation and paused image offscreen before the first gameplay frame. Direct startup into the DAW defers the player scene and skips PrimeWorld because RunEmbedded prepares its actual camera view at the hidden window dimensions. World-first startup still uses PrimeWorld to complete the native first presentation before accepting gameplay input; this explicitly replaces the formerly hidden-only world-priming expectation to move the first-window hitch before spawn.",
         "retention": "retired",
-        "selection": "Planet-surface application with AudioWorkstationSystem enabled; WORMWOOD_WORKSTATION_PREWARM=0 preserves lazy preparation for measurement. Other native backends retain lazy graphics preparation.",
+        "selection": "Planet-surface application with AudioWorkstationSystem enabled; WORMWOOD_WORKSTATION_PREWARM=0 preserves lazy, nonresident preparation for measurement on Windows and macOS. Other native backends retain lazy graphics preparation.",
         "implements": [
           "Prewarm",
           "Resume",
@@ -1304,7 +1325,7 @@
         "id": "physical_computer_display",
         "description": "Left-clicking the theatre computer freezes the current observer position and orientation and projects the live baked workstation onto its authored glass. The chair is independent furniture. Perspective mouse mapping edits the same document. E or Escape releases focus; headsets retain separate immersive entry.",
         "retention": "experimental",
-        "selection": "Computer click in the game; macOS baked WebGPU only. Finite verification can explicitly select WORMWOOD_COMPUTER_SCREEN_VERIFY=1.",
+        "selection": "Experimental physical display on macOS and Windows baked WebGPU. Finite verification can explicitly select WORMWOOD_COMPUTER_SCREEN_VERIFY=1.",
         "implements": [
           "Resume",
           "Step",
@@ -1568,8 +1589,8 @@
       },
       {
         "id": "session_routing_rack",
-        "description": "Author revision November 14, 2026: right page one shows a scrollable rack derived from current tracks, Matrix Buses and Mix Buses. A crosspoint grid replaces the cable view for stereo stem, direct destination, matrix hardware and monitor routes. Sources are rows and destinations are columns, in blocks of four. Clicking cells edits existing revision-checked routing; clicking an active output disconnects it. Matrix inputs remain single-choice and Mix inputs remain fixed. Showing the rack never changes the document. Audio/MIDI arm controls move out of this page into the timeline next to input monitoring, using the existing page-two LANE ARMING switch. Bottom mixer M buttons mute tracks and buses using content Undo. CC target and MOD controls remain in their rack rows. Author revision November 29, 2026: bottom mixer mute buttons sit to the right of their faders or bus-meter groups, restoring the pre-mute full-height meter and fader allocation. Mutes use the original red ruby artwork and turn white while latched, independently of a theme replacing ordinary buttons with flat graphics. Bus captions sit below the meters, outside the spectrum. The previous underneath-meter mute row is retired. Author correction November 29, 2026: the live meter scale follows Cardinal DecibelMeterSystem exactly: each track channel is five logical pixels wide, and all mixer spectra start 36 logical pixels below their panel origin and fill panel height minus 60 logical pixels. The authored casing aperture and caption band must not shorten or move those spectra. Captions remain below the display; optional casing is fitted around it.",
-        "retention": "retired",
+        "description": "Author revision November 14, 2026: right page one shows a scrollable rack derived from current tracks, Matrix Buses and Mix Buses. A crosspoint grid replaces the cable view for stereo stem, direct destination, matrix hardware and monitor routes. Sources are rows and destinations are columns, in blocks of four. Clicking cells edits existing revision-checked routing; clicking an active output disconnects it. Matrix inputs remain single-choice. The December 18 correction retires fixed Mix inputs. MATRIX > DIRECT OUT and MATRIX > MIX BUS share one destination per matrix. MIX BUS > MONITOR connects or disconnects a listening return. Settings audio routing exposes the same matrix destinations. Showing the rack never changes the document. Audio/MIDI arm controls move out of this page into the timeline next to input monitoring, using the existing page-two LANE ARMING switch. Bottom mixer M buttons mute tracks and buses using content Undo. CC target and MOD controls remain in their rack rows. Author revision November 29, 2026: bottom mixer mute buttons sit to the right of their faders or bus-meter groups, restoring the pre-mute full-height meter and fader allocation. Mutes use the original red ruby artwork and turn white while latched, independently of a theme replacing ordinary buttons with flat graphics. Bus captions sit below the meters, outside the spectrum. The previous underneath-meter mute row is retired. Author correction November 29, 2026: the live meter scale follows Cardinal DecibelMeterSystem exactly: each track channel is five logical pixels wide, and all mixer spectra start 36 logical pixels below their panel origin and fill panel height minus 60 logical pixels. The authored casing aperture and caption band must not shorten or move those spectra. Captions remain below the display; optional casing is fitted around it.",
+        "retention": "supported",
         "selection": "Production macOS WebGPU baked workstation, including its perspective-mapped theatre computer.",
         "implements": [
           "Step",
@@ -1577,6 +1598,8 @@
         ],
         "sources": [
           "Workstation/RoutingRack.rs",
+          "Workstation/RoutingEditor.rs",
+          "Workstation/Buses.rs",
           "Workstation/TrackIo.rs",
           "Workstation/TimelineControls.rs",
           "Workstation/BottomPanel.rs",
@@ -1593,8 +1616,8 @@
           {
             "id": "rack_connections_and_controls",
             "kind": "behavior",
-            "expectation": "Existing connections appear as cyan cells without editing audio state. Valid cell edits retain revision checks and feedback rejection. Mute uses SetTrackMix or SetBus and undo. Hidden arm and monitor controls cannot be clicked. Rack and mixer rendering use immutable art and unlit display content. Mute targets do not overlap faders or adjacent meter groups. The rail retains its own sizing; meter spectra use Cardinal full-content height independently of the rail caption band. Mono and stereo bus captions never cover their live spectra. The ruby and white images remain selected even in a flat theme. Flat theme LED paint uses the same aperture coordinates as baked meters; casing dimensions do not become LED dimensions. Top/bottom mixer pages use the physical panel bounds without deducting another tab header; selectors fit the existing 36-pixel gutter. Rotated side mixers retain their row header.",
-            "procedure": "Run routing_rack, bottom_panel, timeline_controls and no-live-optics tests. Review a packaged native WebGPU session, scroll the grid, change and undo a cell, toggle mute and lane arming. Native audio listening remains a separate check. Run mixer_mutes_beside_full_height_faders_and_meter_groups, mixer_meter_captions_stay_outside_the_live_spectra, mixer_mutes_keep_ruby_and_white_under_flat_themes, and rack_mixer_mute_targets_document_and_undo_restores_audio. Review scroll, click/Undo, normal/fullscreen and theme changes in the canonical app. Run mixer_meter_bounds_match_cardinal_reference at normal and rotated dimensions and the casing-clip checks. Compare the numeric bounds to Salamander137/Host/DawMixerLayout.h and BaseSystem/DecibelMeterSystem.cpp before native visual review. Run mixer_uses_physical_cardinal_bounds_without_a_second_header at ordinary and larger UI scales."
+            "expectation": "Existing connections appear as lit cells without editing audio state. Moving one matrix to a listening bus clears its direct connection. Undo restores it. Valid cell edits retain revision checks and feedback rejection. Mute uses SetTrackMix or SetBus and undo. Hidden arm and monitor controls cannot be clicked. Rack and mixer rendering use immutable art and unlit display content. Mute targets do not overlap faders or adjacent meter groups. The rail retains its own sizing; meter spectra use Cardinal full-content height independently of the rail caption band. Mono and stereo bus captions never cover their live spectra. The ruby and white images remain selected even in a flat theme. Flat theme LED paint uses the same aperture coordinates as baked meters; casing dimensions do not become LED dimensions. Top/bottom mixer pages use the physical panel bounds without deducting another tab header; selectors fit the existing 36-pixel gutter. Rotated side mixers retain their row header.",
+            "procedure": "Run routing_rack, routing_editor, workstation_output_bus, bottom_panel, timeline_controls and no-live-optics tests. Review a packaged native WebGPU session, scroll the grid, change and undo a cell, toggle mute and lane arming. Native audio listening remains a separate check. Run mixer_mutes_beside_full_height_faders_and_meter_groups, mixer_meter_captions_stay_outside_the_live_spectra, mixer_mutes_keep_ruby_and_white_under_flat_themes, and rack_mixer_mute_targets_document_and_undo_restores_audio. Review scroll, click/Undo, normal/fullscreen and theme changes in the canonical app. Run mixer_meter_bounds_match_cardinal_reference at normal and rotated dimensions and the casing-clip checks. Compare the numeric bounds to Salamander137/Host/DawMixerLayout.h and BaseSystem/DecibelMeterSystem.cpp before native visual review. Run mixer_uses_physical_cardinal_bounds_without_a_second_header at ordinary and larger UI scales."
           }
         ]
       },

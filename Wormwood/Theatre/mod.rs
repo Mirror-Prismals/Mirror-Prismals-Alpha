@@ -34,7 +34,7 @@ const BODY_RADIUS: f64 = 0.32;
 pub(crate) struct Speaker {
     pub bus: u8, pub position: V, pub size: V,
     pub yaw: f64, pub tilt: f64, pub gain: f64,
-    pub horizontal: V, pub vertical: V, pub bands: V,
+    pub horizontal: V, pub vertical: V, pub bands: V, pub off_axis_pressure: V,
     pub flown: bool, pub top_pivot: V, pub bottom_pivot: V,
 }
 impl Speaker {
@@ -93,6 +93,7 @@ pub(crate) struct Venue {
     pub park: Option<waterpark::Park>,
     implicit_floor: bool,
     solids: Vec<Solid>, ramps: Vec<Ramp>,
+    openings: Vec<V>,
     acoustic_triangles: Vec<[V;3]>, acoustic_materials: Vec<String>, acoustic: Snapshot, revision: u64,
 }
 pub(crate) fn orient(p:V,yaw:f64,tilt:f64)->V {
@@ -115,7 +116,7 @@ pub(crate) fn load(root:&Path)->Result<Venue,String> {
     let mut revision=0xcbf29ce484222325u64;
     for b in serde_json::to_vec(&json!([rig,asset])).map_err(|e|e.to_string())? {revision=(revision^u64::from(b)).wrapping_mul(0x100000001b3);}
     let empty=Snapshot::parse(&json!({"revision":revision,"origin":[0,0,0],"triangles":[],"solids":[]}))?;
-    let mut venue=Venue {monastery:None,laboratory:None,#[cfg(test)] plan_roads:Vec::new(),vertices:Vec::new(),speakers:Vec::new(),computer_position:[0.,7.804,-47.],eq_profiles:rig["eq_profiles"].clone(),park:None,implicit_floor:true,solids:Vec::new(),ramps:Vec::new(),acoustic_triangles:Vec::new(),acoustic_materials:Vec::new(),acoustic:empty,revision};
+    let mut venue=Venue {openings:vec![],monastery:None,laboratory:None,#[cfg(test)] plan_roads:Vec::new(),vertices:Vec::new(),speakers:Vec::new(),computer_position:[0.,7.804,-47.],eq_profiles:rig["eq_profiles"].clone(),park:None,implicit_floor:true,solids:Vec::new(),ramps:Vec::new(),acoustic_triangles:Vec::new(),acoustic_materials:Vec::new(),acoustic:empty,revision};
     venue.architecture();
     // Retain the established coarse contact/acoustic envelopes, while the
     // complete visible room comes from the editable Blender master.
@@ -134,8 +135,8 @@ pub(crate) fn load(root:&Path)->Result<Venue,String> {
 
     let cabinet=|kind:&str,bus:u8,gain:f64|->Result<Speaker,String>{
         let c=&rig["cabinet_types"][kind];
-        let s=Speaker {bus,position:[0.;3],size:vector(&c["size"])?,yaw:180.,tilt:0.,gain,horizontal:vector(&c["horizontal"])?,vertical:vector(&c["vertical"])?,bands:vector(&c["bands"])?,flown:false,top_pivot:[0.;3],bottom_pivot:[0.;3]};
-        if bus>3 || gain<0. || s.size.iter().any(|v|*v<=0.||*v>4.) || s.horizontal.iter().chain(s.vertical.iter()).any(|v|*v<=0.||*v>360.) || s.bands.iter().any(|v|*v<0.) {return Err("invalid theatre cabinet".into());} Ok(s)
+        let s=Speaker {bus,position:[0.;3],size:vector(&c["size"])?,yaw:180.,tilt:0.,gain,horizontal:vector(&c["horizontal"])?,vertical:vector(&c["vertical"])?,bands:vector(&c["bands"])?,off_axis_pressure:c.get("off_axis_pressure").map(vector).transpose()?.unwrap_or([0.;3]),flown:false,top_pivot:[0.;3],bottom_pivot:[0.;3]};
+        if s.off_axis_pressure.iter().any(|p|!(0.0..0.5).contains(p)) || bus>3 || gain<0. || s.size.iter().any(|v|*v<=0.||*v>4.) || s.horizontal.iter().chain(s.vertical.iter()).any(|v|*v<=0.||*v>360.) || s.bands.iter().any(|v|*v<0.) {return Err("invalid theatre cabinet".into());} Ok(s)
     };
     for array in rig["arrays"].as_array().ok_or("theatre arrays required")? {
         let mut pivot=vector(&array["top_rear_pivot"])?; let mut tilt=number(array,"tilt")?;
@@ -209,6 +210,10 @@ impl Venue {
     }
     fn architecture(&mut self) {
         let stone=STONE; let ivory=STONE; let crimson=CARPET; let gold=[0.69,0.47,0.18]; let wood=WOOD;
+        // Sample the void under the entrance lintel and the open centre
+        // above the lobby incline. These are geometry hints, not emitters.
+        // Every connecting leg is verified against the current scene.
+        self.openings.extend([[0.,3.,-76.], [0.,9.,-58.]]);
         // Smooth round envelope; this is conventional mesh architecture, not terrain cells.
         for i in 0..96 {let a=std::f64::consts::TAU*i as f64/96.;let b=std::f64::consts::TAU*(i+1) as f64/96.;
             let p=[76.*a.cos(),0.,76.*a.sin()];let q=[76.*b.cos(),0.,76.*b.sin()];
@@ -284,7 +289,7 @@ impl Venue {
     pub fn geometry_snapshot(&self,origin:V)->Value {
         let solids:Vec<_>=self.solids.iter().filter(|b|b.yaw.abs()<1e-8).map(|b|json!({"min":sub(b.center,mul(b.size,0.5)),"max":add(b.center,mul(b.size,0.5))})).collect();
         let oriented:Vec<_>=self.solids.iter().filter(|b|b.yaw.abs()>=1e-8).map(|b|json!({"center":b.center,"size":b.size,"yaw_degrees":b.yaw})).collect();
-        json!({"revision":self.revision,"origin":origin,"triangles":self.acoustic_triangles,"triangle_materials":self.acoustic_materials,"solids":solids,"oriented_solids":oriented,"surface_scope":"authored_theatre_architecture","solid_scope":["theatre_floor_stage_walls_roof_foh","oriented_shell_walls","basement_halls_stairs_plate_room"]})
+        json!({"revision":self.revision,"origin":origin,"acoustic_openings":self.openings,"triangles":self.acoustic_triangles,"triangle_materials":self.acoustic_materials,"solids":solids,"oriented_solids":oriented,"surface_scope":"authored_theatre_architecture","solid_scope":["theatre_floor_stage_walls_roof_foh","oriented_shell_walls","basement_halls_stairs_plate_room"]})
     }
     pub fn trace_local(&self,origin:V,direction:V,max_distance:f64)->Option<Hit> {self.acoustic.trace(origin,direction,max_distance)}
     /// Swept bounded substeps prevent walking through narrow walls. Surface support
@@ -335,6 +340,8 @@ impl Venue {
 }
 fn push_normal(normals:&mut Vec<V>,n:V) {if normals.len()<16 && !normals.iter().any(|v|dot(*v,n)>0.999) {normals.push(n);}}
 impl Geometry for Venue {
+    fn openings(&self) -> &[V] { self.acoustic.openings() }
+    fn connection(&self,start:V,end:V)->crate::audio::geometry::Connection {self.acoustic.connection(start,end)}
     fn reflection_patches(&self)->Vec<crate::audio::reflections::Patch> {self.acoustic.reflection_patches()}
     fn revision(&self)->u64 {self.revision}
     fn trace(&self,origin:V,direction:V,max_distance:f64)->Option<Hit> {self.trace_local(origin,direction,max_distance)}
@@ -468,7 +475,7 @@ impl Venue {
         let laboratory=if scene["laboratory"].is_null(){None}else{let v=&scene["laboratory"];Some(std::sync::Arc::new(laboratory::Site{lab:vector(&v["lab"])?,zoo:vector(&v["zoo"])?,lab_portal:vector(&v["lab_portal"])?,zoo_portal:vector(&v["zoo_portal"])?,lab_vertices:serde_json::from_value(v["lab_vertices"].clone()).map_err(|e|e.to_string())?,zoo_vertices:serde_json::from_value(v["zoo_vertices"].clone()).map_err(|e|e.to_string())?}))};
         // Validate before replacing the live scene; the plugin never receives pointers into it.
         let revision=self.revision.wrapping_add(1);
-        let mut candidate=Self{vertices,speakers:self.speakers.clone(),computer_position:self.computer_position,eq_profiles:self.eq_profiles.clone(),park,monastery,laboratory,implicit_floor:self.implicit_floor,solids,ramps,acoustic_triangles:triangles,acoustic_materials,acoustic:Snapshot::default(),revision,#[cfg(test)]plan_roads:Vec::new()};
+        let mut candidate=Self{openings:self.openings.clone(),vertices,speakers:self.speakers.clone(),computer_position:self.computer_position,eq_profiles:self.eq_profiles.clone(),park,monastery,laboratory,implicit_floor:self.implicit_floor,solids,ramps,acoustic_triangles:triangles,acoustic_materials,acoustic:Snapshot::default(),revision,#[cfg(test)]plan_roads:Vec::new()};
         candidate.acoustic=Snapshot::parse(&candidate.geometry_snapshot([0.;3]))?;*self=candidate;Ok(())
     }
 }
@@ -479,7 +486,7 @@ pub(crate) fn foundation_origin()->V {
     [0.,crate::terrain::RADIUS+highest+0.5,0.]
 }
 impl Venue {
-    fn empty_mod_scene()->Self{Self{vertices:vec![],speakers:vec![],computer_position:[0.;3],eq_profiles:Value::Null,park:None,monastery:None,laboratory:None,implicit_floor:false,solids:vec![],ramps:vec![],acoustic_triangles:vec![],acoustic_materials:vec![],acoustic:Snapshot::default(),revision:1,#[cfg(test)]plan_roads:vec![]}}
+    fn empty_mod_scene()->Self{Self{openings:vec![],vertices:vec![],speakers:vec![],computer_position:[0.;3],eq_profiles:Value::Null,park:None,monastery:None,laboratory:None,implicit_floor:false,solids:vec![],ramps:vec![],acoustic_triangles:vec![],acoustic_materials:vec![],acoustic:Snapshot::default(),revision:1,#[cfg(test)]plan_roads:vec![]}}
     fn mod_stage(&mut self,root:&Path,stage:&str,origin:V,value:f64,offset:V)->Result<f64,String>{
         let mut mods=crate::modding::Manager::from_root(root)?;
         let result=mods.call("prismals","Prismals.BuildStage",&json!({"stage":stage,"origin":origin,"value":value,"offset":offset,"seed":self.mod_seed()}))?;

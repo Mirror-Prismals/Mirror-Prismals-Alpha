@@ -21,6 +21,7 @@ static void onMain(dispatch_block_t block) {if(NSThread.isMainThread)block();els
 @property(nonatomic,strong) EAGLContext *context;
 @property(nonatomic,assign) GLuint framebuffer,renderbuffer,program,vbo,vao,playerTexture,woodlandTexture,cloudTexture;
 @property(nonatomic,strong) NSData *cloudFrame;
+@property(nonatomic,strong) NSData *phoneLamp;
 @property(nonatomic,assign) GLint width,height;
 @property(nonatomic,assign) BOOL captured;
 @property(nonatomic,assign) GLuint depth,modelProgram,modelVao,modelVbo;
@@ -162,9 +163,15 @@ void *ww_scene_open(const char *vertex,const char *fragment,char *error,size_t c
 }
 void *ww_scene_view(void *handle){__block void *view=NULL;onMain(^{view=(__bridge_retained void *)((__bridge WwGL *)handle).view;});return view;}
 void ww_scene_cloud_noise(void *handle,uint32_t width,uint32_t height,const uint8_t *pixels){onMain(^{WwGL *s=(__bridge WwGL *)handle;[EAGLContext setCurrentContext:s.context];if(!s.cloudTexture){GLuint t;glGenTextures(1,&t);s.cloudTexture=t;}glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,s.cloudTexture);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);glActiveTexture(GL_TEXTURE0);});}
-void ww_scene_cloud_frame(void *handle,const float *frame){NSData *copy=[NSData dataWithBytes:frame length:192];onMain(^{WwGL *s=(__bridge WwGL *)handle;s.cloudFrame=copy;});}
+void ww_scene_cloud_frame(void *handle,const float *frame,const float *lamp,int rows){
+    NSData *copy=[NSData dataWithBytes:frame length:192];
+    NSData *beam=[NSData dataWithBytes:lamp length:rows*16];
+    onMain(^{WwGL *s=(__bridge WwGL *)handle;s.cloudFrame=copy;s.phoneLamp=beam;});
+}
 void ww_scene_woodland(void *handle,uint32_t width,uint32_t height,const uint8_t *pixels){onMain(^{WwGL *s=(__bridge WwGL *)handle;[EAGLContext setCurrentContext:s.context];if(!s.woodlandTexture){GLuint t;glGenTextures(1,&t);s.woodlandTexture=t;}glActiveTexture(GL_TEXTURE5);glBindTexture(GL_TEXTURE_2D,s.woodlandTexture);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);glActiveTexture(GL_TEXTURE0);});}
-static void bindWoodland(WwGL *s){glUniform1i(glGetUniformLocation(s.program,"cloudNoiseAtlas"),6);glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,s.cloudTexture);glBindSampler(6,0);if(s.cloudFrame.length==192)glUniform4fv(glGetUniformLocation(s.program,"cloudFrame"),12,(const GLfloat *)s.cloudFrame.bytes);glUniform1i(glGetUniformLocation(s.program,"woodlandAtlas"),5);glActiveTexture(GL_TEXTURE5);glBindTexture(GL_TEXTURE_2D,s.woodlandTexture);glBindSampler(5,0);glActiveTexture(GL_TEXTURE0);}
+static void bindWoodland(WwGL *s){
+    if(s.phoneLamp.length)glUniform4fv(glGetUniformLocation(s.program,"phoneLamp"),(GLsizei)(s.phoneLamp.length/16),(const GLfloat *)s.phoneLamp.bytes);
+    glUniform1i(glGetUniformLocation(s.program,"cloudNoiseAtlas"),6);glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,s.cloudTexture);glBindSampler(6,0);if(s.cloudFrame.length==192)glUniform4fv(glGetUniformLocation(s.program,"cloudFrame"),12,(const GLfloat *)s.cloudFrame.bytes);glUniform1i(glGetUniformLocation(s.program,"woodlandAtlas"),5);glActiveTexture(GL_TEXTURE5);glBindTexture(GL_TEXTURE_2D,s.woodlandTexture);glBindSampler(5,0);glActiveTexture(GL_TEXTURE0);}
 void ww_scene_texture(void *handle,uint32_t width,uint32_t height,const uint8_t *pixels){onMain(^{WwGL *s=(__bridge WwGL *)handle;[EAGLContext setCurrentContext:s.context];if(!s.playerTexture){GLuint t;glGenTextures(1,&t);s.playerTexture=t;}glBindTexture(GL_TEXTURE_2D,s.playerTexture);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);});}
 // RGBA32F optical constants plus the authored Blender display LUT. The frame
 // updates only the first row; static color-transform data stays on the GPU.

@@ -381,6 +381,12 @@ pub(crate) fn camera_bank()->([f64;2],f64) {
     let across=[-d[1],d[0]];let offset=s.width*0.5+12.;
     ([(s.a[0]+s.b[0])*0.5+across[0]*offset,(s.a[1]+s.b[1])*0.5+across[1]*offset],(-across[1]).atan2(-across[0]).to_degrees())
 }
+// Carving takes the minimum with the uncut bed. Only the reference
+// offset can raise land relative to an upper bound on that bed.
+pub(super) fn maximum_uplift() -> f64 {
+    (-network().zero).max(0.)
+}
+
 pub(crate) fn height(normal: super::Point, base: f64) -> f64 {
     let n = super::unit(normal);
     if super::regions::southern(n).is_some() || super::regions::sandy(n) || super::regions::polar(n) { return base; }

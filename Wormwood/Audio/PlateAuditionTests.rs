@@ -108,8 +108,8 @@ fn cabinet_routes(
     listener: acoustic::Listener,
     microphone: bool,
 ) -> Routes {
-    use super::{add, cross, dot, length, mul, sub, unit};
-    let mut routes = Routes::default();
+    use super::{add, mul};
+    let mut cabinets = Vec::new();
     for (index, source) in venue.speakers.iter().enumerate() {
         let cabinet = Cabinet {
             id: index as u64,
@@ -122,44 +122,14 @@ fn cabinet_routes(
             up: theatre::orient([0., 1., 0.], source.yaw, source.tilt),
             horizontal: source.horizontal.map(|v| v as f32),
             vertical: source.vertical.map(|v| v as f32),
+            off_axis_pressure: source.off_axis_pressure.map(|v|v as f32),
             band_gain: source.bands.map(|v| v as f32),
             gain: source.gain as f32,
         };
         cabinet.validate().unwrap();
-        let delta = sub(listener.position, cabinet.position);
-        let distance = length(delta);
-        let visible = distance < 180.
-            && (distance <= 0.04
-                || venue
-                    .trace_local(cabinet.position, unit(delta), distance - 0.02)
-                    .is_none());
-        let mut route = cabinet.route(
-            listener.position,
-            cross(listener.forward, listener.up),
-            visible,
-        );
-        if microphone {
-            let pickup = if distance < 1e-4 {
-                1.
-            } else {
-                0.5 * (1.
-                    + dot(
-                        unit(sub(cabinet.position, listener.position)),
-                        listener.forward,
-                    ))
-                .clamp(0., 2.)
-            };
-            route.left = 0.5;
-            route.right = 0.5;
-            route
-                .bands
-                .iter_mut()
-                .for_each(|gain| *gain *= pickup as f32);
-        }
-        routes.voices[index] = route;
+        cabinets.push(cabinet);
     }
-    routes.count = venue.speakers.len();
-    routes
+    super::line_array::settled_routes(venue, listener, &cabinets, microphone)
 }
 
 struct Rendered {

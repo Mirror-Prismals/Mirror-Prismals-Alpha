@@ -85,12 +85,9 @@ pub(crate) fn layout_sections(view:Viewport,motion:&Snapshot,options:Options,cat
     if category == 0 || category == 5 || category == 6 || ((category==1 || category==4)&&!query.is_empty()) {
         specs.push((match category {5=>"CORE",6=>"OTHER",_=>"DAW COMPONENTS"}.into(), None, true));
         for (name, kind) in [
-            ("Audio Track", "audio"),
-            ("Midi Track", "midi"),
-            ("Mida Track", "mida"),
+            ("Audio Lane", "audio"),
+            ("MIDI Lane", "midi"),
             ("CC Track", "cc"),
-            ("3D CC Track", "cc3d"),
-            ("Varispeed Track", "varispeed"),
             ("Meter Track", "meter"),
             ("Comp Lane", "comp"),
             ("Matrix Bus", "matrix"),
@@ -105,7 +102,8 @@ pub(crate) fn layout_sections(view:Viewport,motion:&Snapshot,options:Options,cat
     if category == 0 || category == 2 || (category==4&&!query.is_empty()) {
         for (name, formats) in [
             ("STOCK PLUGINS", &["Stock"][..]),
-            ("VST3 / VST2", &["VST3", "VST2"][..]),
+            ("VST3", &["VST3"][..]),
+            ("VST2", &["VST2"][..]),
             ("USER_CLAP", &["CLAP"][..]),
             ("USER_AUDIOUNIT", &["Audio Unit"][..]),
         ] {
@@ -113,7 +111,7 @@ pub(crate) fn layout_sections(view:Viewport,motion:&Snapshot,options:Options,cat
                 .iter()
                 .filter(|p| if p["inline"]=="color-distortion" {name=="STOCK PLUGINS"}else{formats.contains(&p["format"].as_str().unwrap_or(""))})
                 .collect();
-            if (category == 2 && (!cfg!(target_os="ios") || name=="STOCK PLUGINS")) || !entries.is_empty() {
+            if (category == 2 && (!crate::platform_profile::CURRENT.touch() || name=="STOCK PLUGINS")) || !entries.is_empty() {
                 specs.push((name.into(), None, true));
             }
             entries.sort_by_key(|p|(p["folder"].as_str().unwrap_or(""),p["name"].as_str().unwrap_or("")));
@@ -162,7 +160,7 @@ pub(crate) fn layout_sections(view:Viewport,motion:&Snapshot,options:Options,cat
     if query.is_empty() {
         let mut hide_section=false;
         specs.retain_mut(|(name,_,header)|{
-            if *header && matches!(name.as_str(),"DAW COMPONENTS"|"CORE"|"OTHER"|"STOCK PLUGINS"|"VST3 / VST2"|"USER_CLAP"|"USER_AUDIOUNIT"|"USER_SAMPLES"|"MIDI CLIPS") {
+            if *header && matches!(name.as_str(),"DAW COMPONENTS"|"CORE"|"OTHER"|"STOCK PLUGINS"|"VST3"|"VST2"|"USER_CLAP"|"USER_AUDIOUNIT"|"USER_SAMPLES"|"MIDI CLIPS") {
                 hide_section=collapsed.contains(name);
                 name.insert_str(0,if hide_section {"> "} else {"v "});
                 true
@@ -401,6 +399,17 @@ pub(crate) struct Ui {
     error_click:Option<std::time::Instant>,
 }
 impl Ui {
+    pub(crate) fn onboarding_home(&mut self) {
+        self.cancel();
+        self.category=0;
+        self.query.clear();
+        self.search_active=false;
+        self.quick=Default::default();
+        self.scroll=0.;
+        self.category_scroll=[0.;7];
+        self.collapsed.clear();
+        self.selected=None;
+    }
     pub fn audio_error_input(&mut self,input:&Value,layout:&Layout,blocked:bool)->(bool,bool){
         if blocked||!self.audio_error||input["focused"]==false {self.error_capture=false;self.error_down=input["left"]==true;return (false,false);}
         let rect=[layout.clip[0],layout.imports[0][1]-60.*layout.scale,layout.clip[2],60.*layout.scale];
@@ -656,7 +665,7 @@ impl Ui {
                         std::thread::spawn(move||{let wave=super::audio_library::drag_wave(&path,&worker_cancel).unwrap_or(Value::Null);let _=tx.send(wave);});
                         self.wave_worker=Some((rx,cancel));
                     }}
-                    self.audio_press=(cfg!(target_os="ios")||entry["format"]=="WAV"||entry["format"]=="MIDI"||self.quick.open).then_some(p);self.audio_moved=false;
+                    self.audio_press=(crate::platform_profile::CURRENT.touch()||entry["format"]=="WAV"||entry["format"]=="MIDI"||self.quick.open).then_some(p);self.audio_moved=false;
                     self.drag = Some((entry, revision, canvas));
                 }
             }
@@ -671,12 +680,12 @@ impl Ui {
             if clicked{return Some(if entry["format"]=="MIDI"{json!({"op":"open_midi_preview","id":entry["id"]})}else{json!({"op":"preview_audio","path":entry["path"]})});}
             if self.quick.open && unmoved {return None;}
             if entry["format"]=="MIDI" {return None;}
-            let mobile_tap=cfg!(target_os="ios") && matches!(layout.hit(p),Some(Item::Plugin(_)));
+            let mobile_tap=crate::platform_profile::CURRENT.touch() && matches!(layout.hit(p),Some(Item::Plugin(_)));
             if mobile_tap && (!unmoved || !matches!(layout.hit(p),Some(Item::Plugin(ref e)) if e["stock"]==entry["stock"])) {return None;}
             let Some(track)=drop else {
-                if mobile_tap {self.error=Some("Select an audio or MIDI track before adding a plugin.".into());}
+                if mobile_tap {self.error=Some("Select an audio or MIDI lane before adding a plugin.".into());}
                 else if layout.hit(p).is_none() && entry["format"]!="WAV" {
-                    self.error=Some("Drop the plug-in on an audio or MIDI track.".into());
+                    self.error=Some("Drop the plug-in on an audio or MIDI lane.".into());
                 }
                 return None;
             };
@@ -684,7 +693,7 @@ impl Ui {
                 return None;
             }
             if entry["instrument"] == true && track["kind"] != "midi" {
-                self.error=Some("Select a MIDI track for this instrument.".into());
+                self.error=Some("Select a MIDI lane for this instrument.".into());
                 return None;
             }
             if entry["format"] == "WAV" {

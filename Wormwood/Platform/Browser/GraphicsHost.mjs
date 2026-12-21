@@ -45,7 +45,7 @@ export async function createGraphicsHost({ canvas, memory, shaderSource, standal
   if (adapter.limits.maxStorageBufferBindingSize < required || adapter.limits.maxBufferSize < required)
     throw new Error('WebGPU adapter cannot hold the game scene buffers');
   const device = await adapter.requestDevice({ requiredLimits: {
-    maxStorageBufferBindingSize: required, maxBufferSize: required, maxStorageBuffersPerShaderStage: 6,
+    maxStorageBufferBindingSize: required, maxBufferSize: required, maxStorageBuffersPerShaderStage: 7,
   }});
   let failure = null, closed = false, ready = false, dirty = true, depth = null;
   device.lost.then(info => { failure = `WebGPU device lost: ${info.message}`; });
@@ -112,9 +112,10 @@ export async function createGraphicsHost({ canvas, memory, shaderSource, standal
     if(errors.length)throw new Error(errors.map(m=>`${m.lineNum}: ${m.message}`).join('\n'));
     const images=device.createBuffer({size:value.image_bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     const auxiliary=device.createBuffer({size:value.aux_bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    const film=device.createBuffer({size:value.film_bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     const metadata=device.createBuffer({size:value.metadata_bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     const camera=device.createBuffer({size:512*288*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-    const buffers=[geometry,materials,images,metadata,auxiliary,camera];
+    const buffers=[geometry,materials,images,metadata,auxiliary,camera,film];
     const layout=device.createBindGroupLayout({entries:buffers.map((buffer,binding)=>({binding,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:'read-only-storage'}}))});
     const pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
     const binding=device.createBindGroup({layout,entries:buffers.map((buffer,binding)=>({binding,resource:{buffer}}))});
@@ -130,7 +131,7 @@ export async function createGraphicsHost({ canvas, memory, shaderSource, standal
     const galaxy=await createSampleGalaxy(device,format,async path=>{
       const response=await fetch(new URL('./assets/'+path,import.meta.url));if(!response.ok)throw new Error(`Sample Galaxy asset ${path}: ${response.status}`);return response;
     });
-    baked={images,auxiliary,metadata,camera,binding,render,overlay,background,galaxy,sprites:0,plain:false};
+    baked={images,auxiliary,metadata,camera,film,binding,render,overlay,background,galaxy,sprites:0,plain:false};
   }
   async function request(op, value) {
     if (failure) throw new Error(failure);
@@ -141,7 +142,7 @@ export async function createGraphicsHost({ canvas, memory, shaderSource, standal
         if(value.backend!=='WebGPU'||!Number.isSafeInteger(value.texture_bytes)||value.texture_bytes>textureBytes)throw new Error('Browser scene configuration mismatch');
         await device.queue.onSubmittedWorkDone();
         baked?.galaxy?.destroy();
-        if(baked)for(const key of ['images','auxiliary','metadata','camera'])baked[key].destroy();
+        if(baked)for(const key of ['images','auxiliary','metadata','camera','film'])baked[key].destroy();
         if(!value.workstation){scenePasses?.dispose();if(sceneMaterials&&sceneMaterials!==materials)sceneMaterials.destroy();}
         workstation=!!value.workstation;closed=false;baked=null;
         allocateMaterials(value.texture_bytes);
@@ -231,7 +232,7 @@ export async function createGraphicsHost({ canvas, memory, shaderSource, standal
         try {
          if(failure)throw new Error(failure);
          if(op>=30){scenePasses.upload(op,offset,bytes(ptr,length));dirty=true;return 0;}
-         const target=op===0?materials:op===1?sceneMaterials:op===20?baked?.images:op===21?baked?.auxiliary:op===22?baked?.metadata:null;
+         const target=op===0?materials:op===1?sceneMaterials:op===20?baked?.images:op===21?baked?.auxiliary:op===22?baked?.metadata:op===23?baked?.film:null;
          if(!target||offset%4||length%4||offset+length>target.size)throw new Error('Invalid GPU buffer upload');
          device.queue.writeBuffer(target,offset,bytes(ptr,length));dirty=true;if(op===1)worldDirty=true;return 0;
         }catch(error){failure=String(error.message||error);return -1;}

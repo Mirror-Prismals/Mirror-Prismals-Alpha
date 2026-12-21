@@ -291,7 +291,7 @@ mod tests {
     }
     #[test]
     fn waterpark_excavation_clears_slides_and_mine_and_reaches_depths() {
-        let profile:Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let profile:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let field=crate::terrain::underground::Field::parse(&profile).unwrap().unwrap();
         let origin=theatre_origin();let offset=site_offset(origin);
         eprintln!("park radial datum {}",origin[1]+offset[1]-crate::terrain::RADIUS);

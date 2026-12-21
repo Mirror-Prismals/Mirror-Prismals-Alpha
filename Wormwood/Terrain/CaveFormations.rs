@@ -262,7 +262,7 @@ fn defaults() -> &'static Vec<Instance> {
     static DEFAULTS: OnceLock<Vec<Instance>> = OnceLock::new();
     DEFAULTS.get_or_init(|| {
         let profile: Value =
-            serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+            serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         Field::parse(&profile).unwrap().unwrap().formations
     })
 }
@@ -334,7 +334,7 @@ impl ContactIndex {
 #[cfg(test)]mod contact_index_tests {
  use super::*;
  #[test]fn formation_contact_index_matches_original_field_bits(){
-  let profile:Value=serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();let field=Field::parse(&profile).unwrap().unwrap();let instances=&field.formations;let index=ContactIndex::build(instances);
+  let profile:Value=serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();let field=Field::parse(&profile).unwrap().unwrap();let instances=&field.formations;let index=ContactIndex::build(instances);
   let mut points=Vec::new();for x in (-160..=100).step_by(7){for z in (-100..=80).step_by(7){for y in [-90.,-66.,-49.,-32.,-20.,-9.,2.,50.]{points.push(world([x as f64,y,z as f64]));}}}
   for i in instances {let(a,b)=ContactIndex::bounds(i);for p in [i.origin,a,b,add(a,[-1e-8,0.,0.]),add(b,[1e-8,0.,0.])]{points.push(world(p));}}
   let start=std::time::Instant::now();let expected:Vec<_>=points.iter().enumerate().map(|(i,&p)|solid_distance(instances,p,[-10.,-0.,0.,0.1,1.,10.,f64::INFINITY][i%7]).to_bits()).collect();let linear=start.elapsed();
@@ -360,7 +360,7 @@ mod tests {
     use super::*;
     #[test]
     fn cave_formations_are_attached_clear_and_include_all_minerals() {
-        let data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let field = Field::parse(&data).unwrap().unwrap();
         let forms = &field.formations;
         assert!(
@@ -413,7 +413,7 @@ mod route_checks {
     use super::*;
     #[test]
     fn additional_entrances_reach_surface_and_join_the_old_route() {
-        let data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let cave = Field::parse(&data).unwrap().unwrap();
         for t in data["tunnels"]
             .as_array()
@@ -440,7 +440,7 @@ mod route_checks {
     }
     #[test]
     fn accepted_mining_domains_remove_formation_volume_and_faces() {
-        let data: Value = serde_json::from_str(include_str!("../Procedures/caves.json")).unwrap();
+        let data: Value = serde_json::from_str(include_str!("../Terrain/Fixtures/caves.json")).unwrap();
         let mut cave = Field::parse(&data).unwrap().unwrap();
         let f = cave
             .formations

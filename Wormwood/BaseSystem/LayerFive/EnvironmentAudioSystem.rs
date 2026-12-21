@@ -1,7 +1,6 @@
 //! Continuous environment sound lifetime and independently scheduled audio preparation.
 use crate::{
     audio::{
-        geometry::Geometry,
         line_array::{Cabinet, Routes},
         transport::Producer,
         vector,
@@ -89,18 +88,14 @@ pub(crate) struct State {
     capture_blocks: VecDeque<Value>,
     capture_observer_dropped: u64,
     capture_discarded_frames: u64,
+    monitor_skipped_frames: u64,
     physical_input_ports: Vec<String>,
     virtual_mic_available: bool,
     recording: bool,
-    retrospective: crate::workstation::retrospective_runtime::Service,
+    retrospective: Option<crate::workstation::retrospective_runtime::Service>,
     retrospective_error: Option<String>,
     midi_pending: VecDeque<Value>,
     cabinets: Vec<Cabinet>,
-    // Exact geometry/listener cache: orientation changes still recompute pan,
-    // but cannot change a segment's visibility.
-    rig_visibility: Option<(u64, [u64;3], Vec<Option<crate::audio::geometry::Hit>>)>,
-    diffraction_cache: std::collections::BTreeMap<u64, (u64,[u64;3],[f32;3])>,
-    microphone_diffraction_cache: std::collections::BTreeMap<u64, (u64,[u64;3],[f32;3])>,
     render_revision: Option<u64>,
     varispeed_revision:Option<u64>,
     varispeed_enabled:bool,
@@ -237,13 +232,26 @@ fn prune_visualizations(
     }
 }
 fn backend() -> &'static str {
-    if cfg!(target_os = "ios") {
-        "IOSAudioConnectionSystem"
-    } else {
-        "JackConnectionSystem"
-    }
+    crate::platform_profile::CURRENT.audio_connection()
 }
 impl State {
+    /// Called after the document lock has been released. The preparation
+    /// worker owns the producer during normal device playback.
+    pub(crate) fn align_document_zero(&mut self, seconds: f64) -> Result<(), String> {
+        if let Some(worker) = &self.worker {
+            return worker.state.lock().map_err(|_| "audio preparation state poisoned")?
+                .align_document_zero(seconds);
+        }
+        if let Some(transport) = &mut self.transport {
+            let zero = (seconds * self.rate as f64).round() as u64;
+            if transport.timeline_zero() != zero {
+                transport.align_document_zero(zero)?;
+                self.visualizations.clear();
+                self.render_revision = None;
+            }
+        }
+        Ok(())
+    }
     #[cfg(test)]pub(crate) fn test_prepare_transport(&mut self,rate:u32,event:Value)->crate::audio::transport::Output {
         let(mut producer,output)=crate::audio::transport::prepare(rate).unwrap();producer.set_world(false);
         self.transport=Some(producer);self.rate=u64::from(rate);self.event=Some(event);output
@@ -285,6 +293,7 @@ impl State {
             value["varispeed_live_monitor_suspended"]=json!(self.varispeed_enabled&&!self.recording&&value["playing"]==true);
             value["capture_dropped_frames"] = json!(self.capture.as_ref().map_or(0, |r| r.dropped_frames()));
             value["capture_recovery_discarded_frames"]=json!(self.capture_discarded_frames);
+            value["monitor_skipped_frames"]=json!(self.monitor_skipped_frames);
             value["midi_instrument_connected"] = json!(self.instrument_connected);
             value["error"] = json!(self.playback_error);
             value["visualization"] = visualization;
@@ -414,7 +423,7 @@ impl State {
             let mut request = json!({
                 "document_revision":revision, "sample_rate":self.rate,
                 "start_frame":position, "frames":BLOCK, "instrument":"cardinal_sine",
-                "publish_visualization":true,
+                "metronome_live":true,"publish_visualization":true,
             });
             request.as_object_mut().unwrap().extend(next_clock.as_object().unwrap().clone());
             let Some(range) = owner.with(|document| {
@@ -517,7 +526,10 @@ impl State {
         let revision=host.document_revision()?;
         if self.varispeed_revision!=Some(revision){
             let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
-            self.varispeed_enabled=snapshot["tracks"].as_array().is_some_and(|tracks|tracks.iter().any(|t|
+            if let Some(zero) = snapshot["timeline_zero_seconds"].as_f64() {
+                self.align_document_zero(zero)?;
+            }
+            self.varispeed_enabled=crate::workstation::varispeed::ENABLED && snapshot["tracks"].as_array().is_some_and(|tracks|tracks.iter().any(|t|
                 t["cc_target_lane"]["kind"]=="varispeed"&&snapshot["clips"].as_array().is_some_and(|clips|clips.iter().any(|c|
                     c["track"]==t["id"]&&(c["kind"]=="cc3d"||c["points"].as_array().is_some_and(|points|points.iter().any(|p|p["value"].as_f64().is_some_and(|v|v!=0.5))))))));
             self.varispeed_revision=Some(revision);
@@ -560,7 +572,7 @@ impl State {
             if frames == 0 {
                 break;
             }
-            let mut request=json!({"document_revision":revision,"sample_rate":self.rate,"start_frame":transport.next_frame(),"frames":frames,"instrument":"cardinal_sine","publish_visualization":true});
+            let mut request=json!({"document_revision":revision,"sample_rate":self.rate,"start_frame":transport.next_frame(),"frames":frames,"instrument":"cardinal_sine","metronome_live":true,"publish_visualization":true});
             request.as_object_mut().unwrap().extend(transport.render_clock().as_object().unwrap().clone());
             self.render_calls_last_pump+=1;
             let rendered=host.invoke("WorkstationDataSystem.RenderRange",request)?;
@@ -619,8 +631,57 @@ impl State {
                 while self.capture_pending.front().is_some_and(|f|f.generation!=transport.generation()){self.capture_pending.pop_front();self.capture_discarded_frames+=1;}
                 continue;
             }
-            let capture_clock=crate::workstation::capture_timeline::CaptureClock::new(&transport.snapshot(),first.playback_position,quantum,first.playing,first.generation,first.playback_sequence)?;
-            let count=self.capture_pending.iter().take(if render {quantum.min(transport.capacity_frames())}else{quantum}).enumerate().take_while(|(i,f)|
+            if first.counting_in {
+                // Retain device time for the hardware and MIDI event clock.
+                // Pre-roll itself cannot be captured or enter an armed lane.
+                let skip=self.capture_pending.iter().take_while(|f|f.counting_in&&f.generation==first.generation).count();
+                let end=self.capture_pending[skip-1].device_frame+1;
+                self.midi_pending.retain(|event|event["capture_frame"].as_u64().is_none_or(|at|at>=end));
+                if desktop_enabled {let _=self.desktop_capture.read(true,self.rate as u32,skip);}
+                self.capture_pending.drain(..skip);
+                // Prime the same bounded lookahead as ordinary playback.
+                // Otherwise the callback could reach the downbeat before
+                // the first post-count input packet has made a round trip,
+                // skipping the first samples of the song and the first tick.
+                let frames=transport.batch_needed().min(quantum);
+                if render && frames>0 {
+                    let mut request=json!({"document_revision":revision,"sample_rate":self.rate,
+                        "start_frame":transport.next_frame(),"frames":frames,"instrument":"cardinal_sine",
+                        "metronome_live":true,"publish_visualization":true,"live_inputs":{"physical":[]}});
+                    request.as_object_mut().unwrap().extend(transport.render_clock().as_object().unwrap().clone());
+                    self.render_calls_last_pump+=1;
+                    let rendered=host.invoke("WorkstationDataSystem.RenderRange",request)?;
+                    self.render_revision=Some(revision);
+                    enqueue_capture_render(transport,&mut self.visualizations,&mut self.audio_complete,
+                        &mut self.instrument_connected,self.render_revision,self.rate,rendered,frames,true)?;
+                }
+                continue;
+            }
+            // Native monitoring produces one output sample per device input.
+            // After a stall, playing every old block fills the whole PCM ring
+            // and that delay can never drain at 1:1. Budget the unread input
+            // and the output already committed to this generation together.
+            // Use monotonic device time even while paused or looping. Browser
+            // service and shutdown drains have their own clock and ownership.
+            let mut limit = if render { quantum.min(transport.capacity_frames()) } else { quantum };
+            let mut late = false;
+            if render && self.preparation_active {
+                let now = reader.next_device_frame();
+                let budget = transport.batch_needed();
+                let earliest = now.saturating_sub(budget as u64);
+                if first.device_frame < earliest {
+                    // Still accept every contiguous capture, including MIDI,
+                    // automation and disk takes. Only skip expired monitor
+                    // output. Bound catch-up by CaptureInput's block limit.
+                    late = true;
+                    limit = (earliest - first.device_frame).min(4096) as usize;
+                } else {
+                    limit = limit.min(budget);
+                }
+            }
+            if limit == 0 { break; }
+            let capture_clock=crate::workstation::capture_timeline::CaptureClock::new(&transport.snapshot(),first.playback_position,limit,first.playing,first.generation,first.playback_sequence)?;
+            let count=self.capture_pending.iter().take(limit).enumerate().take_while(|(i,f)|
                 f.generation==first.generation && f.playing==first.playing && f.recording==first.recording &&
                 f.physical_count==first.physical_count && f.virtual_mic_available==first.virtual_mic_available &&
                 f.device_frame==first.device_frame+*i as u64 &&
@@ -655,14 +716,21 @@ impl State {
             capture["capture_status"]=accepted.clone();
             // The bottom history sees the same accepted native block once,
             // even while the DAW/UI is closed. It is not another recorder.
-            self.retrospective_error=self.retrospective.observe(&capture).err();
+            if let Some(history)=self.retrospective.as_mut(){self.retrospective_error=history.observe(&capture).err();}
             if self.capture_blocks.len()==8 {self.capture_blocks.pop_front();self.capture_observer_dropped+=1;}
             self.capture_blocks.push_back(capture);
+            if late {
+                self.monitor_skipped_frames = self.monitor_skipped_frames.saturating_add(count as u64);
+                // The device can advance the song during a playback underrun.
+                // The next fresh render must start at the recovered cursor.
+                transport.catch_up();
+                continue;
+            }
             if !render {continue;}
             let revision=accepted["revision"].as_u64().ok_or("capture revision required")?;
             self.render_revision=Some(revision);
             let mut request=json!({"document_revision":revision,"sample_rate":self.rate,
-                "start_frame":transport.next_frame(),"frames":count,"instrument":"cardinal_sine","publish_visualization":true,
+                "start_frame":transport.next_frame(),"frames":count,"instrument":"cardinal_sine","metronome_live":true,"publish_visualization":true,
                 "monitor_only":!first.playing,"capture_start_frame":first.device_frame,"live_inputs":live});
             let mut render_clock=transport.render_clock();
             if !first.playing{render_clock.as_object_mut().unwrap().remove("loop_range");}
@@ -689,12 +757,16 @@ impl State {
         let status=self.transport.as_ref().ok_or("capture transport missing")?.snapshot();
         if playing&&status["loop_enabled"]==true&&status["loop_end_frame"].as_u64().is_some_and(|end|position<end){request["loop_start_frame"]=status["loop_start_frame"].clone();request["loop_end_frame"]=status["loop_end_frame"].clone();}
         host.invoke("WorkstationDataSystem.CaptureInput",request)?;
-        if !playing{self.midi_pending.retain(|e|e["source"]=="preview");self.retrospective.buffer.release_keyboard(clock);}
+        if !playing{self.midi_pending.retain(|e|e["source"]=="preview");if let Some(history)=self.retrospective.as_mut(){history.buffer.release_keyboard(clock);}}
         self.recording=recording;
         let transport=self.transport.as_mut().ok_or("transport missing during capture transition")?;
         transport.set_recording(recording);
         transport.set_playing(playing);
-        if preserve_plate_tail {transport.seek_preserving_plate_tail(position)?;}else{transport.seek(position)?;}
+        let count=if playing{
+            host.workstation.with(|d|Ok(d.start_clicks(position,self.rate as u32,recording)))?
+        }else{None};
+        if let Some(plan)=count { transport.seek_with_count_in(position,plan)?; }
+        else if preserve_plate_tail {transport.seek_preserving_plate_tail(position)?;}else{transport.seek(position)?;}
         self.render_revision=None;
         Ok(())
     }
@@ -766,44 +838,17 @@ impl State {
         // Speaker mute gates the callback, not the prepared spatial routes, so
         // re-enabling while the computer owns input can use the current pose.
         if transport.world() {
-            if let Some(geometry) = host.ray_audio.terrain_geometry.as_ref() {
-                let key=(geometry.revision(),position.map(f64::to_bits));
-                if host.ray_audio.terrain_worker.is_some() {
-                    // Routing gain/pan follows the current listener. Visibility
-                    // uses the latest completed bounded acoustic observation.
-                    if host.ray_audio.terrain_rig.len()!=self.cabinets.len(){return Ok(());}
-                    self.rig_visibility=Some((key.0,key.1,host.ray_audio.terrain_rig.clone()));
-                } else if self.rig_visibility.as_ref().is_none_or(|(revision,pose,hits)|
-                    (*revision,*pose)!=key || hits.len()!=self.cabinets.len()) {
-                    let hits=self.cabinets.iter().map(|cabinet| {
-                        let delta=crate::audio::sub(position,cabinet.position);
-                        let distance=crate::audio::length(delta);
-                        if distance>0.04 && distance<180. {
-                            geometry.trace(cabinet.position,crate::audio::unit(delta),distance-0.02)
-                        } else {None}
-                    }).collect();
-                    self.rig_visibility=Some((key.0,key.1,hits));
-                }
-                for (i, cabinet) in self.cabinets.iter().enumerate() {
-                    let delta = crate::audio::sub(position, cabinet.position);
-                    let distance = crate::audio::length(delta);
-                    let hit = self.rig_visibility.as_ref().unwrap().2[i];
-                    let visible = distance < 180. && hit.is_none();
-                    let gains=if visible {[1.;3]} else if host.ray_audio.terrain_worker.is_some() {
-                        host.ray_audio.terrain_rig_bands.get(i).copied().unwrap_or([0.;3])
-                    } else {
-                        let entry=self.diffraction_cache.entry(cabinet.id).or_insert((u64::MAX,[0;3],[0.;3]));
-                        if (entry.0,entry.1)!=key {*entry=(key.0,key.1,cabinet.propagation(position,geometry.as_ref()));}
-                        entry.2
-                    };
-                    let mut route=cabinet.route(position,right,true);
-                    for band in 0..3 {route.bands[band]*=gains[band];}
-                    routes.voices[i]=route;
-                    if distance < 180. {
-                        segments.push(json!({"from":cabinet.position,"to":hit.map_or(position,|h|h.position),"source":cabinet.id,"kind":if visible{"visible"}else{"blocked"}}));
-                    }
-                }
-                routes.count = self.cabinets.len();
+            // The worker and synchronous adapter publish the same typed
+            // observations. A late result from another rig must never drive
+            // a new cabinet with a matching array index.
+            let rig = &host.ray_audio.engine.rig;
+            for (cabinet, response) in self.cabinets.iter().zip(rig) {
+                if !response.matches(cabinet) { continue; }
+                routes.voices[routes.count] = cabinet.route(position, right, response.pre_falloff);
+                routes.count += 1;
+                let kind = if response.obstruction.is_some() { "blocked" } else { "visible" };
+                segments.push(json!({"from":position,"to":response.obstruction.unwrap_or(cabinet.position),
+                    "source":cabinet.id,"kind":kind}));
             }
         }
         // Full publication queues retain the previous complete routing snapshot.
@@ -813,30 +858,11 @@ impl State {
             let position=vector(&listener["position"])?;
             let forward=vector(&listener["forward"])?;
             if let Some(state)=host.ray_audio.microphone_terrain.as_ref() {
-                if let Some(geometry)=state.terrain_geometry.as_ref() {
-                    for (i,cabinet) in self.cabinets.iter().enumerate() {
-                        let delta=crate::audio::sub(position,cabinet.position);
-                        let distance=crate::audio::length(delta);
-                        let hit=if state.terrain_worker.is_some() {
-                            state.terrain_rig.get(i).copied().flatten()
-                        }else if distance>0.04 && distance<180. {geometry.trace(cabinet.position,crate::audio::unit(delta),distance-0.02)}else{None};
-                        let ready=state.terrain_worker.is_none()||state.terrain_rig.len()==self.cabinets.len();
-                        let mut route=cabinet.route(position,[0.;3],ready);
-                        if ready&&hit.is_some()&&state.terrain_worker.is_some(){
-                            for band in 0..3 {route.bands[band]*=state.terrain_rig_bands.get(i).copied().unwrap_or([0.;3])[band];}
-                        } else if ready&&hit.is_some(){
-                            let key=(geometry.revision(),position.map(f64::to_bits));
-                            let entry=self.microphone_diffraction_cache.entry(cabinet.id).or_insert((u64::MAX,[0;3],[0.;3]));
-                            if (entry.0,entry.1)!=key{*entry=(key.0,key.1,cabinet.propagation(position,geometry.as_ref()));}
-                            for band in 0..3 {route.bands[band]*=entry.2[band];}
-                        }
-                        let direction=crate::audio::unit(crate::audio::sub(cabinet.position,position));
-                        let cardioid=if distance<1e-4{1.}else{0.5*(1.+crate::audio::dot(direction,forward)).clamp(0.,2.)};
-                        route.left=0.5;route.right=0.5;
-                        for gain in &mut route.bands {*gain*=cardioid as f32;}
-                        mic_routes.voices[i]=route;
-                    }
-                    mic_routes.count=self.cabinets.len();
+                for (cabinet,response) in self.cabinets.iter().zip(&state.engine.rig) {
+                    if !response.matches(cabinet) { continue; }
+                    mic_routes.voices[mic_routes.count] =
+                        cabinet.microphone(position,forward,response.pre_falloff);
+                    mic_routes.count += 1;
                 }
             }
         }
@@ -909,7 +935,7 @@ impl State {
         if let Err(e)=host.invoke("BirdSystem.Close", Value::Null) { first.get_or_insert(e); }
         if let Some(sound) = self.sound.clone() {
             let id = sound["entity"].as_u64().ok_or("sound Entity required")?;
-            let native_owned = if cfg!(target_os = "ios") {
+            let native_owned = if crate::platform_profile::CURRENT.mobile_audio() {
                 host.ios_audio.prepared_entity() == Some(id)
             } else {
                 host.audio.prepared_entity() == Some(id)
@@ -970,7 +996,6 @@ impl State {
         self.microphone_geometry=None;
         self.microphone_batch_active=false;
         self.next_microphone_geometry_capture=0.;
-        self.rig_visibility=None;
         if let Err(error) = host.invoke("RayTracedAudioSystem.Invalidate", Value::Null) {
             first.get_or_insert(error);
         }
@@ -1018,11 +1043,12 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             Ok(state.browser_preview.status(transport))
         },
         "Retrospective" => {
-            state.retrospective.inputs=state.physical_input_ports.clone();
-            state.retrospective.buffer.native_dropped_frames=state.capture.as_ref().map_or(0,|r|r.dropped_frames());
             let playback=state.playback_status();
+            let history=state.retrospective.as_mut().ok_or("Capture history is unavailable")?;
+            history.inputs=state.physical_input_ports.clone();
+            history.buffer.native_dropped_frames=state.capture.as_ref().map_or(0,|r|r.dropped_frames());
             let playhead=playback["position_frame"].as_u64().unwrap_or(0);
-            let mut result=state.retrospective.command(host,input,state.rate as u32,playhead,state.recording)?;
+            let mut result=history.command(host,input,state.rate as u32,playhead,state.recording)?;
             if input["action"]=="listeners"{result["capture_error"]=json!(state.retrospective_error);result["native_dropped_frames"]=json!(state.capture.as_ref().map_or(0,|r|r.dropped_frames()));}
             Ok(result)
         },
@@ -1031,17 +1057,22 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
         "MidiInput" => {
             let reader=state.capture.as_ref().ok_or("MIDI input requires the native sample clock")?;
             let id=input["track"].as_str().ok_or("MIDI input track required")?;
+            let mut event=if let Some((cc,value))=crate::workstation::midi_capture::controller(&input)? {
+                json!({"track":id,"source":"keyboard","controller":cc,"value":value})
+            } else {
             let pitch=input["pitch"].as_u64().filter(|p|*p<=127).ok_or("MIDI input pitch must be 0..127")?;
             let velocity=input["velocity"].as_f64().filter(|v|v.is_finite()&&(0. ..=1.).contains(v)).ok_or("MIDI input velocity must be 0..1")?;
             let source=input["source"].as_str().unwrap_or("keyboard");
             if !matches!(source,"keyboard"|"preview"){return Err("MIDI input source must be keyboard or preview".into());}
             let tuning_cents=crate::workstation::piano_tuning::cents(&input["tuning_cents"],pitch as u8)?;
+            json!({"track":id,"pitch":pitch,"tuning_cents":tuning_cents,"velocity":velocity,"source":source})
+            };
             let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
             if !snapshot["tracks"].as_array().is_some_and(|tracks|tracks.iter().any(|t|t["id"]==id&&t["kind"]=="midi")){return Err("MIDI input target must be an existing MIDI track".into());}
             if state.midi_pending.len()>=8192{return Err("MIDI input queue capacity reached".into());}
             let frame=reader.next_device_frame();
-            let mut event=json!({"capture_frame":frame,"track":id,"pitch":pitch,"tuning_cents":tuning_cents,"velocity":velocity,"source":source});
-            if cfg!(target_os="wasi") && velocity==0. && source=="keyboard" {
+            event["capture_frame"]=json!(frame);
+            if crate::platform_profile::CURRENT.browser_host() && event["velocity"]==0. && event["source"]=="keyboard" {
                 if let Some(ms)=input["browser_gate_ms"].as_f64().filter(|ms|(0.0..=250.0).contains(ms)) {
                     event["browser_gate_ms"]=json!(ms);
                 }
@@ -1087,15 +1118,17 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             state.rate = rate.round() as u64;
             // Independent histories allocate blocks only for opted-in listeners.
             // The old 30-second MIC/PLAYER buffer is a dormant compatibility API.
-            state.retrospective.prepare(state.rate as u32);
+            if crate::workstation::retrospective_runtime::ENABLED {
+                state.retrospective.get_or_insert_with(Default::default).prepare(state.rate as u32);
+            }
             #[cfg(target_os = "wasi")]
             { state.browser_queue_preview = std::env::var("WORMWOOD_BROWSER_PLUGIN_QUEUE").as_deref() == Ok("1");
                 state.browser_deep_lookahead = std::env::var("WORMWOOD_BROWSER_DEEP_LOOKAHEAD").as_deref() == Ok("1"); }
             state.preparation_block_frames = info["preparation_frames"].as_u64().or_else(||info["buffer_frames"].as_u64()).or_else(||info["nominal_buffer_frames"].as_u64()).unwrap_or(256).clamp(64,1024) as usize;
-            if cfg!(target_os="macos") && host.system_enabled("PluginConnectionSystem") && host.system_enabled("AudioWorkstationSystem") {
+            if crate::platform_profile::CURRENT.desktop_plugins() && host.system_enabled("PluginConnectionSystem") && host.system_enabled("AudioWorkstationSystem") {
                 host.invoke("AudioWorkstationSystem.PreparePlugins", Value::Null)?;
             }
-            if matches!(crate::platform_profile::CURRENT, crate::platform_profile::Target::MacOS | crate::platform_profile::Target::Windows) && host.system_enabled("PluginConnectionSystem") {
+            if crate::platform_profile::CURRENT.desktop_plugins() && host.system_enabled("PluginConnectionSystem") {
                 host.invoke("PluginConnectionSystem.Command", json!({"op":"prepare_rate","sample_rate":state.rate}))?;
             }
             state.physical_input_ports=serde_json::from_value(info["physical_input_ports"].clone()).unwrap_or_default();
@@ -1108,6 +1141,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             state.capture=Some(host.chuck.take_input_capture()?);
             state.virtual_mic_available=false;
             state.capture_pending.clear();state.capture_blocks.clear();state.midi_pending.clear();state.capture_observer_dropped=0;state.capture_discarded_frames=0;
+            state.monitor_skipped_frames=0;
             state.recording=false;
             transport.set_monitoring(true);
             transport.set_world(world);
@@ -1116,8 +1150,6 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 let zero=document["timeline_zero_seconds"].as_f64().unwrap_or(0.);
                 transport.initialize_origin((zero*state.rate as f64).round()as u64)?;
             }
-            state.rig_visibility=None;
-            state.diffraction_cache.clear();state.microphone_diffraction_cache.clear();
             state.cabinets = host.theatre.cabinets();
             if state.cabinets.len() > crate::audio::line_array::MAX_CABINETS {
                 return Err("theatre cabinet budget exceeded".into());
@@ -1239,6 +1271,8 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                     state.pump(host,false)?;
                 }
                 "play" => {
+                    let origin=start.unwrap_or_else(||transport.position());
+                    host.workstation.with(|d|Ok(d.start_clicks(origin,state.rate as u32,false)))?;
                     state.playback_error = None;
                     if let Some(start) = start {
                         transport.seek(start)?;
@@ -1319,7 +1353,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             sources.extend(ambient.iter().cloned());
             host.audio_visualizer.sources=json!(sources);
             state.source_count_max = state.source_count_max.max(sources.len());
-            let async_geometry=cfg!(target_os="macos") && !cfg!(test)
+            let async_geometry=crate::platform_profile::CURRENT.scene_workers() && !cfg!(test)
                 && std::env::var("WORMWOOD_GAME_ACOUSTICS_SYNC").as_deref()!=Ok("1");
             if async_geometry && state.geometry_worker.is_none(){
                 state.geometry_worker=Some(crate::base_system::layer_two::terrain_geometry_system::Worker::start()?);
@@ -1752,6 +1786,60 @@ mod source_observation_tests {
     }
 
     #[test]
+    fn metronome_count_in_holds_the_cursor_and_excludes_preroll_from_recording(){
+        use crate::audio::input_capture::{self,Frame};
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let directory=std::env::temp_dir().join(format!("wormwood-count-in-{}",crate::platform_runtime::process_id()));
+        let mut host=Host::load_paths(root,&directory).unwrap();
+        host.invoke("WorkstationDataSystem.PutTrack",json!({"document_revision":0,"id":"mic","name":"Mic","kind":"audio"})).unwrap();
+        host.invoke("WorkstationDataSystem.SetTrackMix",json!({"document_revision":1,"id":"mic","arm_mode":1,"input_monitor_mode":2,"output_bus_l":"L","output_bus_r":"R"})).unwrap();
+        // Set up the stock insert directly. PluginConnectionSystem.Command
+        // is scheduled by the insert UI, not by this audio-worker fixture.
+        host.workstation.with(|doc|{
+            let added=doc.plugins.command(&json!({"op":"add","track":"mic","track_kind":"audio","stock":"Metronome"}))?;
+            doc.plugins.command(&json!({"op":"stock_parameter","id":added["inserts"][0]["id"],"parameter":"count","value":1}))
+        }).unwrap();
+        let mut state=State::default();let mut output=state.test_prepare_transport(8000,Value::Null);
+        let(mut writer,reader)=input_capture::prepare(8000).unwrap();state.capture=Some(reader);
+        state.control_capture(&mut host,"record",Some(8000)).unwrap();
+        output.begin_block();
+        let mut peak=0f32;
+        let mut downbeat=0f32;
+        for i in 0..4016 {
+            if i==256 {
+                output.end_block(256);
+                state.pump_capture(&mut host,true).unwrap();
+                assert!(state.capture_blocks.is_empty());
+                output.begin_block();
+            }
+            let (position,playing)=output.capture_position();
+            assert_eq!(output.counting_in(),i<4000);
+            assert_eq!(position,8000+(i as u64).saturating_sub(4000));
+            let mut f=Frame{generation:output.capture_generation(),playback_position:position,
+                playback_sequence:output.capture_sequence(),playing,recording:output.capture_recording(),
+                counting_in:output.counting_in(),physical_count:1,..Frame::default()};
+            f.physical[0]=if i<4000{0.1}else{0.7};
+            assert!(writer.push(f));
+            let audio=output.frame();
+            if i<4000{peak=peak.max(audio[0].abs());}
+            else{downbeat=downbeat.max(audio[0].abs());}
+        }
+        output.end_block(4016-256);
+        assert!(peak>0.01);
+        assert!(downbeat>0.01);
+        state.pump_capture(&mut host,false).unwrap();
+        state.capture_transition(&mut host,false,false,8016).unwrap();
+        let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null).unwrap();
+        assert_eq!(snapshot["clips"].as_array().unwrap().len(),1);
+        let replay=host.invoke("WorkstationDataSystem.RenderRange",json!({"document_revision":snapshot["revision"],"sample_rate":8000,"start_frame":7999,"frames":18})).unwrap();
+        for i in 0..18 {
+            let expected=if i==0||i==17{0.}else{0.7};
+            assert!((replay["lsffr"][i][0].as_f64().unwrap()-expected).abs()<1e-6);
+        }
+        drop(host);let _=std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn one_sample_loop_capture_is_one_worker_block_and_one_decoded_source() {
         use crate::audio::input_capture::{self,Frame};
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1820,6 +1908,123 @@ mod source_observation_tests {
         drop(host);let _=std::fs::remove_dir_all(out);
         }
     }
+    #[test]
+    fn late_monitor_skips_only_old_audio_and_preserves_the_whole_take() {
+        use crate::audio::input_capture::Frame;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let out = std::env::temp_dir().join(format!("wormwood-late-monitor-{}",crate::platform_runtime::process_id()));
+        let mut host = Host::load_paths(root,&out).unwrap();
+        host.invoke("WorkstationDataSystem.PutTrack",json!({"document_revision":0,"id":"mic","name":"Mic","kind":"audio"})).unwrap();
+        host.invoke("WorkstationDataSystem.SetTrackMix",json!({"document_revision":1,"id":"mic","input_monitor_mode":2,"arm_mode":1,"output_bus_l":"L","output_bus_r":"R"})).unwrap();
+        let mut state = State::default();
+        let mut output = state.test_prepare_transport(48000,Value::Null);
+        let mut writer = state.test_attach_capture();
+        state.preparation_block_frames = 128;
+        state.preparation_active = true;
+        state.transport.as_mut().unwrap().set_preparation_quantum(128);
+        state.capture_transition(&mut host,true,true,0).unwrap();
+        let generation = state.transport.as_ref().unwrap().generation();
+        // The first 128 frames are already queued when the worker falls behind.
+        // Preserve them, skip stale monitoring and recover at the latest 128.
+        const TOTAL: usize = 9857;
+        let sample = |i: usize| (i+1) as f32 / 16384.;
+        for i in 0..TOTAL {
+            let mut frame = Frame {generation, playing:true, recording:true, physical_count:1,
+                playback_position:i as u64, playback_sequence:i as u64, ..Frame::default()};
+            frame.physical[0] = sample(i);
+            assert!(writer.push(frame));
+            if i==127 {state.pump_capture(&mut host,true).unwrap();}
+        }
+        for _ in 0..5 {state.pump_capture(&mut host,true).unwrap();}
+        assert_eq!(state.playback_status()["queued_frames"],256);
+        assert_eq!(state.monitor_skipped_frames,(TOTAL-256) as u64);
+        assert_eq!(state.capture_discarded_frames,0);
+        assert_eq!(state.capture.as_ref().unwrap().dropped_frames(),0);
+        output.begin_block();
+        for i in (0..128).chain(TOTAL-128..TOTAL) {
+            assert_eq!(output.frame(), [sample(i);2]);
+        }
+        output.end_block(256);
+        let status = host.invoke("WorkstationDataSystem.CaptureStatus",Value::Null).unwrap();
+        assert_eq!(status["pending_frames"],TOTAL);
+        state.capture_transition(&mut host,false,false,TOTAL as u64).unwrap();
+        let snapshot = host.invoke("WorkstationDataSystem.Snapshot",Value::Null).unwrap();
+        assert_eq!(snapshot["clips"].as_array().unwrap().len(),1);
+        for start in (0..TOTAL).step_by(1024) {
+            let count = (TOTAL-start).min(1024);
+            let replay = host.invoke("WorkstationDataSystem.RenderRange",json!({"document_revision":snapshot["revision"],"sample_rate":48000,"start_frame":start,"frames":count})).unwrap();
+            for i in 0..count {assert_eq!(replay["lsffr"][i][0].as_f64().unwrap() as f32,sample(start+i));}
+        }
+        drop(state); drop(host);
+        let _ = std::fs::remove_dir_all(out);
+    }
+
+    // Exercise the real keyboard maps, native capture clock, document instrument,
+    // output queue and mixer. Delay is counted in samples, independent of CI speed.
+    #[test]
+    fn keyboard_monitor_recovers_after_a_producer_stall() {
+        use crate::audio::input_capture::Frame;
+        use crate::workstation::midi_keyboard::{Keys, Sender};
+        const BLOCK: usize = 256;
+        let mut worst = 0;
+        for mode in ["qwerty", "piano", "chords"] {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            let out = std::env::temp_dir().join(format!("wormwood-key-delay-{}-{mode}", crate::platform_runtime::process_id()));
+            let mut host = Host::load_paths(root, &out).unwrap();
+            host.invoke("WorkstationDataSystem.PutTrack", json!({"document_revision":0,"id":"keys","name":"Keys","kind":"midi"})).unwrap();
+            host.invoke("WorkstationDataSystem.SetTrackMix", json!({"document_revision":1,"id":"keys","output_bus_l":"L","output_bus_r":"R"})).unwrap();
+            let mut state = State::default();
+            let mut output = state.test_prepare_transport(48000, Value::Null);
+            state.preparation_block_frames = BLOCK;
+            state.preparation_active = true;
+            state.transport.as_mut().unwrap().set_preparation_quantum(BLOCK);
+            let mut writer = state.test_attach_capture();
+            let frame = Frame {generation:1, ..Frame::default()};
+            // A stall must not turn spare ring storage into permanent monitoring delay.
+            for _ in 0..16383 { assert!(writer.push(frame)); }
+            for _ in 0..40 { state.pump_capture(&mut host, true).unwrap(); }
+            let queued = state.playback_status()["queued_frames"].as_u64().unwrap();
+            host.environment_audio = state;
+            let mut sender = Sender::default();
+            let mut keys = Keys::default();
+            keys.focused = true;
+            match mode {
+                "qwerty" => {sender.choose_full(); keys.full[12] = true;}
+                "piano" => {sender.choose_mode(false); keys.down[4] = true;}
+                _ => {sender.choose_mode(true); keys.chords[3] = true;}
+            }
+            sender.update(&keys, Some("keys"), false, 0., None);
+            let events = sender.events();
+            assert_eq!(events.len(), if mode == "chords" {3} else {1});
+            for e in &events {
+                let ack = host.invoke("EnvironmentAudioSystem.MidiInput", e.request()).unwrap();
+                assert_eq!(ack["capture_frame"], 16383);
+                sender.acknowledge(e);
+            }
+            let mut state = std::mem::take(&mut host.environment_audio);
+            let mut onset = None;
+            for block in 0..72 {
+                output.begin_block();
+                for i in 0..BLOCK {
+                    if output.frame()[0].abs() > 0.000001 {
+                        onset.get_or_insert(block * BLOCK + i);
+                    }
+                    assert!(writer.push(frame));
+                }
+                output.end_block(BLOCK);
+                state.pump_capture(&mut host, true).unwrap();
+                if onset.is_some() {break;}
+            }
+            let onset = onset.expect("keyboard must sound");
+            eprintln!("{mode}: {queued} queued frames, first nonzero sample at {onset}");
+            worst = worst.max(onset);
+            assert_eq!(state.capture.as_ref().unwrap().dropped_frames(), 0);
+            drop(state); drop(host);
+            let _ = std::fs::remove_dir_all(out);
+        }
+        assert!(worst <= 2 * BLOCK + 1, "late keyboard onset at {worst} samples");
+    }
+
     #[test]
     fn midi_input_adapter_uses_native_clock_and_does_not_close_on_invalid_event() {
         use crate::audio::input_capture::{self,Frame};

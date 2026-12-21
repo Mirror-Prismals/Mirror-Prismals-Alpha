@@ -23,7 +23,26 @@ pub(crate) struct Mesh {
 }
 #[derive(Default,Clone,Copy,Debug,PartialEq,serde::Serialize)]
 pub(crate) struct VisibilityStats {pub grid_cells:usize,pub grid_cells_skipped:usize,pub grid_samples:usize,pub authored_triangles_skipped:usize}
+const MAX_SURFACE_VERTICES:usize=196608;
 impl Mesh {
+    /// Rings emit independent triangles via Mesh::triangle. Rebase their
+    /// consecutive indices with the same cap and draw order as serial assembly.
+    fn append_ring(&mut self,mut ring:Self){
+        let base=self.vertices.len();
+        let count=ring.vertices.len().min(MAX_SURFACE_VERTICES-base);
+        self.truncated|=ring.truncated || count<ring.vertices.len();
+        if count==0 {return;}
+        debug_assert_eq!(ring.vertices.len(),ring.indices.len());
+        debug_assert!(ring.indices.iter().enumerate().all(|(i,&id)|i==id as usize));
+        if base==0 {
+            self.vertices=ring.vertices;
+            self.indices=ring.indices;
+        } else {
+            ring.vertices.truncate(count);
+            self.vertices.append(&mut ring.vertices);
+            self.indices.extend(base as u32..(base+count) as u32);
+        }
+    }
     pub fn remove_material_domains(&mut self,domains:&[crate::terrain::material_domain::Domain]) {
         for domain in domains {
             let old=std::mem::take(self);let mut next=Mesh::default();
@@ -49,7 +68,7 @@ impl Mesh {
         }
     }
     fn triangle(&mut self, mut p: [Vertex; 3]) {
-        if self.vertices.len() + 3 > 196608 {
+        if self.vertices.len() + 3 > MAX_SURFACE_VERTICES {
             self.truncated = true;
             return;
         }
@@ -135,18 +154,28 @@ fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f
     }
     mesh.visibility=VisibilityStats{grid_cells:side*side,grid_cells_skipped:cells.iter().filter(|&&v|!v).count(),grid_samples:needed.iter().filter(|&&v|v).count(),authored_triangles_skipped:0};
     let key=focus.map(f64::to_bits);
-    let previous=samples.as_ref().and_then(|cache|cache.as_ref())
-        .filter(|c|c.focus==key&&c.ocean==bodies.ocean&&c.generated==bodies.generated);
+    // Only inland hydrology hands us a reusable cache. A change in
+    // geometry or water state already drops it at the owning System.
+    // Recycle storage on movement, never old sample validity.
+    let mut ephemeral=None;
+    let grid=samples.unwrap_or(&mut ephemeral).get_or_insert_with(||SurfaceSamples {
+        focus:key, ocean:bodies.ocean, generated:bodies.generated,
+        points:vec![None;needed.len()], sampled:vec![false;needed.len()],
+    });
+    if grid.focus!=key || grid.ocean!=bodies.ocean || grid.generated!=bodies.generated {
+        grid.focus=key;
+        grid.ocean=bodies.ocean;
+        grid.generated=bodies.generated;
+        grid.sampled.fill(false);
+    }
+    let deep=len(focus)-crate::terrain::RADIUS < -18.;
     let sample=|x:usize,z:usize|{
-            let index=z*(side+1)+x;
-            if !needed[index]{return None;}
-            if let Some(cache)=previous {if cache.sampled[index]{return cache.points[index];}}
             let p = frame.world([
                 coordinates[x],
                 0.,
                 coordinates[z],
             ]);
-            let water = if len(focus)-crate::terrain::RADIUS < -18. {
+            let water = if deep {
                 bodies.depths_surface_boundary(p)
             } else {
                 bodies.natural_candidate_with_reuse(p, mean, ocean, terrain,sample_reuse).or_else(|| {
@@ -235,15 +264,21 @@ fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f
     // therefore never pays for an extra full-grid fill on each cache miss.
     // Turning in place fills newly visible entries; sampled dry points remain
     // distinguishable from entries that have not yet been evaluated.
-    let points=sample_grid(side,parallel,&sample);
-    if let Some(cache)=samples {
-        if cache.as_ref().is_none_or(|c|c.focus!=key||c.ocean!=bodies.ocean||c.generated!=bodies.generated){
-            *cache=Some(SurfaceSamples{focus:key,ocean:bodies.ocean,generated:bodies.generated,
-                points:vec![None;points.len()],sampled:vec![false;points.len()]});
-        }
-        let cache=cache.as_mut().unwrap();
-        for (i,&needed) in needed.iter().enumerate(){if needed{cache.points[i]=points[i];cache.sampled[i]=true;}}
-    }
+    // Local rays and both horizons read one immutable snapshot. Build
+    // ocean geography here to preserve its thread-local cache. The lake
+    // shares the sample workers. Always join before assembling triangles.
+    let ocean_ring=|m:&mut Mesh| {
+        if bodies.ocean && bodies.generated {super::horizon::append(m,frame,focus,mean,ocean,view);}
+    };
+    let lake_ring=|m:&mut Mesh| {
+        if bodies.generated {super::lake_horizon::append(m,frame,focus,view);}
+    };
+    let (mut sea,mut lake)=(Mesh::default(),Mesh::default());
+    let rings_ready=sample_grid(side+1,parallel,&needed,&mut grid.sampled,&mut grid.points,
+        &sample, ||ocean_ring(&mut sea), ||lake_ring(&mut lake));
+    // A cell only reads its four marked corners. Unmarked entries may still
+    // contain data from another pose, so both triangle loops must gate on cells.
+    let points=&grid.points;
     for z in 0..side {
         for x in 0..side {
             if !cells[z*side+x]{continue;}
@@ -259,8 +294,13 @@ fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f
     }
     // Distant ocean is appearance over the shared analytic landform, not a
     // replacement for the finite collision/occupancy snapshot above.
-    if bodies.ocean && bodies.generated {super::horizon::append(&mut mesh,frame,focus,mean,ocean,view);}
-    if bodies.generated {super::lake_horizon::append(&mut mesh,frame,focus,view);}
+    if rings_ready {
+        mesh.append_ring(sea);
+        mesh.append_ring(lake);
+    } else {
+        ocean_ring(&mut mesh);
+        lake_ring(&mut mesh);
+    }
     // Join abrupt drops between adjacent underground river surfaces with a
     // falling sheet. Water occupancy remains governed by the river query.
     if len(focus)-crate::terrain::RADIUS < -18. {
@@ -499,26 +539,75 @@ pub(crate) fn parcels(mesh: &mut Mesh, frame: Frame, water: &soft_body::State) {
 
 // Independent scalar samples retain their original row-major assembly order.
 // Scoped workers borrow immutable inputs; native graphics and Host stay on their owners.
-fn sample_grid<T:Send>(side:usize,parallel:bool,sample:&(impl Fn(usize,usize)->T+Sync))->Vec<T>{
-    let rows=side+1;
-    let chunk=|begin:usize,end:usize|{let mut out=Vec::with_capacity((end-begin)*rows);for z in begin..end{for x in 0..rows{out.push(sample(x,z));}}out};
-    if !parallel{return chunk(0,rows);}
-    std::thread::scope(|scope|{
-        let mut jobs=Vec::new();
-        for i in 0..3 {let a=rows*i/3;let b=rows*(i+1)/3;let build=&chunk;
-            match std::thread::Builder::new().name("mirror-water-samples".into()).spawn_scoped(scope,move||{let _scope=crate::host::performance_telemetry::Scope::new(crate::host::performance_telemetry::Category::GameLogic);build(a,b)}){
-                Ok(job)=>jobs.push((Some(job),None)),Err(_)=>jobs.push((None,Some(chunk(a,b))))
+/// Disjoint row bands let workers steal the expensive shoreline jobs without
+/// moving the mesh, copying hydrology or changing the order of its triangles.
+/// The caller waits only for this scope. No audio callback enters this pool.
+fn sample_grid<T: Send>(stride:usize, parallel:bool, needed:&[bool], sampled:&mut [bool],
+    points:&mut [T], sample:&(impl Fn(usize,usize)->T + Sync),
+    ocean_ring:impl FnOnce(),lake_ring:impl FnOnce()+Send)->bool {
+    static POOL:std::sync::OnceLock<Option<rayon_core::ThreadPool>>=std::sync::OnceLock::new();
+    let missing=needed.iter().zip(sampled.iter()).filter(|(need,have)| **need && !**have).take(256).count();
+    if missing==0 {return false;}
+    let fill=|base:usize, flags:&mut [bool], values:&mut [T]| {
+        for (i,(ready,value)) in flags.iter_mut().zip(values).enumerate() {
+            let index=base+i;
+            if needed[index] && !*ready {
+                *value=sample(index%stride,index/stride);
+                *ready=true;
             }
         }
-        let mut out=Vec::with_capacity(rows*rows);
-        for (job,ready) in jobs {let mut values=if let Some(job)=job{job.join().unwrap_or_else(|p|std::panic::resume_unwind(p))}else{ready.unwrap()};out.append(&mut values);}out
-    })
+    };
+    if parallel && missing>=256 {
+        let pool=POOL.get_or_init(||rayon_core::ThreadPoolBuilder::new()
+            .num_threads(3).thread_name(|i|format!("mirror-water-samples-{i}")).build().ok());
+        if let Some(pool)=pool {
+            let band=4*stride;
+            pool.in_place_scope(|scope| {
+                scope.spawn(move |_| {
+                    let _scope=crate::host::performance_telemetry::Scope::new(crate::host::performance_telemetry::Category::GameLogic);
+                    lake_ring();
+                });
+                for (i,(flags,values)) in sampled.chunks_mut(band).zip(points.chunks_mut(band)).enumerate() {
+                    let base=i*band;
+                    if !flags.iter().enumerate().any(|(j,ready)|needed[base+j] && !*ready) {continue;}
+                    let fill=&fill;
+                    scope.spawn(move |_| {
+                        let _scope=crate::host::performance_telemetry::Scope::new(crate::host::performance_telemetry::Category::GameLogic);
+                        fill(base,flags,values);
+                    });
+                }
+                ocean_ring();
+            });
+            return true;
+        }
+    }
+    fill(0,sampled,points);
+    false
 }
 #[cfg(test)]mod parallel_water_tests {
  use super::*;
+ #[test]
+ fn sample_only_newly_exposed_corners_and_reset_on_movement() {
+    let mut values=vec![usize::MAX;129*129];
+    let mut sampled=vec![false;values.len()];
+    for step in 0..4 {
+        if step==3 {sampled.fill(false);}
+        let needed:Vec<_>=(0..values.len()).map(|i|i%3!=step%3).collect();
+        let before=sampled.clone();
+        let calls=std::sync::atomic::AtomicUsize::new(0);
+        sample_grid(129,true,&needed,&mut sampled,&mut values,&|x,z|{
+            calls.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+            z*129+x+if step==3 {1}else{0}
+        },||{},||{});
+        assert_eq!(calls.into_inner(),(0..values.len()).filter(|&i|needed[i]&&!before[i]).count());
+        for i in 0..values.len(){if needed[i]{assert_eq!(values[i],i+usize::from(step==3));}}
+    }
+ }
  #[test]fn parallel_water_sampling_preserves_every_vertex_and_triangle(){
   let r=crate::terrain::RADIUS;let bodies=bodies::State::parse(&serde_json::json!({"ocean":false,"generated":true,"rivers":[],"sources":[],"pools":[{"min":[-40.,r-70.,-300.],"max":[40.,r-64.,-240.]}]})).unwrap();
-  for focus in [[0.,r+8.,0.],[20.,r-40.,-60.],[25.,r-64.,-272.]]{
+  let mut bodies=bodies;
+  bodies.ocean=true;
+  for focus in [[0.,r+8.,0.],[20.,r-40.,-60.],[25.,r-64.,-272.],[0.,r+100.,0.]]{
    let a=free_surfaces_impl(focus,[0.,0.,-1.],&bodies,0.,&Default::default(),&Default::default(),false);
    let b=free_surfaces_impl(focus,[0.,0.,-1.],&bodies,0.,&Default::default(),&Default::default(),true);
    assert_eq!(a.0.origin.map(f64::to_bits),b.0.origin.map(f64::to_bits));assert_eq!(a.1,b.1);

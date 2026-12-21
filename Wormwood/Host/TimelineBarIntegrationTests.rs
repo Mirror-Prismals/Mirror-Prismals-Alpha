@@ -1,5 +1,73 @@
 // Actual registered Host routes and audio queue; no device/window launch.
 #[test]
+fn before_zero_edit_keeps_music_loop_and_cursor_aligned_and_renders_audio() {
+    let mut h=traced_host();
+    h.invoke("WorkstationDataSystem.PutTrack",json!({"document_revision":0,"id":"a","name":"Audio","kind":"audio"})).unwrap();
+    h.invoke("WorkstationDataSystem.PutSource",json!({"document_revision":1,"id":"s","sample_rate":8000,"channels":1,"samples":vec![0.5;800]})).unwrap();
+    for (revision,id,start) in [(2,"intro",1.),(3,"main",3.)] {
+        h.invoke("WorkstationDataSystem.PutClip",json!({"document_revision":revision,"id":id,"track":"a","kind":"audio","source":"s",
+            "start_seconds":start,"duration_seconds":0.1,"source_offset_seconds":0.})).unwrap();
+    }
+    h.invoke("WorkstationDataSystem.EditClip",json!({"document_revision":4,"action":"marker","seconds":1.5})).unwrap();
+    h.workstation.with(|s|s.set_audio_punch(Some([1.,2.]))).unwrap();
+    h.stack.push((5,"AudioWorkstationSystem.Step".into()));
+    h.stack.push((5,"EnvironmentAudioSystem.Begin".into()));
+    let event=h.invoke("AudicleSystem.Create",Value::Null).unwrap();
+    h.invoke("AudicleSystem.Ready",event.clone()).unwrap();
+    h.invoke("AudicleSystem.Go",event.clone()).unwrap();
+    h.stack.pop();
+    let mut output=h.environment_audio.test_prepare_transport(8000,event);
+    let transport="EnvironmentAudioSystem.Transport";
+    let snapshot="WorkstationDataSystem.Snapshot";
+    let status="EnvironmentAudioSystem.Status";
+    h.invoke(transport,json!({"action":"loop","enabled":false,"loop_start_frame":8000,"loop_end_frame":32000})).unwrap();
+    h.invoke(transport,json!({"action":"seek","start_frame":2000})).unwrap();
+    let before=h.invoke(snapshot,Value::Null).unwrap();
+    let edit="WorkstationDataSystem.MoveClip";
+    assert!(h.invoke(edit,json!({"document_revision":5,"id":"missing","start_seconds":-30.})).is_err());
+    assert_eq!(h.invoke(snapshot,Value::Null).unwrap(),before);
+    h.invoke(edit,json!({"document_revision":5,"id":"intro","start_seconds":-2.25})).unwrap();
+    let doc=h.invoke(snapshot,Value::Null).unwrap();
+    assert_eq!(doc["revision"],6);
+    let zero=doc["timeline_zero_seconds"].as_f64().unwrap();
+    assert_eq!(doc["clips"][0]["start_seconds"],zero-2.25);
+    assert_eq!(doc["clips"][1]["start_seconds"],zero+3.);
+    assert_eq!(doc["markers"],json!([zero+1.5]));
+    assert_eq!(h.workstation.with(|s|Ok(s.audio_punch())).unwrap(),Some([zero+1.,zero+2.]));
+    let origin=(8000.*zero).round() as u64;
+    let audio=h.invoke(status,Value::Null).unwrap()["transport"].clone();
+    assert_eq!(audio["timeline_zero_frame"],origin);
+    assert_eq!(audio["position_frame"],origin+2000);
+    assert_eq!(audio["loop_start_frame"],origin+8000);
+    assert_eq!(audio["loop_end_frame"],origin+32000);
+    h.invoke("WorkstationDataSystem.Undo",json!({"document_revision":6})).unwrap();
+    let undone=h.invoke(snapshot,Value::Null).unwrap();
+    for key in ["clips","markers","timeline_zero_seconds"] {assert_eq!(undone[key],before[key]);}
+    assert_eq!(h.invoke(status,Value::Null).unwrap()["transport"]["position_frame"],2000);
+    h.invoke("WorkstationDataSystem.Redo",json!({"document_revision":7})).unwrap();
+    assert_eq!(h.invoke(snapshot,Value::Null).unwrap()["clips"],doc["clips"]);
+    h.invoke(transport,json!({"action":"play","start_frame":origin-18000})).unwrap();
+    output.begin_block();
+    let peak=(0..128).flat_map(|_|output.frame()).map(f32::abs).fold(0.,f32::max);
+    output.end_block(128);
+    assert!(peak>0.01,"negative-time audio was silent");
+    assert_eq!(h.invoke(transport,json!({"action":"stop"})).unwrap()["position_frame"],origin);
+    h.stack.clear();
+    let trace=h.trace.clone();drop(h);let _=fs::remove_file(trace);
+}
+#[test]
+fn before_zero_reversed_range_creates_one_clip_across_zero() {
+    let mut h=traced_host();
+    h.stack.push((5,"AudioWorkstationSystem.Step".into()));
+    h.invoke("WorkstationDataSystem.PutTrack",json!({"document_revision":0,"id":"m","name":"MIDI","kind":"midi"})).unwrap();
+    h.invoke("WorkstationDataSystem.CreateRangeClips",json!({"document_revision":1,"first_track":"m","last_track":"m","start_seconds":1.25,"end_seconds":-1.5})).unwrap();
+    let doc=h.invoke("WorkstationDataSystem.Snapshot",Value::Null).unwrap();
+    assert_eq!(doc["revision"],2);
+    assert_eq!(doc["clips"][0]["start_seconds"],doc["timeline_zero_seconds"].as_f64().unwrap()-1.5);
+    assert_eq!(doc["clips"][0]["duration_seconds"],2.75);
+    let trace=h.trace.clone();drop(h);let _=fs::remove_file(trace);
+}
+#[test]
 fn waveform_timeline_refreshes_signed_source_detail_for_zoom_and_pan(){
  let mut h=traced_host();
  h.invoke("WorkstationDataSystem.PutTrack",json!({"document_revision":0,"id":"a","name":"Audio","kind":"audio"})).unwrap();

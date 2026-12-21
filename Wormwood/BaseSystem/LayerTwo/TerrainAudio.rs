@@ -62,6 +62,13 @@ pub(crate) fn advance(state: &mut State, input: &Value) -> Result<Value, String>
     advance_parts(state, &input["geometry"], &input["listener"], &input["sources"], input["time"].as_f64().ok_or("audio time required")?)
 }
 pub(crate) fn advance_parts(state: &mut State, geometry_input: &Value, listener_input: &Value, sources_input: &Value, time: f64) -> Result<Value, String> {
+    advance_rig(state, geometry_input, listener_input, sources_input, time, &[])
+}
+
+pub(crate) fn advance_rig(
+    state: &mut State, geometry_input: &Value, listener_input: &Value,
+    sources_input: &Value, time: f64, cabinets: &[crate::audio::line_array::Cabinet],
+) -> Result<Value, String> {
     let revision = geometry_input["revision"]
         .as_u64()
         .ok_or("geometry revision required")?;
@@ -101,10 +108,11 @@ pub(crate) fn advance_parts(state: &mut State, geometry_input: &Value, listener_
         });
     }
     // Keep the full reflection batch, spreading its terrain queries across frames.
-    state.engine.advance_budgeted(
+    state.engine.advance_with_cabinets(
         geometry,
-        listener(listener_input)?,
+        receiver,
         &sources,
+        cabinets,
         time,
         1.,
         2,
@@ -121,7 +129,7 @@ struct Completed {
     geometry:Arc<crate::terrain::material_geometry::Surface>,
     responses:std::collections::BTreeMap<u64,crate::audio::acoustic::Response>,
     segments:Vec<crate::audio::acoustic::Segment>,
-    version:u64,escape:Option<f64>,rig:Vec<Option<crate::audio::geometry::Hit>>,rig_bands:Vec<[f32;3]>,plate:crate::audio::line_array::Routes,
+    version:u64,escape:Option<f64>,rig:Vec<crate::audio::acoustic::CabinetResponse>,plate:crate::audio::line_array::Routes,
 }
 pub(crate) struct Worker {
     requests:Option<mpsc::SyncSender<Request>>,
@@ -138,29 +146,16 @@ impl Worker {
         let thread=std::thread::Builder::new().name("mirror-terrain-acoustics".into()).spawn(move|| {
             let mut state=State::default();
             let mut plate=crate::audio::acoustic::State::default();
-            let mut rig_cache:Option<(u64,[u64;3],Vec<[f64;3]>,Vec<Option<crate::audio::geometry::Hit>>,Vec<[f32;3]>)>=None;
             while let Ok(request)=rx.recv() {
                 let _scope=crate::host::performance_telemetry::Scope::new(crate::host::performance_telemetry::Category::Audio);
-                let result=advance_parts(&mut state,&request.geometry,&request.listener,&request.sources,request.time)
+                let result=advance_rig(&mut state,&request.geometry,&request.listener,&request.sources,request.time,&request.cabinets)
                     .and_then(|snapshot|{
                         let geometry=state.terrain_geometry.as_ref().ok_or("acoustic geometry missing")?;
-                        let position=vector(&request.listener["position"])?;
-                        let key=(geometry.revision(),position.map(f64::to_bits));
-                        if rig_cache.as_ref().is_none_or(|(revision,pose,cabinets,_,_)|(*revision,*pose)!=key||*cabinets!=request.cabinets.iter().map(|c|c.position).collect::<Vec<_>>()){
-                            let hits:Vec<_>=request.cabinets.iter().map(|cabinet|{
-                                let cabinet=cabinet.position;
-                                let delta=crate::audio::sub(position,cabinet);let distance=crate::audio::length(delta);
-                                if distance>0.04 && distance<180.{geometry.trace(cabinet,crate::audio::unit(delta),distance-0.02)}else{None}
-                            }).collect();
-                            // Diffraction uses the same immutable geometry and listener as
-                            // visibility. Publish both together; never trace on the UI thread.
-                            let bands=request.cabinets.iter().zip(&hits).map(|(c,hit)|if hit.is_none(){[1.;3]}else{c.propagation(position,geometry.as_ref())}).collect();
-                            rig_cache=Some((key.0,key.1,request.cabinets.iter().map(|c|c.position).collect(),hits,bands));
-                        }
+                        let rig=state.engine.rig.clone();
                         let plate_routes=if let Some(radiators)=request.radiators {
                             crate::audio::plate_room::routes(&mut plate,geometry.as_ref(),listener(&request.listener)?,radiators,request.time,request.mono)?
                         }else{crate::audio::line_array::Routes::default()};
-                        Ok(Completed{plate:plate_routes,snapshot,rig:rig_cache.as_ref().unwrap().3.clone(),rig_bands:rig_cache.as_ref().unwrap().4.clone(),geometry:state.terrain_geometry.as_ref().ok_or("acoustic geometry missing")?.clone(),
+                        Ok(Completed{plate:plate_routes,snapshot,rig,geometry:state.terrain_geometry.as_ref().ok_or("acoustic geometry missing")?.clone(),
                         responses:state.engine.responses.clone(),segments:state.engine.debug.clone(),version:state.engine.version,escape:state.engine.escape})});
                 if done_tx.send(result).is_err(){break;}
             }
@@ -186,8 +181,7 @@ pub(crate) fn advance_async(state:&mut State,geometry:&Arc<Value>,listener:&Valu
             let result=result?;
             worker.snapshot=result.snapshot;
             state.terrain_geometry=Some(result.geometry);
-            state.terrain_rig=result.rig;
-            state.terrain_rig_bands=result.rig_bands;
+            state.engine.rig=result.rig;
             state.terrain_plate=result.plate;
             state.engine.responses=result.responses;state.engine.debug=result.segments;
             state.engine.version=result.version;state.engine.escape=result.escape;
@@ -222,15 +216,25 @@ pub(crate) fn advance_async(state:&mut State,geometry:&Arc<Value>,listener:&Valu
   let got=worker.completed.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
   assert_eq!(got.snapshot,expected);assert_eq!(got.geometry.revision(),1);
  }
- #[test]fn worker_cabinet_diffraction_matches_synchronous_geometry(){
-  let input=Arc::new(geometry());let position=[0.,crate::terrain::RADIUS+2.,0.];
-  let cabinet=crate::audio::line_array::Cabinet{id:1,bus:0,position:[2.,crate::terrain::RADIUS+2.,0.],forward:[-1.,0.,0.],up:[0.,1.,0.],horizontal:[90.;3],vertical:[60.;3],band_gain:[1.;3],gain:1.};
+ #[test]fn worker_and_sync_use_the_same_listener_transmission(){
+  let mut scene=geometry();
+  let position=[0.,crate::terrain::RADIUS+10_000.,0.];
+  scene["origin"]=serde_json::json!(position);
+  scene["venue"]=serde_json::json!({"revision":1,"origin":position,"triangles":[],
+    "solids":[{"min":[0.8,-0.6,-0.3],"max":[1.2,0.6,0.3]}]});
+  let input=Arc::new(scene);
+  let cabinet=crate::audio::line_array::Cabinet{id:1,bus:0,position:[2.,position[1],0.],forward:[-1.,0.,0.],up:[0.,1.,0.],horizontal:[90.;3],vertical:[60.;3],off_axis_pressure:[0.;3],band_gain:[1.;3],gain:1.};
   let surface=crate::terrain::material_geometry::Surface::parse(&input).unwrap();
-  let expected=cabinet.propagation(position,&surface);
+  assert!(!surface.visible(position,cabinet.position,64.));
+  let mut sync=State::default();
+  advance_rig(&mut sync,&input,&serde_json::json!({"position":position,"forward":[0.,0.,1.],"up":[0.,1.,0.]}),
+              &serde_json::json!([]),0.,std::slice::from_ref(&cabinet)).unwrap();
+  let expected=sync.engine.rig[0];
+  assert!(expected.obstruction.is_some() && expected.pre_falloff.iter().all(|&level| level > 0. && level < 1.));
   let worker=Worker::start().unwrap();
   worker.requests.as_ref().unwrap().send(Request{geometry:input,listener:serde_json::json!({"position":position,"forward":[0.,0.,1.],"up":[0.,1.,0.]}),sources:serde_json::json!([]),time:0.,cabinets:vec![cabinet],radiators:None,mono:false,retired:None}).unwrap();
   let got=worker.completed.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
-  assert_eq!(got.rig_bands,vec![expected]);assert_eq!(got.rig.len(),1);
+  assert_eq!(got.rig,vec![expected]);
  }
  #[test]fn worker_plate_routes_match_direct_solver(){
   let input=Arc::new(geometry());let position=[0.,crate::terrain::RADIUS+10.,0.];
@@ -328,4 +332,92 @@ mod wind_cover_tests {
         }
         assert_eq!(WindCover::default().position(&Ceiling,[0.;3],[1.,0.,0.],0.),[11.,0.,0.]);
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "timing diagnostic for the acoustic worker, no device"]
+fn cabinet_listener_workload() {
+    for origin in [[0., crate::terrain::RADIUS + 10_000., 0.], crate::theatre::foundation_origin()] {
+        eprintln!("theatre height {:.2} m", origin[1] - crate::terrain::RADIUS);
+        measure_rig(origin);
+    }
+}
+
+#[cfg(test)]
+fn measure_rig(origin: crate::audio::V) {
+    use crate::audio::{acoustic::Listener, add};
+    let venue = crate::theatre::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let surface = crate::terrain::material_geometry::Surface::parse(&serde_json::json!({
+        "revision":1,"origin":origin,"terrain":{"edits":[]},"underground":null,
+        "triangles":[],"solids":[],"tetrahedra":[],"wood":[],"venue":venue.geometry_snapshot(origin)
+    })).unwrap();
+    let rig = super::theatre_system::State {venue:Some(Arc::new(venue)), origin,..Default::default()}.cabinets();
+    assert_eq!(rig.len(),24);
+    let _ = crate::terrain::height([0.,1.,0.]);
+    for (name, start, step) in [
+        ("aisle", [0., 2., -8.], 0.04),
+        ("wing", [-19., 4., 25.], 0.04),
+        ("still", [-19., 4., 25.], 0.),
+        ("outside", [0., 1.6, -180.], 0.04),
+        ("distant", [0., 1.6, -800.], 0.04),
+        ("remote", [0., 1.6, -2000.], 0.04),
+    ] {
+        let mut times = Vec::new();
+        let mut engine = crate::audio::acoustic::State::default();
+        let sources = [Source {id:1,position:add(origin,[0.,3.,0.]),channel:0}];
+        for i in 0..120 {
+            let position = add(origin, add(start,[i as f64*step,0.,0.]));
+            let listener = Listener {position,forward:[0.,0.,1.],up:[0.,1.,0.]};
+            let clock=std::time::Instant::now();
+            engine.advance_with_cabinets(&surface,listener,&sources,&rig,i as f64/60.,1.,2).unwrap();
+            std::hint::black_box(&engine.rig);
+            times.push(clock.elapsed().as_secs_f64()*1000.);
+        }
+        times.sort_by(f64::total_cmp);
+        eprintln!("PA worker {name} ms mean {:.3} p50 {:.3} p95 {:.3} max {:.3}",times.iter().sum::<f64>()/120.,times[60],times[113],times[119]);
+    }
+}
+
+
+#[cfg(test)]
+#[test]
+fn theatre_entry_and_sealed_entry_use_the_same_rig_and_listener() {
+    use crate::audio::{acoustic::{Listener, RAYS, State as ListenerState}, add};
+    let venue = crate::theatre::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let origin = crate::theatre::foundation_origin();
+    let rig = super::theatre_system::State { venue:Some(Arc::new(venue)), origin,..Default::default() };
+    let mut scene = serde_json::json!({
+        "revision":1,"origin":origin,"terrain":{"edits":[]},"underground":null,
+        "triangles":[],"solids":[],"tetrahedra":[],"wood":[],
+        "venue":rig.venue.as_ref().unwrap().geometry_snapshot(origin)
+    });
+    let cabinets = rig.cabinets();
+    let listener = Listener {position:add(origin,[0.,1.6,-183.]),forward:[0.,0.,1.],up:[0.,1.,0.]};
+    let measure = |scene:&Value| {
+        let geometry=crate::terrain::material_geometry::Surface::parse(scene).unwrap();
+        let mut state=ListenerState::default();
+        for _ in 0..7 {
+            state.advance_with_cabinets(&geometry,listener,&[],&cabinets,0.,1.,RAYS).unwrap();
+            if !state.batch_active() { break; }
+        }
+        assert!(!state.batch_active());
+        assert_eq!(state.rig.len(),24);
+        let mut mean=[0f32;3];
+        for response in &state.rig {
+            for (m,g) in mean.iter_mut().zip(response.pre_falloff) { *m += g / 24.; }
+        }
+        mean
+    };
+    let open=measure(&scene);
+    // Leave both opening hints in place. A sealed aperture must fail the
+    // clear-leg checks even if the original architecture still lists it.
+    scene["venue"]["solids"].as_array_mut().unwrap().push(serde_json::json!({
+        "min":[-5.5,-0.1,-76.6],"max":[5.5,6.1,-75.4],"material":"stone"
+    }));
+    scene["revision"]=serde_json::json!(2);
+    let closed=measure(&scene);
+    eprintln!("theatre exterior mean transmission (low/mid/high) open {open:?}, sealed {closed:?}");
+    assert!(open[1] > 0. && open[1] > 2.*closed[1]);
+    assert!(closed[0] > closed[1] && closed[1] > closed[2]);
 }

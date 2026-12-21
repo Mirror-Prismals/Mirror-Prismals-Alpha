@@ -115,7 +115,15 @@ impl Worker {
         } else {
             let session = self.session.as_mut().ok_or("Worker must be opened first")?;
             match op {
-                "parameters" => json!({"parameters": session.parameter_info(None)?}),
+                "parameters" => {
+                    if let Some(index) = control.get("index") {
+                        let index = index.as_u64().and_then(|i|usize::try_from(i).ok())
+                            .filter(|i|*i<session.parameter_count()).ok_or("Invalid parameter index")?;
+                        json!({"parameters":[{"id":index,"value":session.get_parameter(index)?}]})
+                    } else {
+                        json!({"parameters": session.parameter_info(None)?})
+                    }
+                }
                 "set_parameter" => {
                     let index = control["index"]
                         .as_u64()

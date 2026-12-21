@@ -5,7 +5,7 @@ use crate::workstation::panel_motion::State;
 fn selection(value:Option<&str>,_macos:bool,_comparison:bool)->Option<bool>{
  match value{Some("bank")=>Some(true),Some("reference")=>Some(false),Some(_)=>None,None=>None}
 }
-fn selected_mode()->Option<bool>{selection(std::env::var("WORMWOOD_WORKSTATION_MOTION_INTERACTIVE").ok().as_deref(),cfg!(target_os="macos"),std::env::var_os("WORMWOOD_WORKSTATION_MOTION_COMPARE").is_some())}
+fn selected_mode()->Option<bool>{selection(std::env::var("WORMWOOD_WORKSTATION_MOTION_INTERACTIVE").ok().as_deref(),crate::platform_profile::CURRENT.native_desktop(),std::env::var_os("WORMWOOD_WORKSTATION_MOTION_COMPARE").is_some())}
 pub(crate) fn enabled()->bool{selected_mode().is_some()}
 pub(crate) fn bank_enabled()->bool{selected_mode()==Some(true)}
 pub(crate) fn context(embedded:bool,passthrough:bool,animated:bool,backend:&str)->bool{embedded&&passthrough&&!animated&&backend=="WebGPU"}

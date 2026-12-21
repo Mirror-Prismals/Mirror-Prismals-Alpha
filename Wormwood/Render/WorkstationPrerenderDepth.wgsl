@@ -2,10 +2,7 @@
 @group(0) @binding(7) var retainedDepthOut:texture_storage_2d_array<r32float,write>;
 @group(0) @binding(8) var retainedDepthIn:texture_2d_array<f32>;
 @fragment fn fs_retained(input:VertexOutput)->@location(0) vec4<f32> {
- let tf=max(length(dpdx(input.cameraData.xy)),length(dpdy(input.cameraData.xy)));
-  if(input.cameraMaterial>=300. && input.cameraMaterial<324.){return objectSurface(vec4<f32>(input.cameraData.xyz,input.cameraMaterial),tf);}
- if(input.cameraData.w>=99.5 && input.cameraData.w<=104.5){return theatreSample(input.cameraData);}
- if(input.cameraData.w>89.5){return vec4<f32>(input.cameraData.xyz,1.0);}
+ if input.cameraMaterial>89.5 {return theatreCameraColor(input);}
  let p=floor(input.position.xy);var total=vec3<f32>(0.0);
  // Mapping and bounds are sample independent. Keep the original operations.
  var coordinates:array<vec2<i32>,5>;var valid:u32=0u;

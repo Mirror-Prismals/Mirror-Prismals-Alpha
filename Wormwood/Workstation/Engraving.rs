@@ -422,13 +422,13 @@ impl Kit {
         for block in &blocks {
             // Browser catalog text is rendered by the smooth Canvas overlay.
             // Do not lay out hidden engraved duplicates or validate their fit.
-            if cfg!(target_arch="wasm32") && block.panel_index==2 {continue;}
+            if crate::platform_profile::CURRENT.browser_host() && block.panel_index==2 {continue;}
             // Settings/Load/Save/Origami now use page-two button geometry.
             // Retire the old static third-page specimen.
             if block.panel_index==3 {continue;}
             // The static desktop specimen is replaced by the live catalog.
             // Its labels and hit rectangles share PluginBrowser's layout.
-            if cfg!(target_os="macos") && block.panel_index==2 && !browser_groups.is_array() { continue; }
+            if crate::platform_profile::CURRENT.native_desktop() && block.panel_index==2 && !browser_groups.is_array() { continue; }
             let rect = rects[block.panel_index];
             let mut custom_surface = selected_style.as_ref()
                 .map(|kit| kit.surface(block.panel_index, view, motion, options))
@@ -623,8 +623,8 @@ mod tests {
                         kit.append(&mut rows, view, &snapshot, options).unwrap();
                         assert_eq!(rows.len(), BASE + ROWS);
                         assert!(rows.iter().flatten().all(|v| v.is_finite()));
-                        if cfg!(target_os="macos") { assert_eq!(rows[212][2],0.); } else { assert!(rows[212][2]>20.); }
-                        assert_eq!(rows[222][1], if cfg!(target_os="macos"){0.}else{4.}); // Only the non-desktop browser specimen remains.
+                        if !crate::platform_profile::CURRENT.touch() { assert_eq!(rows[212][2],0.); } else { assert!(rows[212][2]>20.); }
+                        assert_eq!(rows[222][1], if crate::platform_profile::CURRENT.touch(){4.}else{0.}); // Only the non-desktop browser specimen remains.
                         // Each sample's front is behind the table; changes preserve upright text.
                         for i in 0..rows[212][2] as usize {
                             let p = rows[BASE + 2 * i];
@@ -636,11 +636,10 @@ mod tests {
         }
     }
 
-    // Desktop catalog lettering is now in the pass-through native surface.
-    // Its component target coverage is tested through registered Step routes.
-    #[cfg(not(target_os="macos"))]
+    // Only touch retains the static specimen. Desktop tests exercise the live catalog above.
     #[test]
     fn browser_targets_contain_the_rendered_action_lettering() {
+        if !crate::platform_profile::CURRENT.touch() { return; }
         let kit = Kit::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
         assert_eq!(
             kit.manifest.demo_blocks[0]

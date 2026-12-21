@@ -75,8 +75,8 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             let optics = json!({"time":time,"murkiness":s.settings.murkiness,"sky_color_intensity":s.settings.sky_color_intensity,"neutral_reflection_intensity":s.settings.neutral_reflection_intensity,"sky_top":s.settings.sky_top,"sky_bottom":s.settings.sky_bottom,"light":s.settings.light,"planar_reflection":s.settings.planar_reflection&&surface.reflection_allowed,"micro_phase":phases(origin),"mean_height":surface.mean_height});
             let mut specs = Vec::new();
             for chunk in indices.chunks(24576) {
-                let rows:Vec<_>=chunk.iter().map(|&i|vertices.get(i as usize).copied().ok_or_else(||"invalid water index".to_owned())).collect::<Result<_,_>>()?;
-                if !rows.is_empty(){let packet=crate::water::presentation::Packet{frame:surface.frame,rows:std::sync::Arc::new(rows),indices:std::sync::Arc::new((0..chunk.len()as u32).collect()),optics:optics.clone(),ripples:json!(ripples)};
+                let (rows,local_indices)=crate::water::presentation::indexed_rows(vertices,chunk)?;
+                if !rows.is_empty(){let packet=crate::water::presentation::Packet{frame:surface.frame,rows:std::sync::Arc::new(rows),indices:std::sync::Arc::new(local_indices),optics:optics.clone(),ripples:json!(ripples)};
                     specs.push((Value::Null,Some(std::sync::Arc::new(packet)),origin));}
             }
             let trough = host.invoke("WaterSlideSystem.CollisionMesh", Value::Null)?;

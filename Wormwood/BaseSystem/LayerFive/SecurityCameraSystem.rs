@@ -8,6 +8,7 @@ pub(crate) fn dispatch(host:&mut Host,hook:&str,input:&Value)->Result<Value,Stri
   let aspect=input["aspect"].as_f64().ok_or("camera aspect required")?;
   let dt=input["dt"].as_f64().ok_or("camera dt required")?;
   let anchor=host.theatre.venue.as_ref().unwrap().computer_position;
+  if let Some(i)=input["preferred_camera"].as_u64(){host.security_cameras.prefer(page,i as usize);}
   let mut camera=host.security_cameras.update(page,host.theatre.origin,anchor,&input["keys"],dt,input["blocked"]==true,aspect)?;
   // Fixed stage rehearsal updates only the real theatre geometry/material pass.
   // Outdoor cameras retain their completed paused image and water animation.

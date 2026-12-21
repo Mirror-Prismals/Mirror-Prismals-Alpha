@@ -231,7 +231,7 @@ mod tests {
     use super::*;
     #[test]
     fn cave_snapshot_survives_planet_entity_appearance_validation() {
-        let caves: Value = serde_json::from_str(include_str!("Procedures/caves.json")).unwrap();
+        let caves: Value = serde_json::from_str(include_str!("Terrain/Fixtures/caves.json")).unwrap();
         let mut spec = json!({"kind":"visual","shader":"planet_surface","vertices":[[0.,0.,0.,1.,1.,1.],[1.,0.,0.,1.,1.,1.],[0.,1.,0.,1.,1.,1.]],"procedural":{"edits":[],"debris":[],"underground":caves}});
         let entity = Entity::from_spec(1, &spec).unwrap();
         assert_eq!(

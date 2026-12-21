@@ -2,6 +2,7 @@
 // Cardinal AutomationTrackSystem parameter enumeration. This runs on the
 // existing control/render-ahead owner, never the device callback.
 #include "Host/Vst3Host.h"
+#include "StockEqAutomation.h"
 #include "pluginterfaces/base/ustring.h"
 #include "json.hpp"
 #include <algorithm>
@@ -32,11 +33,8 @@ inline std::string title(const Steinberg::Vst::TChar* text,int size){
 }
 inline double finiteNormalized(double value){return std::isfinite(value)?std::clamp(value,0.,1.):0.;}
 template<class Insert> Json parameters(Insert& insert){
-    Json out=Json::array();if(insert.tuner||insert.balancePan||insert.sidechain)return out; if(insert.stock){
-        const char* labels[]={"GAIN","LOW HZ","HIGH HZ","LOW SLOPE","HIGH SLOPE","BYPASS"};
-        for(uint32_t i=0;i<6;++i)out.push_back({{"id",i},{"label",labels[i]},{"writable",true}});
-        return out;
-    }
+    Json out=Json::array();if(insert.tuner||insert.balancePan||insert.sidechain)return out;
+    if(insert.stock)return StockEqAutomation::parameters();
     auto append=[&](uint32_t id,std::string label,double value,bool writable){
         if(out.size()>=4096)throw std::runtime_error("Automation parameter count exceeds 4096");
         out.push_back({{"id",id},{"label",compact(label)},{"value",finiteNormalized(value)},{"writable",writable}});

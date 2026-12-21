@@ -766,7 +766,6 @@ mod tests {
                         .unwrap();
                     assert_eq!(rows.len(), BASE + ROWS);
                     assert_eq!(rows[12][0], 10.);
-                    let rects = panel_layout::layout(view, &motion.snapshot(), options).unwrap();
                     for i in 0..10 {
                         let panel = if i < 4 { 0 } else { 1 };
                         let asset_index = if i < 4 {
@@ -778,20 +777,20 @@ mod tests {
                         };
                         let a = &kit.manifest.assets[asset_index];
                         let pose = rows[192 + i * 2];
-                        let r = rects[panel];
-                        let mpp = 1.3 / height;
-                        let cut =
-                            panel_layout::optical_shape(r.width * mpp, r.height * mpp).unwrap();
-                        let c = r.center();
-                        let center = [(c[0] - width * 0.5) * mpp, (height * 0.5 - c[1]) * mpp];
+                        // Multiple panel pages and custom tables can move the
+                        // usable surface away from the enclosing gem's center.
+                        // Check actual mesh bounds against the mounted table.
+                        let table = panel_layout::resolved_surface(view,&motion.snapshot(),options,panel).unwrap();
+                        let center = table.origin;
+                        assert!(pose[3] > 0. && pose[3].is_finite());
                         for axis in 0..2 {
                             assert!(
                                 (pose[axis] as f64 + a.min[axis] * pose[3] as f64 - center[axis])
-                                    >= -cut.safe_rectangle_m[axis] * 0.5 - 1e-6
+                                    >= -table.size[axis] * 0.5 - 1e-6
                             );
                             assert!(
                                 (pose[axis] as f64 + a.max[axis] * pose[3] as f64 - center[axis])
-                                    <= cut.safe_rectangle_m[axis] * 0.5 + 1e-6
+                                    <= table.size[axis] * 0.5 + 1e-6
                             );
                         }
                         assert!(pose[2] as f64 + a.min[2] * pose[3] as f64 > 0.);

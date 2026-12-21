@@ -89,6 +89,41 @@ static void ExactRates(void) {
     Check([request[@"destination"] isEqualToString:MirrorExportWindow.destination], @"marshal the selected absolute destination");
 }
 
+static void SignedTimeline(void) {
+    Prepare(@48000, 1.);
+    [MirrorExportWindow configure:@{@"timeline_zero_seconds":@5, @"start_seconds":@2.75, @"end_seconds":@6}];
+    Check(MirrorExportWindow.startField.doubleValue == -2.25, @"start uses the arrangement ruler");
+    Check(MirrorExportWindow.endField.doubleValue == 1., @"end uses the arrangement ruler");
+    Start();
+    NSDictionary *request = Poll();
+    Check([request[@"start_seconds"] doubleValue] == 2.75, @"render starts at the first sample");
+    Check([request[@"end_seconds"] doubleValue] == 6., @"render ends at the correct storage time");
+}
+
+static void EncodingAndTap(void) {
+    Prepare(@48000, 1.);
+    [MirrorExportWindow.modeMenu selectItemAtIndex:2];
+    [MirrorExportWindow.depthMenu selectItemAtIndex:1];
+    [MirrorExportWindow formatChanged:nil];
+    Check(MirrorExportWindow.ditherButton.enabled, @"24-bit PCM offers dither");
+    Check(!MirrorExportWindow.stemFields.firstObject.enabled, @"lane names come from the timeline");
+    MirrorExportWindow.ditherButton.state = NSControlStateValueOn;
+    Start();
+    NSDictionary *request = Poll();
+    Check([request[@"mode"] isEqual:@"lanes"] && [request[@"bit_depth"] isEqual:@24] &&
+          [request[@"dither"] boolValue], @"lane PCM24 and dither reach the writer");
+    Check(!MirrorExportWindow.ditherButton.enabled, @"format is fixed during export");
+    Update(@{@"phase":@"completed", @"progress":@1});
+    [MirrorExportWindow.modeMenu selectItemAtIndex:1];
+    [MirrorExportWindow.depthMenu selectItemAtIndex:0];
+    [MirrorExportWindow formatChanged:nil];
+    Check(MirrorExportWindow.stemFields.firstObject.enabled, @"matrix names remain editable");
+    Check(!MirrorExportWindow.ditherButton.enabled && MirrorExportWindow.ditherButton.state==NSControlStateValueOff,
+          @"float excludes dither");
+    [MirrorExportWindow.modeMenu selectItemAtIndex:0];
+    [MirrorExportWindow formatChanged:nil];
+}
+
 static void PendingStartCancellation(void) {
     // A one-frame request could publish in the controller's very first step.
     // Cancellation before polling must therefore eliminate the start entirely.
@@ -213,6 +248,8 @@ int main(int argc, char **argv) {
             return 0;
         }
         ExactRates();
+        SignedTimeline();
+        EncodingAndTap();
         PendingStartCancellation();
         RunningCancellation();
         ExplicitCloseInvalidatesRequests();

@@ -762,6 +762,7 @@ fn gemMixerTraceInstance(origin:vec3<f32>,ray:vec3<f32>,instance:i32,medium:i32,
    if(triangle>=count){break;}var address:i32=i32(hi.w)+triangle*6;var a:vec4<f32>=gemRow(address);if(inside&&!homogeneous&&i32(a.w)!=material){continue;}
    // Bare-meter themes retain the authored LED faces and omit casing/glass.
    // This changes visible geometry only; metering and channel attribution stay.
+   if(instance%3==0&&gemRow(43158).w>0.5){continue;}
    if(instance%3==2&&gemRow(43158).z>0.5){var roles:vec4<f32>=gemRow(43157);if(!((a.w>=roles.x&&a.w<=roles.y)||(a.w>=roles.z&&a.w<=roles.w))){continue;}}
    var edge:vec4<f32>=gemRow(address+1);var e1:vec3<f32>=edge.xyz;var e2:vec3<f32>=gemRow(address+2).xyz;if(edge.w<0.5){e1-=a.xyz;e2-=a.xyz;}
    var h:vec3<f32>=cross(direction,e2);var det:f32=dot(e1,h);if(abs(det)<0.000000000001){continue;}var offset:vec3<f32>=local-a.xyz;var u:f32=dot(offset,h)/det;if(u<0.0||u>1.0){continue;}
@@ -2448,4 +2449,22 @@ fn objectSurface(data:vec4<f32>,footprint:f32)->vec4<f32>{
 }
 // END OBJECT SURFACES
 
-@fragment fn fs_main(input:VertexOutput)->@location(0) vec4<f32>{let tf=max(length(dpdx(input.cameraData.xy)),length(dpdy(input.cameraData.xy)));if(input.cameraMaterial>=300. && input.cameraMaterial<324.){return objectSurface(vec4<f32>(input.cameraData.xyz,input.cameraMaterial),tf);}if((input.cameraData.w>=112. && input.cameraData.w<117. && floor(input.cameraData.w)!=114.)){return exteriorSurface(input.cameraData,max(length(dpdx(input.cameraData.xyz)),length(dpdy(input.cameraData.xyz))));}if(input.cameraData.w>=117. && input.cameraData.w<121.){return carpetSurface(input.cameraData,max(length(dpdx(input.cameraData.xyz)),length(dpdy(input.cameraData.xyz))));}if(input.cameraData.w>=106.0 && input.cameraData.w<112.0){return tableSurface(input.cameraData,tf);}if(input.cameraData.w>=99.5 && (input.cameraData.w<=104.5 || input.cameraData.w==114.)){return theatreSample(input.cameraData);}if(input.cameraData.w>89.5){return vec4<f32>(input.cameraData.xyz,1.0);}if(gemRow(9).z>0.5&&gemBackdropVisible(input.screen)){discard;}return workstationShade(input.screen);}
+// Keep packed surface IDs and light settings constant across camera triangles.
+// Regular, split and retained views all shade the same camera feed.
+fn theatreCameraColor(input:VertexOutput)->vec4<f32>{
+ let tag=input.cameraMaterial;
+ let surface=vec4<f32>(input.cameraData.xyz,tag);
+ let uvSize=max(length(dpdx(surface.xy)),length(dpdy(surface.xy)));
+ let size=max(length(dpdx(surface.xyz)),length(dpdy(surface.xyz)));
+ if tag>=300. && tag<324. {return objectSurface(surface,uvSize);}
+ if tag>=112. && tag<117. && floor(tag)!=114. {return exteriorSurface(surface,size);}
+ if tag>=117. && tag<121. {return carpetSurface(surface,size);}
+ if tag>=106. && tag<112. {return tableSurface(surface,uvSize);}
+ if tag>=99.5 && (tag<=104.5 || tag==114.) {return theatreSample(surface);}
+ return vec4<f32>(surface.xyz,1.);
+}
+@fragment fn fs_main(input:VertexOutput)->@location(0) vec4<f32>{
+ if input.cameraMaterial>89.5 {return theatreCameraColor(input);}
+ if(gemRow(9).z>0.5&&gemBackdropVisible(input.screen)){discard;}
+ return workstationShade(input.screen);
+}

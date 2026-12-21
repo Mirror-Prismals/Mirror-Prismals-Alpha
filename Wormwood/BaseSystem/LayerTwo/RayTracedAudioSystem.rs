@@ -13,8 +13,6 @@ pub(crate) struct State {
     pub microphone_terrain: Option<Box<State>>,
     pub terrain_geometry: Option<std::sync::Arc<crate::terrain::material_geometry::Surface>>,
     pub(crate) terrain_worker: Option<super::terrain_audio::Worker>,
-    pub(crate) terrain_rig: Vec<Option<crate::audio::geometry::Hit>>,
-    pub(crate) terrain_rig_bands: Vec<[f32;3]>,
     pub(crate) terrain_plate: crate::audio::line_array::Routes,
 }
 pub(crate) fn listener(v: &Value) -> Result<Listener, String> {
@@ -73,8 +71,6 @@ impl State {
             "Invalidate" => {
                 // Join off-callback computation before clearing accepted output.
                 self.terrain_worker = None;
-                self.terrain_rig.clear();
-                self.terrain_rig_bands.clear();
                 self.terrain_plate=Default::default();
                 self.engine.invalidate();
                 self.microphone.invalidate();

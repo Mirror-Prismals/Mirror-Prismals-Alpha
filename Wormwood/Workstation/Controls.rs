@@ -14,7 +14,7 @@ pub(crate) struct Command {
     pub mods: i32,
     pub event: bool,
 }
-const CMD: i32 = if cfg!(target_os = "macos") { 8 } else { 2 };
+const CMD: i32 = crate::platform_profile::CURRENT.command_mask();
 pub(crate) const COMMANDS: &[Command] = &[
     Command {
         id: "transport_toggle_pressed",
@@ -135,6 +135,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         mods: 0,
         event: false,
     },
+    Command { id:"audio_punch_pressed", label:"Toggle audio punch from selection", key:80, mods:CMD|1, event:true },
     Command { id:"game_move_forward", label:"Game: Move forward", key:87, mods:0, event:false },
     Command { id:"game_move_backward", label:"Game: Move backward", key:83, mods:0, event:false },
     Command { id:"game_move_left", label:"Game: Move left", key:65, mods:0, event:false },
@@ -143,7 +144,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     Command { id:"game_descend_sprint", label:"Game: Sprint / fly down", key:340, mods:0, event:false },
     Command { id:"game_fly_boost", label:"Game: Fast flight", key:341, mods:0, event:false },
 ];
-pub(crate) const GAME_CONTROLS_START:usize=17;
+pub(crate) const GAME_CONTROLS_START:usize=18;
 #[derive(Default)]
 struct State {
     loaded: bool,
@@ -207,7 +208,7 @@ pub(crate) fn label(b: Option<Binding>) -> String {
     for (mask, name) in [
         (
             8,
-            if cfg!(target_os = "macos") {
+            if crate::platform_profile::CURRENT.command_uses_super() {
                 "Cmd+"
             } else {
                 "Super+"
@@ -332,7 +333,7 @@ pub(crate) fn apply(
         });
         for (i, c) in COMMANDS.iter().enumerate() {
             if c.id.starts_with("game_") {continue;}
-            if !s.overrides.contains_key(c.id) {
+            if !s.overrides.contains_key(c.id) && c.id!="audio_punch_pressed" {
                 if custom_active {
                     editor[c.id] = false.into();
                     match c.id {

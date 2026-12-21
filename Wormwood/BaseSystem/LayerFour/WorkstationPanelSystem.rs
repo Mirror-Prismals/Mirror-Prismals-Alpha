@@ -391,7 +391,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             // Presentation metadata: logical bevel scale and the DAW-only studio.
             rows[11] = [domain[2], domain[3], (1.3 / viewport.height) as f32, if input["standalone"]==true {1.}else{0.}];
             stages.mark();
-            let defer_floor = cfg!(target_arch="wasm32") || (state.style.is_none() && crate::workstation::render_defaults::enabled("WORMWOOD_WORKSTATION_DEFER_FLOOR"));
+            let defer_floor = crate::platform_profile::CURRENT.browser_host() || (state.style.is_none() && crate::workstation::render_defaults::enabled("WORMWOOD_WORKSTATION_DEFER_FLOOR"));
             if defer_floor {
                 // A host-only request, consumed by every native backend. The
                 // retained WebGPU path resolves only before optical work;

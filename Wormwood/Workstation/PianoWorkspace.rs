@@ -49,7 +49,17 @@ fn keyboard_width(rect: Rect) -> f64 {
     (rect.width * 0.14).clamp(88., 156.)
 }
 // The experimental performance game remains implemented but has no menu entry.
-pub(crate) const CONTROL_COUNT: usize = 18;
+// Stable action IDs shared by the toolbar and pointer hit tests.
+const MIDI_ACTIONS: &[usize] = if super::SPECTRAL_EDITING {
+    &[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]
+} else {
+    &[0,1,2,3,4,5,6,7,8,9,10,11,12,13,16,17,19,20,21]
+};
+pub(crate) const CONTROL_COUNT: usize = MIDI_ACTIONS.len();
+pub(crate) fn toolbar_action(cc: bool, index: usize) -> usize {
+    if cc { return if index == 4 { 17 } else { index }; }
+    MIDI_ACTIONS.get(index).copied().unwrap_or(index)
+}
 pub(crate) fn control_cell_width(rect:Rect)->f64 { (rect.width/CONTROL_COUNT as f64).min(80.) }
 pub(crate) fn toolbar_height(_rect:Rect)->f64 { 98. }
 pub(crate) fn control_rect(rect:Rect,i:usize)->Rect {
@@ -60,7 +70,10 @@ pub(crate) fn control_rect(rect:Rect,i:usize)->Rect {
 fn bar_canvas(rect:Rect)->Rect {let top=rect.top+toolbar_height(rect);Rect{top,height:(rect.height-(top-rect.top)).max(0.),..rect}}
 impl Workspace {
     pub fn sync(&mut self, snapshot: &Value, preferred: Option<&str>) {
-        self.snapshot = snapshot.clone();
+        // Keep the document note budget, including scheduled pattern notes.
+        // Waveforms, plugin state and rack sample data do not belong in the editor.
+        self.snapshot = json!({"revision":snapshot["revision"],"tracks":snapshot["tracks"],
+            "clips":snapshot["clips"],"drum_rack":{"instances":snapshot["drum_rack"]["instances"]}});
         if let Some(clips)=self.snapshot["clips"].as_array_mut() {
             for clip in clips { if clip["kind"]=="cc" { if let Ok(view)=super::piano_roll::cc_projection(clip) { *clip=view; } } }
         }
@@ -97,7 +110,8 @@ impl Workspace {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|c| c["kind"] == "midi" && c["track"].as_str() == self.track.as_deref())
+            .filter(|c| c["kind"] == "midi" && c["track"].as_str() == self.track.as_deref()
+                && !c["id"].as_str().is_some_and(|id|self.snapshot["drum_rack"]["instances"][id].is_u64()))
     }
     fn clip(&self, editor: &Editor) -> Option<&Value> {
         let id = editor.status()["clip_id"].clone();
@@ -180,7 +194,7 @@ impl Workspace {
             let mut start=origin+clock.first_quarter*60./bpm;let mut span=clock.quarters_per_width*60./bpm;
             let snap=editor.status()["snap_quarters"].as_f64().map(|q|q*60./bpm);
             let extent=self.clip(editor).map(|c|super::clip_overview::extent(std::slice::from_ref(c),false)).unwrap_or([origin,origin+span]);
-            self.bars.set_overview_range(extent[0],extent[1]);
+            self.bars.set_clip_overview_range(extent[0],extent[1]);
             let update=self.bars.update(input,input.left&&!old.left,bar_canvas(rect),body,&mut start,&mut span,self.playhead,self.rate.max(48000.),dt,rect.height,|t|snap.map_or(t,|q|origin+((t-origin)/q).round()*q));
             if update.consumed {
                 self.pointer_consumed=true;
@@ -196,7 +210,7 @@ impl Workspace {
                 && p[1] < rect.top + toolbar_height(rect)
                 && editor.status()["gesture_active"] != true
             {
-                let button = (0..if editor.is_cc(){5}else{CONTROL_COUNT}).find(|&i|piano_roll_scene::contains(control_rect(rect,i),p)).map(|i|if editor.is_cc()&&i==4{17}else{i});
+                let button = (0..if editor.is_cc(){5}else{CONTROL_COUNT}).find(|&i|piano_roll_scene::contains(control_rect(rect,i),p)).map(|i|toolbar_action(editor.is_cc(),i));
                 let pressed = input.left && !old.left;
                 let wheel = input.wheel[1];
                 if let Some(button)=button.filter(|_|pressed || wheel != 0.) {
@@ -208,6 +222,13 @@ impl Workspace {
                     } else if button>=14 {
                         match button {
                             18=>self.rhythm_request=true,
+                            19=>input.mute_selection=pressed,
+                            20=>input.quantize_selection=pressed,
+                            21=>{
+                                let delta=if pressed { 10 } else { 5 };
+                                let next=i32::from(editor.quantize_percent)+direction*delta;
+                                editor.quantize_percent=if pressed && next>100 {10} else {next.clamp(0,100) as u8};
+                            },
                             14=>{let tracks:Vec<_>=std::iter::once(None).chain(self.snapshot["tracks"].as_array().into_iter().flatten().filter(|t|t["kind"]!="cc" && t["kind"]!="cc3d").filter_map(|t|t["id"].as_str().map(|id|Some(id.to_owned())))).collect();let i=tracks.iter().position(|t|*t==self.spectrum_track).unwrap_or(0);self.spectrum_track=tracks[(i as i32+direction).rem_euclid(tracks.len()as i32)as usize].clone();},
                             15=>self.spectrum_kind=(self.spectrum_kind as i32+direction).rem_euclid(3)as u8,
                             16=>{if let Some(id)=&self.track{let muted=self.snapshot["tracks"].as_array().into_iter().flatten().find(|t|t["id"]==*id).is_some_and(|t|t["default_sound_muted"]==true);self.sound_request=Some(json!({"id":id,"default_sound_muted":!muted}));}},
@@ -376,7 +397,7 @@ impl Workspace {
         let body=field(rect);let clock=editor.viewport();let c=self.clip(editor);let bpm=c.and_then(|c|c["bpm"].as_f64()).unwrap_or(120.);let origin=c.and_then(|c|c["start_seconds"].as_f64()).unwrap_or(0.);
         let start=origin+clock.first_quarter*60./bpm;let span=clock.quarters_per_width*60./bpm;
         let mut bars=self.bars.clone();let extent=c.map(|c|super::clip_overview::extent(std::slice::from_ref(c),false)).unwrap_or([origin,origin+span]);
-        bars.set_overview_range(extent[0],extent[1]);
+        bars.set_clip_overview_range(extent[0],extent[1]);
         let g=bars.geometry(bar_canvas(rect),body,start,span,self.playhead);let arr=|r:Rect|[r.left,r.top,r.width,r.height];
         json!({"canvas":{"left":rect.left,"top":rect.top,"width":rect.width,"height":rect.height},"bar_body":arr(body),"tracks":[],"clips":[],"scroll_tracks":0,"start_seconds":start,"seconds_per_width":span,"timeline_bars":{"zoom":arr(g.zoom),"overview":arr(g.overview),"overview_window":arr(g.overview_window),"view_start_seconds":start,"view_span_seconds":span,"overview_start_seconds":g.overview_start,"overview_end_seconds":g.overview_end,"loop":arr(g.loop_face),"playhead_handle":g.playhead.map(arr),"loop_start_seconds":self.bars.range.start,"loop_end_seconds":self.bars.range.end,"loop_enabled":self.bars.range.enabled}})
     }
@@ -448,9 +469,11 @@ impl Workspace {
             .unwrap_or("Select a MIDI clip");
         let title = if editor.is_cc() { format!("CC VALUES - {title}") } else { title.to_owned() };
         labels.push("PLAY".into());
-        let headings=if editor.is_cc(){["VIEW","POINT","POINT","GRID","TIME","","VALUE","RANGE","PITCH","","","","","","","","","LOOP",""]}else{["VIEW","TOOL","TOOL","GRID","TEMPO","METER","TUNING","SCALE","KEY","ARP","DIRECTION","COUNT","HARMONY","PLAY","SPECTRUM SOURCE","SPECTRUM TYPE","DEFAULT SOUND","LOOP","PERFORM"]};
-        let (labels,headings)=if editor.is_cc(){(vec!["< TIMELINE".to_owned(),"POINT".into(),"DRAW CURVE".into(),labels[3].clone(),labels[17].clone()],vec!["AUTOMATION","EDIT","EDIT","SNAP","LOOP"])}else{(labels,headings.to_vec())};
-        let mut packet=json!({"cc_editor":editor.is_cc(),"spectral_grid":if editor.is_cc(){Value::Null}else{self.spectral(c,clock)},"active":true,"canvas":[rect.left,rect.top,rect.width,rect.height],"field":[body.left,body.top,body.width,body.height],"keyboard_width":keyboard_width(rect),"lowest_pitch":clock.lowest_pitch,"pitches_per_height":clock.pitches_per_height,"first_quarter":clock.first_quarter,"quarters_per_width":clock.quarters_per_width,"edo":edo,"scale":scale,"root":root,"preview_key":self.preview.as_ref().map(|p|p.1),"arp_labels":["ARP", ((["UP","DOWN","UP DOWN"][status["arp_direction"].as_u64().unwrap_or(0) as usize])), &format!("NOTES {}",status["arp_count"]), ((["TRIAD","MAJ7","DOM7","MIN7","9TH","11TH","13TH"][status["arp_extension"].as_u64().unwrap_or(0) as usize])), if status["arp_chord"]==true {"CHORD"} else {"ARPEGGIO"}],"labels":labels,"control_rects":(0..if editor.is_cc(){5}else{CONTROL_COUNT}).map(|i|{let r=control_rect(rect,i);[r.left,r.top,r.width,r.height]}).collect::<Vec<_>>(),"control_headings":headings,"title":title,"notice":self.notice.as_deref().map(str::to_owned).or_else(||match self.mix_preview["phase"].as_str(){Some("rendering"|"preparing")=>Some("Updating mix spectrum…".into()),Some("failed")=>Some(format!("Mix preview: {}",self.mix_preview["error"].as_str().unwrap_or("render unavailable"))),_=>None}),"mode":status["mode"],"bpm":bpm,"meter":[n,d]});
+        let grid = status["snap_quarters"].as_f64().unwrap_or(0.25);
+        labels.extend([editor.selection_label(),format!("1/{}",(4./grid).round() as u32),format!("{}%",editor.quantize_percent)]);
+        let headings=if editor.is_cc(){["VIEW","POINT","POINT","GRID","TIME","","VALUE","RANGE","PITCH","","","","","","","","","LOOP","","","",""]}else{["VIEW","TOOL","TOOL","GRID","TEMPO","METER","TUNING","SCALE","KEY","ARP","DIRECTION","COUNT","HARMONY","PLAY","SPECTRUM SOURCE","SPECTRUM TYPE","DEFAULT SOUND","LOOP","PERFORM","NOTES","QUANTIZE","STRENGTH"]};
+        let (labels,headings)=if editor.is_cc(){(vec!["< TIMELINE".to_owned(),"POINT".into(),"DRAW CURVE".into(),labels[3].clone(),labels[17].clone()],vec!["AUTOMATION","EDIT","EDIT","SNAP","LOOP"])}else{(MIDI_ACTIONS.iter().map(|&i| labels[i].clone()).collect::<Vec<_>>(),MIDI_ACTIONS.iter().map(|&i| headings[i]).collect::<Vec<_>>())};
+        let mut packet=json!({"cc_editor":editor.is_cc(),"spectral_grid":if !super::SPECTRAL_EDITING || editor.is_cc(){Value::Null}else{self.spectral(c,clock)},"active":true,"canvas":[rect.left,rect.top,rect.width,rect.height],"field":[body.left,body.top,body.width,body.height],"keyboard_width":keyboard_width(rect),"lowest_pitch":clock.lowest_pitch,"pitches_per_height":clock.pitches_per_height,"first_quarter":clock.first_quarter,"quarters_per_width":clock.quarters_per_width,"edo":edo,"scale":scale,"root":root,"preview_key":self.preview.as_ref().map(|p|p.1),"arp_labels":["ARP", ((["UP","DOWN","UP DOWN"][status["arp_direction"].as_u64().unwrap_or(0) as usize])), &format!("NOTES {}",status["arp_count"]), ((["TRIAD","MAJ7","DOM7","MIN7","9TH","11TH","13TH"][status["arp_extension"].as_u64().unwrap_or(0) as usize])), if status["arp_chord"]==true {"CHORD"} else {"ARPEGGIO"}],"labels":labels,"control_rects":(0..if editor.is_cc(){5}else{CONTROL_COUNT}).map(|i|{let r=control_rect(rect,i);[r.left,r.top,r.width,r.height]}).collect::<Vec<_>>(),"control_headings":headings,"title":title,"notice":self.notice.as_deref().map(str::to_owned).or_else(||if !super::SPECTRAL_EDITING {None}else{match self.mix_preview["phase"].as_str(){Some("rendering"|"preparing")=>Some("Updating mix spectrum…".into()),Some("failed")=>Some(format!("Mix preview: {}",self.mix_preview["error"].as_str().unwrap_or("render unavailable"))),_=>None}}),"mode":status["mode"],"bpm":bpm,"meter":[n,d]});
         if editor.is_cc(){packet["automation_curve"]=super::automation_workspace::curve(editor,body);}
         packet
     }
@@ -460,13 +483,25 @@ impl Workspace {
         } else { "Mirror — Piano roll | Each clip has its own clock | Escape / Tab: timeline".into() }
     }
     pub fn status(&self) -> Value {
-        json!({"active":self.active,"track":self.track,"separate_scene":true,"spectrum":self.spectrum_request(),"clips":self.clips().map(|c|c["id"].clone()).collect::<Vec<_>>()})
+        json!({"active":self.active,"track":self.track,"separate_scene":true,"clips":self.clips().map(|c|c["id"].clone()).collect::<Vec<_>>()})
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn piano_independent_of_patterns_on_the_same_track(){
+        let mut doc=fixture();
+        let mut pattern=doc["clips"][0].clone();pattern["id"]=json!("bank");
+        doc["clips"].as_array_mut().unwrap().insert(0,pattern);
+        doc["drum_rack"]=json!({"instances":{"bank":0}});
+        let mut room=Workspace::default();room.sync(&doc,None);
+        assert_eq!(room.clips().map(|c|c["id"].as_str().unwrap()).collect::<Vec<_>>(),vec!["solo"]);
+        let mut editor=Editor::default();
+        assert!(editor.open(&doc,"bank").is_err());
+        editor.open(&doc,"solo").unwrap();
+    }
     fn fixture() -> Value {
         json!({"revision":1,"tracks":[{"id":"keys","kind":"midi"}],"clips":[{"id":"solo","track":"keys","kind":"midi","start_seconds":7.,"bpm":93.,"length_quarters":8.,"meter":{"numerator":7,"denominator":8},"notes":[{"id":"n","quarter":1.,"length_quarters":1.,"pitch":61,"velocity":0.8}]}]})
     }
@@ -571,10 +606,15 @@ mod tests {
   let mut drag=Input{left:true,pointer:Some([x,y+60.]),..Default::default()};let before=e.viewport();w.update(&mut drag,r,&mut e,0.016).unwrap();assert!(w.pointer_consumed);assert_ne!(e.viewport().quarters_per_width,before.quarters_per_width);assert!(!drag.left);
   for width in [640.,960.,1920.] {let rect=outer(Viewport{width,height:800.,canvas_scale:1.});for i in 0..CONTROL_COUNT{let b=control_rect(rect,i);assert!(b.left>=0.&&b.left+b.width<=width);assert!(b.top+b.height<field(rect).top);assert!(b.width/b.height<5.);}}
  }
- #[test] fn spectrum_controls_select_tracks_and_types_separately_from_sound(){
+ #[test] fn hidden_spectrum_leaves_sound_and_loop_clickable(){
   let doc=json!({"revision":1,"tracks":[{"id":"a","name":"Audio","kind":"audio"},{"id":"m","name":"Keys","kind":"midi"}],"clips":[{"id":"c","track":"m","kind":"midi","start_seconds":0.,"bpm":120.,"length_quarters":4.,"meter":{"numerator":4,"denominator":4},"notes":[]}]});let mut e=Editor::default();e.open(&doc,"c").unwrap();let mut w=Workspace::default();w.focus_clip(&doc,"c");let r=outer(Viewport{width:1280.,height:800.,canvas_scale:1.});
-  for i in [14,15,16]{let b=control_rect(r,i);let mut input=Input{pointer:Some([b.left+10.,b.top+10.]),left:true,..Default::default()};w.update(&mut input,r,&mut e,0.016).unwrap();w.update(&mut Input::default(),r,&mut e,0.016).unwrap();}
-  assert_eq!(w.spectrum_request(),json!({"track":"a","kind":"midi"}));assert_eq!(w.sound_request.unwrap(),json!({"id":"m","default_sound_muted":true}));
+  let scene=w.scene(&e,r);
+  assert!(scene["spectral_grid"].is_null());
+  assert_eq!(scene["control_headings"][14],"DEFAULT SOUND");
+  assert_eq!(scene["control_headings"][15],"LOOP");
+  assert_eq!(scene["labels"].as_array().unwrap().len(),19);
+  for i in [14,15]{let b=control_rect(r,i);let mut input=Input{pointer:Some([b.left+10.,b.top+10.]),left:true,..Default::default()};w.update(&mut input,r,&mut e,0.016).unwrap();w.update(&mut Input::default(),r,&mut e,0.016).unwrap();}
+  assert_eq!(w.spectrum_request(),json!({"track":null,"kind":"audio"}));assert!(!w.bar_actions.is_empty());assert_eq!(w.sound_request.unwrap(),json!({"id":"m","default_sound_muted":true}));
  }
 }
 

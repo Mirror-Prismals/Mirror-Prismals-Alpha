@@ -240,6 +240,9 @@ impl Kit {
             // decides whether an extremely narrow membrane is visible.
             let length = number(&note["length"], 1e-12, 1000., "duration width")?;
             let age = number(&note["age"], 0., 1e12, "placement age")?.min(SETTLE_SECONDS);
+            // The animation age saturates below 2. Keep 4 for selected and
+            // reserve 8 for muted, leaving the note identity untouched.
+            let age=age+if note["muted"]==true {8.} else {0.};
             let selected = match note.get("selected") {
                 Some(value) => value.as_bool().ok_or("bubble selected must be boolean")?,
                 None => false,

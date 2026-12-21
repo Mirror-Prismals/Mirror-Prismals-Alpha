@@ -81,6 +81,7 @@ impl Block{fn parse(v:&Value)->Result<Self,String>{
  let events=v["midi_events"].as_array().map_or(&[][..],Vec::as_slice);if events.len()>8192{return Err("capture MIDI block exceeds8192events".into())}
  let mut midi=Vec::new();for e in events{let frame=unsigned(e,"capture_frame")?;if frame<start||frame>=start+n as u64{return Err("MIDI event outside accepted capture block".into())}
   let track=e["track"].as_str().filter(|s|!s.is_empty()&&s.len()<=128).ok_or("capture MIDI track required")?.to_owned();
+  if super::midi_capture::controller(e)?.is_some(){continue;}
   let pitch=unsigned(e,"pitch")?;if pitch>127{return Err("invalid MIDI pitch".into())}let velocity=e["velocity"].as_f64().filter(|v|v.is_finite()&&(0. ..=1.).contains(v)).ok_or("invalid MIDI velocity")?;
   let tuning=e.get("tuning_cents").map_or(Some(0.),Value::as_f64).filter(|x|x.is_finite()).ok_or("invalid MIDI tuning")?;
   let preview=match e["source"].as_str(){None|Some("keyboard")=>false,Some("preview")=>true,_=>return Err("unsupported MIDI capture source".into())};

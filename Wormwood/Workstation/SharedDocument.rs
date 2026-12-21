@@ -32,6 +32,13 @@ impl Owner {
     pub fn dispatch(&self, hook: &str, input: &Value) -> Result<Value, String> {
         self.with(|s| super::dispatch(s, hook, input))
     }
+    pub fn dispatch_with_origin(&self, hook: &str, input: &Value) -> Result<(Value, Option<f64>), String> {
+        self.with(|s| {
+            let old = s.timeline_zero_seconds;
+            let result = super::dispatch(s, hook, input)?;
+            Ok((result, (old != s.timeline_zero_seconds).then_some(s.timeline_zero_seconds)))
+        })
+    }
     pub fn shared_snapshot(&self) -> Result<SharedSnapshot, String> {
         self.with(|s| Ok(s.shared_snapshot()))
     }

@@ -12,8 +12,8 @@ impl Setup{
   let root=super::cardinal_theme::root();let catalog=std::fs::read(root.join("Procedures/chuck/daw/catalog.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
   self.variants=SOUND_CUES.iter().map(|(cue,_)|{let mut result=Vec::new();for entry in catalog[*cue].as_array().into_iter().flatten(){if let (Some(name),Some(script))=(entry["name"].as_str(),entry["script"].as_str()){let path=Path::new(script);if script.len()<4096&&!path.is_absolute()&&!path.components().any(|c|matches!(c,std::path::Component::ParentDir))&&root.join(path).is_file(){result.push(Variant{name:name.chars().take(80).collect(),script:script.into()});}}}if result.is_empty(){result.push(Variant{name:"Default".into(),script:format!("Procedures/chuck/daw/{cue}.ck")});}result}).collect();settings.preview_sound_choices(self.choices.clone());
  }
- pub fn tick(&mut self,dt:f64)->bool{let mut edited=false;
-  #[cfg(target_os="macos")]unsafe{unsafe extern "C"{fn ww_sound_editor_poll()->*mut std::ffi::c_char;fn free(p:*mut std::ffi::c_void);}let p=ww_sound_editor_poll();if !p.is_null(){free(p.cast());self.notice=Some("Sound saved. Preview it, then Continue to keep this choice.".into());edited=true;}}
+ pub fn tick(&mut self,dt:f64)->bool{let edited=crate::native_services::sound_editor_saved();
+  if edited { self.notice=Some("Sound saved. Preview it, then Continue to keep this choice.".into()); }
   let moving=self.clock<1.5;if dt.is_finite(){self.clock+=dt.clamp(0.,0.1);}moving||edited||self.pending.is_some()}
  pub fn cancel(&mut self,settings:&mut Settings){self.cancel.store(true,Ordering::Release);self.pending=None;self.picker.close();self.choices=self.saved.clone();settings.clear_sound_choices_preview();self.started=false;}
  pub fn advance(&mut self,skip:bool,settings:&mut Settings)->Result<bool,String>{
@@ -83,10 +83,7 @@ impl Setup{
  }
 }
 fn sound_directory()->Result<PathBuf,String>{super::settings::preferences_path().and_then(|p|p.parent().map(|p|p.join("Sounds"))).ok_or("Custom sound folder is unavailable".into())}
-pub(crate) fn open_editor(path:&Path)->Result<(),String>{
- #[cfg(target_os="macos")]unsafe{unsafe extern "C"{fn ww_background_edit_shader(path:*const std::ffi::c_char,mode:i32);}let p=std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|e|e.to_string())?;ww_background_edit_shader(p.as_ptr(),-1);Ok(())}
- #[cfg(not(target_os="macos"))]{Err("The sound code editor is currently available on macOS".into())}
-}
+pub(crate) use crate::native_services::open_sound_editor as open_editor;
 
 pub(crate) fn create_script(cue:&str,source:&str)->Result<PathBuf,String>{if source.len()>262144{return Err("Sound script exceeds 256 KiB".into());}let dir=sound_directory()?;std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();let path=dir.join(format!("{cue}-{stamp}.ck"));std::fs::write(&path,source).map_err(|e|e.to_string())?;Ok(path)}
 

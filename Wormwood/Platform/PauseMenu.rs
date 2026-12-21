@@ -1,6 +1,8 @@
 //! Shared desktop pause-menu presentation and interaction. Adapters draw Frame
 //! and deliver Input; they do not choose pages, labels, hitboxes or navigation.
 //! OS preference I/O remains a service, outside this model and audio callbacks.
+#[path="GamePreferences.rs"]
+pub(crate) mod preferences;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -15,6 +17,7 @@ pub(crate) struct Services {
     pub title_return: bool,
     pub display_mode: usize,
     pub cloud_scale: usize,
+    #[serde(default)] pub live_resolution:bool,
     pub native_pixels: bool,
     pub active_native_pixels: bool,
     pub sound_levels: [f64; 7],
@@ -23,7 +26,7 @@ pub(crate) struct Services {
 impl Default for Services {
     fn default() -> Self { Self { game_world:false,super_key:false,graphics:false,sound:false,
         hosting:false,remote_pairing:false,title_return:false,display_mode:0,cloud_scale:1,
-        native_pixels:false,active_native_pixels:false,sound_levels:[1.;7],reflection_wet:true } }
+        live_resolution:false,native_pixels:false,active_native_pixels:false,sound_levels:[1.;7],reflection_wet:true } }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,7 +105,7 @@ impl Menu {
                 add(&format!("WINDOW: {}",["WINDOWED","BORDERLESS","FULLSCREEN"][services.display_mode.min(2)]),20,services.graphics);
                 if services.game_world {
                     add(&format!("CLOUDS: {}",match services.cloud_scale{2=>"MEDIUM",4=>"LOW",_=>"HIGH"}),21,services.graphics);
-                    add(if services.native_pixels{"RESOLUTION: NATIVE (RESTART)"}else{"RESOLUTION: STANDARD (RESTART)"},22,services.graphics);
+                    add(if services.live_resolution {if services.native_pixels {"RESOLUTION: NATIVE"}else{"RESOLUTION: STANDARD"}} else if services.native_pixels{"RESOLUTION: NATIVE (RESTART)"}else{"RESOLUTION: STANDARD (RESTART)"},22,services.graphics);
                     if services.native_pixels!=services.active_native_pixels {add("RESTART GAME",23,services.graphics);}
                 }
             },

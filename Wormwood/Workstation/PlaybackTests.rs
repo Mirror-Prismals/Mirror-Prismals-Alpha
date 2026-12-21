@@ -124,6 +124,7 @@ fn offline_desktop_bus_inserts_mute_only_the_processed_branch() {
     assert_eq!(unavailable_channel["master_stereo"], json!([[0.,0.],[0.,0.]]));
     assert_eq!(unavailable_channel["lsffr"], json!([[0.,0.,0.,0.],[0.,0.,0.,0.]]));
 
+    super::buses::patch_test_mix(&mut state, "mix-1", &["matrix-L"]);
     state.plugins.restore_preserved_rows(vec![desktop_insert(1, "mix-1", false)], PreservedPluginMode::OfflineDesktop);
     let unavailable_mix = render(&mut state, 4, 2, 1.);
     assert_eq!(unavailable_mix["master_stereo"], json!([[0.,0.],[0.,0.]]));

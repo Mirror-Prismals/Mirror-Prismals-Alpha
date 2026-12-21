@@ -28,7 +28,7 @@ fn bounds(profile: usize) -> &'static Bounds {
     })[atlas_profile(profile) - 2]
 }
 pub fn supported(tree: &Tree) -> bool {
-    !cfg!(target_os = "ios")
+    crate::platform_profile::CURRENT.desktop_tree_atlas()
         && ((2..9).contains(&tree.site.profile) || tree.site.profile == super::profiles::JUNGLE)
         && tree.frame.is_none()
 }

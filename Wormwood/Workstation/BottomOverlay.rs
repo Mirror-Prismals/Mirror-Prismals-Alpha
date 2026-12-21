@@ -10,6 +10,13 @@ pub(crate) fn surface(packet:&Value,pointer:Option<[f64;2]>)->Value{
  let Some(panel)=rect(&packet["panel"])else{return Value::Null;};let mut labels=Vec::new();let mut faces=Vec::new();
  let light=[239.7,244.8,255.];
  let page=packet["page"].as_u64().unwrap_or(0);
+ for c in packet["controls"].as_array().into_iter().flatten().filter(|c|c["id"].as_str().is_some_and(|s|s.starts_with("SelectPluginTrack("))) {
+    if let Some(r)=rect(&c["rect"]){
+        faces.push(json!({"rect":r,"color":[22,25,31],"alpha":0.93,"radius":4.}));
+        let name=packet["insert_name"].as_str().unwrap_or("Choose inserts");
+        label(&mut labels,format!("{}  ▾",name.chars().take((r[2]/7.) as usize-3).collect::<String>()),r,12.,true,light);
+    }
+ }
  if page==0{
   if let (Some(content),Some(controls))=(rect(&packet["content"]),packet["controls"].as_array()){
    for f in packet["faders"].as_array().into_iter().flatten(){if let Some(caption)=rect(&f["label_rect"]){label(&mut labels,f["label"].as_str().unwrap_or(""),caption,11.,true,light);}}

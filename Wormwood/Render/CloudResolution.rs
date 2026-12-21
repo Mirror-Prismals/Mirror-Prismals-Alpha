@@ -2,6 +2,8 @@
 //! celestial background is evaluated at framebuffer resolution before applying
 //! the interpolated cloud light/transmission, keeping stars sharp at every preset.
 use super::*;
+#[path = "CloudVolume.rs"]
+mod cloud_volume;
 
 pub(super) fn divisor() -> u32 {
     #[cfg(target_os = "macos")]
@@ -12,17 +14,18 @@ pub(super) fn divisor() -> u32 {
         return ww_cloud_divisor();
     }
     #[cfg(not(target_os = "macos"))]
-    { 1 }
+    { crate::pause_menu::preferences::clouds() }
 }
 
 pub(super) const SEPARATED_SKY: &str = r#"
 @group(1) @binding(0) var cloudTransportImage: texture_2d<f32>;
 @vertex fn vs_deferred_cloud_sky(@builtin(vertex_index) index:u32)->VertexOutput {
+    let v=sceneVertex(index);
     var o:VertexOutput;
-    o.position=appearance.vertices[index].position;
+    o.position=v.position;
     o.screen=o.position.xy/o.position.w;
     o.viewDistance=o.position.w;
-    o.data=appearance.vertices[index].data;
+    o.data=v.data;
     o.material=o.data.w;
     o.soilUV=vec2<f32>(0.0);
     // The sky-first compositor never writes depth. Its deferred equivalent
@@ -100,7 +103,12 @@ impl Sky {
         if s.view.is_null() { return Err("cloud transport view failed".into()); }
         // These entries use the production sky functions and actual sky rays.
         // No star/celestial image is ever reduced to the cloud target resolution.
-        let source = format!("{}\n{SEPARATED_SKY}", include_str!("../Procedures/Shaders/triangle.wgsl"));
+        let mut source = c.scene_vertex_source(include_str!("../Procedures/Shaders/triangle.wgsl"))?;
+        let volume = if !c.workstation && std::env::var("WORMWOOD_GAME_CLOUD_VOLUME").as_deref() != Ok("0") {
+            cloud_volume::specialize(&mut source)?;
+            Some(cloud_volume::Volume::new(c)?)
+        } else { None };
+        source.push_str(SEPARATED_SKY);
         let wgsl = WGPUShaderSourceWGSL {
             chain: WGPUChainedStruct { next: ptr::null(), sType: WGPUSType_ShaderSourceWGSL },
             code: view(&source),
@@ -148,17 +156,25 @@ impl Sky {
         if s.layer_pipeline.is_null() || s.composite_pipeline.is_null() || s.deferred_pipeline.is_null() {
             return Err("separated sky pipeline failed".into());
         }
-        let entries = [
+        let mut entries = vec![
             WGPUBindGroupEntry { binding: 0, buffer: c.vertex_buffer, size: crate::scene_limits::SCENE_BUFFER_BYTES, ..Default::default() },
             WGPUBindGroupEntry { binding: 1, buffer: s.source_buffer, size: c.scene_capacity() as u64, ..Default::default() },
         ];
+        // Bind groups retain their resources after this constructor returns.
+        // Only the transport pass marches clouds. The two sky passes consume
+        // its result and must keep their two-entry scene layouts.
+        if let Some(noise) = &volume {
+            entries.push(WGPUBindGroupEntry { binding: 2, textureView: noise.view, ..Default::default() });
+            entries.push(WGPUBindGroupEntry { binding: 3, sampler: noise.sampler, ..Default::default() });
+        }
         // Automatically inferred layouts are pipeline-exclusive. Each sky
         // pipeline owns compatible groups even though their resources match.
         for (pipeline, group) in [(s.layer_pipeline, &mut s.layer_group), (s.composite_pipeline, &mut s.composite_group), (s.deferred_pipeline, &mut s.deferred_group)] {
             let layout = (api.wgpuRenderPipelineGetBindGroupLayout)(pipeline, 0);
             if layout.is_null() { return Err("separated sky scene layout failed".into()); }
             *group = (api.wgpuDeviceCreateBindGroup)(c.device, &WGPUBindGroupDescriptor {
-                layout, entryCount: entries.len(), entries: entries.as_ptr(), ..Default::default()
+                layout, entryCount: if pipeline == s.layer_pipeline { entries.len() } else { 2 },
+                entries: entries.as_ptr(), ..Default::default()
             });
             (api.wgpuBindGroupLayoutRelease)(layout);
             if group.is_null() { return Err("separated sky scene binding failed".into()); }
@@ -225,6 +241,19 @@ impl Drop for Sky {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn filtered_cloud_volume_shader_validates_for_both_vertex_layouts() {
+        use super::SceneVertexLayout;
+        for layout in [SceneVertexLayout::TriangleRows, SceneVertexLayout::Interleaved] {
+            let mut source = layout.source(include_str!("../Procedures/Shaders/triangle.wgsl")).unwrap();
+            super::cloud_volume::specialize(&mut source).unwrap();
+            source.push_str(super::SEPARATED_SKY);
+            let module = naga::front::wgsl::parse_str(&source).unwrap();
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                .validate(&module).unwrap();
+        }
+    }
+
     fn sky_vertices() -> Vec<f32> {
         [[-1.,-1.],[1.,-1.],[1.,1.],[-1.,-1.],[1.,1.],[-1.,1.]].into_iter()
             .flat_map(|[x,y]| [x,y,f32::from_bits(1f32.to_bits()-1),1.,x,y,1.,-10.5]).collect()

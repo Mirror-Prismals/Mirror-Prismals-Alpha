@@ -95,6 +95,27 @@ fn caption(i: &Item) -> String {
         }
     }
 }
+pub(crate) fn place_jars(s:&mut State,data:&Value)->Result<(),String>{
+    if data["basement_only"]==true {return Ok(());}
+    if let Some(field) = crate::terrain::underground::Field::parse(data)? {
+        // Fixed authored tunnel sites, projected onto actual cave support. No random
+        // session spawning or jar creation from player movement.
+        for local in [[20., -8., -13.], [29., -15., -17.], [-51., -44., 16.]] {
+            let p = crate::terrain::underground::world(local);
+            if let Some(h) = field.support(p, 0.6, &|n| crate::terrain::height(n)) {
+                let up = unit(p);
+                let position = mul(up, crate::terrain::RADIUS + h + 0.012);
+                if field.distance(add(position, mul(up, 0.3)), crate::terrain::height(up))
+                    > 0.24
+                {
+                    let right = unit(cross(up, [0., 0., 1.]));
+                    s.push(Kind::Jar, position, up, right);
+                }
+            }
+        }
+    }
+    Ok(())
+}
 pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Value, String> {
     let mut s = std::mem::take(&mut host.crafting);
     let result = (|| match hook {
@@ -106,23 +127,8 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                     .map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
-            if let Some(field) = crate::terrain::underground::Field::parse(&data)? {
-                // Fixed authored tunnel sites, projected onto actual cave support. No random
-                // session spawning or jar creation from player movement.
-                for local in [[20., -8., -13.], [29., -15., -17.], [-51., -44., 16.]] {
-                    let p = crate::terrain::underground::world(local);
-                    if let Some(h) = field.support(p, 0.6, &|n| crate::terrain::height(n)) {
-                        let up = unit(p);
-                        let position = mul(up, crate::terrain::RADIUS + h + 0.012);
-                        if field.distance(add(position, mul(up, 0.3)), crate::terrain::height(up))
-                            > 0.24
-                        {
-                            let right = unit(cross(up, [0., 0., 1.]));
-                            s.push(Kind::Jar, position, up, right);
-                        }
-                    }
-                }
-            }
+            let data=crate::modding::patch_document(host.root(),"Procedures/caves.json",data)?;
+            place_jars(&mut s,&data)?;
             Ok(s.status())
         }
         "Status" => Ok(s.status()),

@@ -11,8 +11,8 @@ pub(super) fn process_latency_clocked(state:&State,track:&str,pcm:&mut[[f32;2]],
   return Ok(());
  }
  process_latency_clocked_with(state,track,pcm,rate,clock,muted,live,timeline_playing,input_latency,
-  |offset,samples,at,musical,held,sequence,tuned,bend| {
-   state.plugins.process_bent_mapped(track,samples,rate,at,musical,held,sequence,tuned,bend,input_latency,
+  |offset,samples,at,musical,held,sequence,tuned,bend,wheel| {
+   state.plugins.process_bent_mapped(track,samples,rate,at,musical,held,sequence,tuned,bend,wheel,input_latency,
     &|chunk,delay|timing_at(state,clock,offset+chunk,delay,rate,Some(track)))
   })
 }
@@ -20,9 +20,9 @@ pub(super) fn process_latency_clocked(state:&State,track:&str,pcm:&mut[[f32;2]],
 pub(super) fn process_clocked_with(
  state:&State,track:&str,pcm:&mut[[f32;2]],rate:u32,clock:&Clock,muted:bool,
  live:Option<(u64,&[super::midi_capture::Voice])>,timeline_playing:bool,
- process:impl FnMut(usize,&mut [[f32;2]],u64,[f64;4],&[f32;128],Option<Sequence>,&[[f64;5]],f64)->Result<(),String>,
+ mut process:impl FnMut(usize,&mut [[f32;2]],u64,[f64;4],&[f32;128],Option<Sequence>,&[[f64;5]],f64)->Result<(),String>,
 )->Result<(),String>{
- process_latency_clocked_with(state,track,pcm,rate,clock,muted,live,timeline_playing,0,process)
+ process_latency_clocked_with(state,track,pcm,rate,clock,muted,live,timeline_playing,0,|offset,pcm,at,musical,held,sequence,tuned,bend,_|process(offset,pcm,at,musical,held,sequence,tuned,bend))
 }
 
 /// Timeline address represented by audio already delayed on its way to a node.
@@ -122,18 +122,51 @@ fn timing_edges(state:&State,track:&str,clock:&Clock,delays:&[usize],rate:u32)->
  edges.retain(|edge|*edge>=lo && *edge<=hi);edges.sort_unstable();edges.dedup();edges
 }
 
+// CC1 occupies intervals between captured wheel positions. Use the same
+// content-window and repeat calculation as notes, including a seek mid-gesture.
+fn modulation_intervals(
+ clip:&super::document::Clip, windows:&[(f64,f64)], rate:u32,
+ wheel:&mut Vec<(u64,u64,u8)>, edges:&mut Vec<u64>
+) -> Result<(),String> {
+ let Content::Midi{bpm,modulation,quarters,..}=&clip.content else {return Ok(())};
+ if clip.style.muted || modulation.is_empty() {return Ok(())}
+ let phase=clip.window.as_ref().map_or(0.,|w|w.offset);
+ let seconds=60./bpm;
+ let frame=|s:f64|((clip.start+s)*rate as f64).round().max(0.) as u64;
+ for &(lo,hi) in windows {
+  if hi<=clip.start || lo>=clip.start+clip.duration() {continue;}
+  let (from,to)=clip.loop_range.map_or((lo-clip.start+phase,hi-clip.start+phase),|[a,b]|(a,b));
+  let start=modulation.partition_point(|p|p.0*seconds<from).saturating_sub(1);
+  for (i,&(q,value)) in modulation.iter().enumerate().skip(start) {
+   if q*seconds>to {break;}
+   let end=modulation.get(i+1).map_or(*quarters,|p|p.0);
+   if end<=q {continue;}
+   for [a,b] in super::clip_editing::occurrences(q*seconds,(end-q)*seconds,clip.loop_range,phase,clip.duration(),lo-clip.start,hi-clip.start)? {
+    let (on,off)=(frame(a),frame(b));
+    if off>on {
+     if wheel.len()>=65536 {return Err("MIDI modulation exceeds render window capacity".into());}
+     wheel.push((on,off,value));
+     edges.extend([on,off]);
+    }
+   }
+  }
+ }
+ Ok(())
+}
+
 pub(super) fn process_latency_clocked_with(
  state:&State,track:&str,pcm:&mut[[f32;2]],rate:u32,clock:&Clock,muted:bool,
  live:Option<(u64,&[super::midi_capture::Voice])>,timeline_playing:bool,input_latency:usize,
- mut process:impl FnMut(usize,&mut [[f32;2]],u64,[f64;4],&[f32;128],Option<Sequence>,&[[f64;5]],f64)->Result<(),String>,
+ mut process:impl FnMut(usize,&mut [[f32;2]],u64,[f64;4],&[f32;128],Option<Sequence>,&[[f64;5]],f64,u8)->Result<(),String>,
 )->Result<(),String>{
  if rate==0 || pcm.len()!=clock.frames{return Err("Plug-in input does not match its render clock".into());}
  let frame=|s:f64|(s*rate as f64).round().max(0.)as u64;
- let mut notes=Vec::new();let mut bends=Vec::new();let mut note_edges=Vec::new();
+ let mut wheel=Vec::new();let mut notes=Vec::new();let mut bends=Vec::new();let mut note_edges=Vec::new();
  let mut delays=vec![0,input_latency];for row in state.plugins.status()["inserts"].as_array().into_iter().flatten(){if row["track"]==track{if let Some(id)=row["id"].as_u64(){delays.push(input_latency.saturating_add(state.plugins.latency_before_insert(id)));}}}delays.sort_unstable();delays.dedup();
  let windows=delays.iter().flat_map(|d|history_segments(clock,*d)).map(|(_,len,start)|(start as f64/rate as f64,(start+len as u64+1)as f64/rate as f64)).collect::<Vec<_>>();
  for id in &state.clip_order {let clip=&state.clips[id];if !timeline_playing||clip.track!=track||super::rhythm_performance::suppressed(track){continue;}
-  if let Content::Midi{bpm,notes:source,..}=&clip.content{
+  if matches!(&clip.content,Content::Midi{..}){
+   modulation_intervals(clip,&windows,rate,&mut wheel,&mut note_edges)?;
    note_edges.extend([frame(clip.start),frame(clip.start+clip.duration())]);
    let mut scheduled=Vec::new();for &(lo,hi) in &windows{scheduled.extend(clip.midi_events(lo,hi)?);}scheduled.sort_by(|a,b|a.0.total_cmp(&b.0).then_with(||a.2.id.cmp(&b.2.id)));scheduled.dedup_by(|a,b|a.0==b.0&&a.1==b.1&&a.2.id==b.2.id);
    for (on_seconds,off_seconds,note) in scheduled{
@@ -155,9 +188,17 @@ pub(super) fn process_latency_clocked_with(
  }
  timing_delays.sort_unstable();timing_delays.dedup();
  let mut live_notes=Vec::new();let mut live_edges=Vec::new();
+ let mut live_wheel:&[(u64,u8)]=&[];
  if let Some((capture_start,voices))=live{
   let device_end=capture_start.checked_add(pcm.len()as u64).ok_or("live MIDI capture clock overflow")?;
   let monitor=state.tracks.get(track).is_some_and(|t|t.io.monitors_input());
+  if monitor {
+   live_wheel=state.recording.midi.wheel(track);
+   for &(when,_) in live_wheel {
+    let at=when.saturating_add(input_latency as u64);
+    if at>capture_start && at<device_end {live_edges.push((at-capture_start)as usize);}
+   }
+  }
   for v in voices.iter().filter(|v|v.track==track&&(v.preview||monitor)){
    let on=v.on.saturating_add(input_latency as u64);let off=v.off.unwrap_or(u64::MAX).saturating_add(input_latency as u64);
    if on<device_end&&off>capture_start{
@@ -190,7 +231,16 @@ pub(super) fn process_latency_clocked_with(
   let sequence=clock.sequence.map(|s|Sequence{generation:s.generation,frame:s.frame+offset as u64});
   super::cc_automation::apply_compensated(state,track,clock,offset,rate,input_latency)?;
   let bend=if muted{0.}else{effective.map_or(0.,|t|channel_bend(&bends,t,control_step))};
-  process(offset,&mut pcm[offset..offset+count],at,musical,&held,sequence,&tuned,bend)?;
+  let mut modulation=effective.and_then(|t|wheel.iter().filter(|p|t>=p.0 && t<p.1)
+    .max_by_key(|p|p.0)).map_or(0,|p|p.2);
+  if let Some((start,_))=live {
+   let now=start+offset as u64;
+   // Returning the live wheel to zero releases control to recorded playback.
+   if let Some((_,value))=live_wheel.iter().rev().find(|p|p.0.saturating_add(input_latency as u64)<=now) {
+    if *value!=0 {modulation=*value;}
+   }
+  }
+  process(offset,&mut pcm[offset..offset+count],at,musical,&held,sequence,&tuned,bend,if muted{0}else{modulation})?;
  }
  Ok(())
 }
@@ -242,9 +292,23 @@ mod stock_eq_automation_tests;
    }
   }}
  }
+ #[test]fn recorded_modulation_uses_the_same_delay_and_clip_mute_as_notes(){
+  let mut s=fixture();
+  let clip=s.clips.get_mut("clip").unwrap();
+  if let Content::Midi{modulation,..}=&mut clip.content{*modulation=vec![(1./4000.,66),(4./4000.,0)];}
+  let mut pcm=[[0.;2];8];let clock=Clock{start:0,frames:8,sequence:Some(Sequence{generation:1,frame:0}),loop_range:None};
+  let mut heard=[0;8];
+  for muted in [false,true]{
+   s.clips.get_mut("clip").unwrap().style.muted=muted;
+   process_latency_clocked_with(&s,"midi",&mut pcm,8000,&clock,false,None,true,2,|offset,samples,_,_,_,_,_,_,wheel|{
+    heard[offset..offset+samples.len()].fill(wheel);Ok(())
+   }).unwrap();
+   assert_eq!(heard,if muted{[0;8]}else{[0,0,0,66,66,66,0,0]});
+  }
+ }
  #[test]fn incoming_latency_delays_a_short_midi_tap_without_losing_its_duration(){
   let s=fixture();let mut pcm=[[0.;2];8];let clock=Clock{start:0,frames:8,sequence:Some(Sequence{generation:1,frame:0}),loop_range:None};let mut heard=[false;8];
-  process_latency_clocked_with(&s,"midi",&mut pcm,8000,&clock,false,None,true,3,|offset,samples,at,_,held,sequence,_,_|{
+  process_latency_clocked_with(&s,"midi",&mut pcm,8000,&clock,false,None,true,3,|offset,samples,at,_,held,sequence,_,_,_|{
    assert_eq!(at,offset as u64);assert_eq!(sequence.unwrap().frame,offset as u64);
    heard[offset..offset+samples.len()].fill(held[60]>0.);Ok(())
   }).unwrap();

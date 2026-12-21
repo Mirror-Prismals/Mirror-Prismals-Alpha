@@ -34,3 +34,8 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(mirror_chuck PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 set_target_properties(mirror_chuck PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Link portable stock devices with the native audio service. They use the
+# same headers as Bridge.mm and have no dependency on the VST SDK or AppKit.
+target_sources(mirror_chuck PRIVATE ../Plugins/native/PortableStock.cpp ../Plugins/native/StockEq.cpp)
+target_include_directories(mirror_chuck PRIVATE ../Plugins/vendor)

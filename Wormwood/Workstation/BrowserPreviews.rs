@@ -98,7 +98,7 @@ impl Cache {
                                 faces.push(face([r[0]+(i*stride) as f64*r[2]/wave.len() as f64,center-hi*amp,(r[2]*columns.len() as f64/wave.len() as f64).max(0.5),((hi-lo)*amp).max(0.6)],rgb,1.));
                             }
                         }
-                    } else { status(&mut labels,r,c,self.values.get(&key(item).unwrap()),"LOADING WAVEFORM"); }
+                    } else { status(&mut labels,r,c,key(item).and_then(|k|self.values.get(&k)),"LOADING WAVEFORM"); }
                 },
                 Item::Midi(clip)=>{
                     faces.push(face(r,[20.,10.,15.],0.4));
@@ -180,9 +180,19 @@ mod tests {
     }
     fn plugin()->Value{json!({"name":"Test Plugin","format":"VST3","index":0,"plugin_id":"test"})}
     #[test]
+    fn fullscreen_browser_all_visible_components_produce_valid_cards(){
+        let mut l=layout(true,&[]);
+        l.content[3]=3000.;
+        let group=Cache::default().presentation(&l);
+        let cards=group["preview_artwork"].as_array().unwrap();
+        assert!(cards.iter().any(|c|c["preview"]=="varispeed"));
+        assert!(cards.iter().all(|c|c["preview"]!="mida" && c["preview"]!="cc3d"));
+        assert!(super::super::plugin_surface::valid(&json!({"groups":[group]})));
+    }
+    #[test]
     fn fullscreen_browser_normal_stays_compact_and_never_loads_editors(){
         let l=layout(false,&[plugin()]);assert!(!l.previews);
-        assert!(l.rows.iter().filter(|r|r.item.is_some()).all(|r|(r.rect[3]-38.4).abs()<1e-9));
+        assert!(l.rows.iter().filter(|r|r.item.is_some()).all(|r|(r.rect[3]-38.4*l.scale).abs()<1e-9));
         let mut cache=Cache::default();assert!(!cache.update(&l,true,|_|panic!("normal view must not load editors")));
         assert!(cache.presentation(&l).is_null());
     }
@@ -209,7 +219,7 @@ mod tests {
         let audio=json!({"format":"WAV","name":"Tone","path":"tone.wav"});
         let midi=json!({"format":"MIDI","name":"Notes","id":"m","length_quarters":4.,"notes":[{"quarter":1.,"length_quarters":2.,"pitch":60}]});
         let mut l=layout(true,&[json!({"name":"U SHAPING EQ","format":"Stock","stock":"LShaping"}),audio.clone(),midi]);l.content[3]=3000.;
-        let source=crate::workstation::playback::Source{sample_rate:48000,channels:1,samples:std::sync::Arc::from((0..4800).map(|i|(i as f32*std::f32::consts::TAU*440./48000.).sin()).collect::<Vec<_>>())};
+        let source=crate::workstation::playback::Source{sample_rate:48000,channels:1,samples:((0..4800).map(|i|(i as f32*std::f32::consts::TAU*440./48000.).sin()).collect::<Vec<_>>()).into()};
         let wave=crate::workstation::fft_waveform::analyze(&source,0,4800,256);
         let mut cache=Cache::default();cache.values.insert(key(&Item::Audio(audio)).unwrap(),json!({"wave":wave}));
         let group=cache.presentation(&l);assert!(group["browser_faces"].as_array().unwrap().len()>512);

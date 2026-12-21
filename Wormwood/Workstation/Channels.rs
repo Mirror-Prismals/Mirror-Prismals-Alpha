@@ -272,26 +272,33 @@ impl PreparedChannels {
                 else {
                     continue;
                 };
-                if source.sample_rate != rate {
+                if source.sample_rate != rate && !s.musical_time.allow_rate_conversion {
                     return Err("source sample rate must match render rate".into());
                 }
                 let begin = (c.start * rate as f64).round() as u64;
                 let length = (c.duration() * rate as f64).round().max(1.) as u64;
                 let offset = (offset * rate as f64).round() as usize;
-                let available = (source.samples.len() / source.channels).saturating_sub(offset) as u64;
+                let ratio=source.sample_rate as f64/rate as f64;
+                let available=(((source.samples.len()/source.channels) as f64/ratio).round() as u64).saturating_sub(offset as u64);
+                let phase=(c.window.as_ref().map_or(0.,|w|w.offset)*rate as f64).round() as usize;
                 let loop_range=c.loop_range.map(|[a,b]|[(a*rate as f64).round()as usize,(b*rate as f64).round()as usize]).filter(|r|r[1]>r[0]&&r[1]<=available as usize);
                 for i in 0..frames {
                     let at = clock.at(i);
                     if at >= begin && at - begin < length && (loop_range.is_some()||at - begin < available) {
-                        let sample = source.stereo(offset + loop_range.map_or((at-begin)as usize,|[a,b]|a+(at-begin)as usize%(b-a))).map(|v| {
-                            v * c.gain as f32
-                                * super::clip_fades::gain(
+                        let index=offset+loop_range.map_or((at-begin) as usize,|[a,b]|a+((at-begin) as usize+phase)%(b-a));
+                        let raw=if source.sample_rate==rate {source.stereo(index)} else {
+                            let bounds=loop_range.map(|[a,b]|[((offset+a) as f64*ratio).round() as usize,((offset+b) as f64*ratio).round() as usize]).filter(|r|r[1]>r[0]);
+                            super::sample_rate::sample(source,index as f64*ratio,rate,bounds)
+                        };
+                        let sample=raw.map(|v| {
+                            v * if c.style.muted {0.} else {c.gain as f32}
+                                * super::clip_fades::envelope(
                                     at - begin,
                                     length,
                                     c.fade_in,
                                     c.fade_out,
                                     rate,
-                                )
+                                c.style)
                         });
                         let row=trackless.entry(c.output.clone()).or_insert_with(||vec![[0.;2];frames]);
                         row[i][0]+=sample[0];row[i][1]+=sample[1];

@@ -221,7 +221,7 @@ impl Analysis {
             }
             self.waveform_desired = desired;
         }
-        if profile == Target::Web {
+        if profile.browser_host() {
             // The engine Web Worker is the execution owner. No unsupported
             // std::thread spawn or work on the audio-worklet callback is used.
             if self.waveform_desired != self.waveform_sent {
@@ -310,7 +310,7 @@ impl Analysis {
             if let Some(worker) = &self.worker { worker.cancel.store(true, Ordering::Release); }
             changed = true;
         }
-        if profile == Target::Web {
+        if profile.browser_host() {
             if let Some((key, entry)) = self.catalog.iter().find_map(|entry| {
                 let key = signature(entry)?;
                 (!self.cache.contains_key(&key)).then(|| (key, entry.clone()))

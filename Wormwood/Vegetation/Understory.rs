@@ -141,7 +141,6 @@ impl Understory {
             }
         }
     }
-    #[cfg(not(target_os = "ios"))]
     pub(crate) fn review_root(&mut self, eye: V, species: usize) -> Option<V> {
         self.refresh(eye);
         eprintln!(

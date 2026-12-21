@@ -561,11 +561,20 @@ impl Client {
         if pass.is_null() {
             return Err("water WebGPU composite pass failed".into());
         }
+        self.composite_pass(pass)?;
+        (self.api.wgpuRenderPassEncoderEnd)(pass);
+        (self.api.wgpuRenderPassEncoderRelease)(pass);
+        Ok(())
+    }
+    /// The retained bind group contains only the sampler, opaque scene and
+    /// transparent water layer. The caller provides a fresh surface pass.
+    pub(crate) unsafe fn composite_pass(&self,pass:WGPURenderPassEncoder)->Result<(),String>{
+        if self.composite_group.is_null() || self.composite.is_null() {
+            return Err("water composite was not prepared".into());
+        }
         (self.api.wgpuRenderPassEncoderSetPipeline)(pass, self.composite);
         (self.api.wgpuRenderPassEncoderSetBindGroup)(pass, 0, self.composite_group, 0, ptr::null());
         (self.api.wgpuRenderPassEncoderDraw)(pass, 3, 1, 0, 0);
-        (self.api.wgpuRenderPassEncoderEnd)(pass);
-        (self.api.wgpuRenderPassEncoderRelease)(pass);
         Ok(())
     }
     pub unsafe fn encode(

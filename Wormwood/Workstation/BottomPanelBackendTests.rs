@@ -5,6 +5,11 @@ fn edit(s: &mut State, hook: &str, mut v: Value) -> Value {
     dispatch(s, hook, &v).unwrap()
 }
 fn fixture() -> State {
+    let mut s = release_fixture();
+    s.test_spectral_edits = true;
+    s
+}
+fn release_fixture() -> State {
     let mut s = State::default();
     edit(
         &mut s,
@@ -221,18 +226,59 @@ fn wait_warp(s:&mut State){
  let mut s=fixture();let before=render(&mut s);clock(&mut s,120.,1);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));wait_warp(&mut s);
  assert_eq!(render(&mut s)["lsffr"],before["lsffr"]);let owned=dispatch(&mut s,"Snapshot",&Value::Null).unwrap();let shared=s.shared_snapshot();let mut combined=(*shared.document).clone();combined.as_object_mut().unwrap().extend(shared.live.as_object().unwrap().clone());assert_eq!(owned,combined);assert_eq!(owned["clips"][0]["warp_enabled"],true);
 }
-#[test]fn warp_clock_change_preserves_source_end_and_pitch(){
- let mut s=fixture();clock(&mut s,120.,1);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));clock(&mut s,80.,2);assert!((s.clips["c"].duration()-0.75).abs()<1e-12);wait_warp(&mut s);
- let out=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":6000,"frames":4096}));let f=out["lsffr"].as_array().unwrap();let crossings=f.windows(2).filter(|x|x[0][2].as_f64().unwrap()<=0.&&x[1][2].as_f64().unwrap()>0.).count();assert!((crossings as i32-85).abs()<=2);
- edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":false}));assert!((s.clips["c"].duration()-0.5).abs()<1e-12);
+// A new clip owns a local seconds map. A marker changes the rate inside
+// the existing clip, while Stretch explicitly edits its timeline extent.
+fn warp_endpoint(s: &mut State, seconds: f64) {
+    edit(s, "SetWarpMap", json!({"id":"c","markers":[
+        {"source_frame":0,"destination_seconds":0.0},
+        {"source_frame":24000,"destination_seconds":seconds}
+    ]}));
 }
-#[test]fn stale_warp_job_cannot_publish_after_source_replacement(){
- let mut s=fixture();clock(&mut s,120.,1);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));clock(&mut s,80.,2);dispatch(&mut s,"PumpWarp",&Value::Null).unwrap();
- edit(&mut s,"PutSource",json!({"id":"s","sample_rate":48000,"channels":1,"samples":vec![0.;24000]}));wait_warp(&mut s);assert_eq!(energy(&render(&mut s)),0.);
+
+#[test]
+fn warp_clock_change_preserves_source_end_and_pitch() {
+    let mut s=fixture();
+    clock(&mut s,120.,1);
+    let dry=render(&mut s);
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
+    clock(&mut s,80.,2);
+    assert_eq!(s.clips["c"].duration(),0.5);
+    assert_eq!(super::warp_treatment::source_span(&s,"c").unwrap(),(0,24000));
+    assert_eq!(render(&mut s)["lsffr"],dry["lsffr"]);
+
+    edit(&mut s,"EditClip",json!({"id":"c","action":"stretch","duration_seconds":0.75}));
+    assert_eq!(s.clips["c"].duration(),0.75);
+    assert_eq!(super::warp_treatment::source_span(&s,"c").unwrap(),(0,24000));
+    wait_warp(&mut s);
+    let out=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":6000,"frames":4096}));
+    let f=out["lsffr"].as_array().unwrap();
+    let crossings=f.windows(2).filter(|x|x[0][2].as_f64().unwrap()<=0.&&x[1][2].as_f64().unwrap()>0.).count();
+    assert!((crossings as i32-85).abs()<=2,"expected 1 kHz after stretch, got {crossings} crossings");
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":false}));
+    assert_eq!(s.clips["c"].duration(),0.5);
+    assert_eq!(render(&mut s)["lsffr"],dry["lsffr"]);
+}
+
+#[test]
+fn stale_warp_job_cannot_publish_after_source_replacement() {
+    let mut s=fixture();
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
+    warp_endpoint(&mut s,0.75);
+    assert!(super::warp_treatment::ready_for_export(&s).is_err());
+    dispatch(&mut s,"PumpWarp",&Value::Null).unwrap();
+    edit(&mut s,"PutSource",json!({"id":"s","sample_rate":48000,"channels":1,"samples":vec![0.;24000]}));
+    wait_warp(&mut s);
+    assert_eq!(energy(&render(&mut s)),0.);
 }
 #[test]fn warp_consumes_spectral_repair_and_preparing_export_is_rejected(){
  let mut s=fixture();edit(&mut s,"AddSpectralMask",mask());clock(&mut s,120.,1);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
- clock(&mut s,80.,2);assert!(super::warp_treatment::ready_for_export(&s).is_err());wait_warp(&mut s);assert!(super::warp_treatment::ready_for_export(&s).is_ok());let repaired=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":12000,"frames":4096}));assert!(energy(&repaired)<0.1);
+ // New clips have their own clock. Stretch the half-second source to 750 ms
+ // on that clock so export actually has to wait for a non-identity warp.
+ edit(&mut s,"SetWarpMap",json!({"id":"c","markers":[
+     {"source_frame":0,"destination_seconds":0.0},
+     {"source_frame":24000,"destination_seconds":0.75}
+ ]}));
+ assert!(super::warp_treatment::ready_for_export(&s).is_err());wait_warp(&mut s);assert!(super::warp_treatment::ready_for_export(&s).is_ok());let repaired=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":12000,"frames":4096}));assert!(energy(&repaired)<0.1);
  edit(&mut s,"ClearSpectralMasks",json!({"id":"c"}));assert!(super::warp_treatment::ready_for_export(&s).is_err());wait_warp(&mut s);assert!(energy(&render(&mut s))>100.);
 }
 #[test]fn invalid_warp_markers_leave_duration_and_revision_untouched(){
@@ -247,13 +293,96 @@ impl super::warp_treatment::Clock for Rubato{
  fn beat_to_seconds(&self,b:f64)->Result<f64,String>{Ok(if b<0.5{b*0.5}else{0.25+b-0.5})}
  fn breakpoints(&self,a:f64,b:f64)->Result<Vec<f64>,String>{Ok(if a<0.25&&b>0.25{vec![0.25]}else{vec![]})}
 }
-#[test]fn warp_initial_map_preserves_audio_across_clock_breakpoints(){let mut s=fixture();let original=render(&mut s);s.install_warp_clock(std::sync::Arc::new(Rubato)).unwrap();edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));assert!(super::warp_treatment::ready_for_export(&s).is_ok());assert_eq!(render(&mut s)["lsffr"],original["lsffr"]);clock(&mut s,120.,4);assert!((s.clips["c"].duration()-0.375).abs()<1e-12);wait_warp(&mut s);}
-#[test]fn move_warp_across_clock_change_preserves_source_range(){let mut s=fixture();s.install_warp_clock(std::sync::Arc::new(Rubato)).unwrap();edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));let original=super::warp_treatment::source_span(&s,"c").unwrap();edit(&mut s,"MoveClip",json!({"id":"c","start_seconds":1.}));assert_eq!(super::warp_treatment::source_span(&s,"c").unwrap(),original);assert!((s.clips["c"].duration()-0.75).abs()<1e-12);}
-#[test]fn marker_edit_retains_clip_timeline_length(){let mut s=fixture();clock(&mut s,120.,1);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));edit(&mut s,"SetWarpMap",json!({"id":"c","markers":[{"destination_beat":0.,"source_frame":0.},{"destination_beat":2.,"source_frame":24000.}]}));assert_eq!(s.clips["c"].duration(),0.5);assert_eq!(super::warp_treatment::source_span(&s,"c").unwrap(),(0,12000));wait_warp(&mut s);}
-#[test]fn accelerated_warp_endpoint_zero_pads_past_source(){let mut s=fixture();clock(&mut s,120.,1);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));edit(&mut s,"SetWarpMap",json!({"id":"c","markers":[{"destination_beat":0.,"source_frame":0.},{"destination_beat":0.5,"source_frame":24000.}]}));wait_warp(&mut s);assert!(render(&mut s).is_object());let tail=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":20000,"frames":2048}));assert_eq!(energy(&tail),0.);}
-#[test]fn compressed_editor_uses_original_source_display_interval(){let mut s=fixture();clock(&mut s,120.,1);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));clock(&mut s,240.,2);let preview=edit(&mut s,"ClipEditorPreview",json!({"id":"c","columns":100}));assert_eq!(preview["frames"],12000);assert_eq!(preview["clip_frames"],12000);}
-#[test]fn stretched_editor_allows_full_width_spectral_mask_past_pcm(){let mut s=fixture();clock(&mut s,120.,1);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));clock(&mut s,80.,2);let mut m=mask();m["mask"]["source_start_frame"]=json!(0);m["mask"]["source_end_frame"]=json!(36000);edit(&mut s,"AddSpectralMask",m);let preview=edit(&mut s,"ClipEditorPreview",json!({"id":"c","columns":100}));assert_eq!(preview["frames"],24000);assert_eq!(preview["clip_frames"],36000);wait_warp(&mut s);}
-#[test]fn disabling_fast_warp_restores_original_duration_and_pcm(){let mut s=fixture();clock(&mut s,120.,1);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));edit(&mut s,"SetWarpMap",json!({"id":"c","markers":[{"destination_beat":0.,"source_frame":0.},{"destination_beat":0.5,"source_frame":24000.}]}));edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":false}));assert_eq!(s.clips["c"].duration(),0.5);let tail=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":30000,"frames":2048}));assert_eq!(energy(&tail),0.);assert!(energy(&render(&mut s))>100.);}
+#[test]
+fn warp_initial_map_preserves_audio_across_clock_breakpoints() {
+    let mut s=fixture();
+    let original=render(&mut s);
+    s.install_warp_clock(std::sync::Arc::new(Rubato)).unwrap();
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
+    assert!(super::warp_treatment::ready_for_export(&s).is_ok());
+    assert_eq!(render(&mut s)["lsffr"],original["lsffr"]);
+    clock(&mut s,120.,4);
+    assert_eq!(s.clips["c"].duration(),0.5);
+    assert_eq!(super::warp_treatment::source_span(&s,"c").unwrap(),(0,24000));
+    assert_eq!(render(&mut s)["lsffr"],original["lsffr"]);
+}
+
+#[test]
+fn move_warp_across_clock_change_preserves_source_range() {
+    let mut s=fixture();
+    s.install_warp_clock(std::sync::Arc::new(Rubato)).unwrap();
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
+    warp_endpoint(&mut s,1.);
+    let original=super::warp_treatment::source_span(&s,"c").unwrap();
+    assert_eq!(original,(0,12000));
+    edit(&mut s,"MoveClip",json!({"id":"c","start_seconds":1.}));
+    assert_eq!(super::warp_treatment::source_span(&s,"c").unwrap(),original);
+    assert_eq!(s.clips["c"].duration(),0.5);
+}
+
+#[test]
+fn marker_edit_retains_clip_timeline_length() {
+    let mut s=fixture();
+    clock(&mut s,120.,1);
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
+    warp_endpoint(&mut s,1.);
+    assert_eq!(s.clips["c"].duration(),0.5);
+    assert_eq!(super::warp_treatment::source_span(&s,"c").unwrap(),(0,12000));
+    wait_warp(&mut s);
+}
+
+#[test]
+fn accelerated_warp_endpoint_zero_pads_past_source() {
+    let mut s=fixture();
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
+    warp_endpoint(&mut s,0.25);
+    assert_eq!(super::warp_treatment::source_span(&s,"c").unwrap(),(0,48000));
+    wait_warp(&mut s);
+    assert!(energy(&render(&mut s))>100.);
+    let tail=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":20000,"frames":2048}));
+    assert_eq!(energy(&tail),0.);
+}
+
+#[test]
+fn compressed_editor_uses_original_source_display_interval() {
+    let mut s=fixture();
+    edit(&mut s,"EditClip",json!({"id":"c","action":"stretch","duration_seconds":0.25}));
+    let preview=edit(&mut s,"ClipEditorPreview",json!({"id":"c","columns":100}));
+    assert_eq!(preview["frames"],12000);
+    assert_eq!(preview["clip_frames"],12000);
+    let source=edit(&mut s,"ClipEditorPreview",json!({"id":"c","columns":100,"warp_view":true}));
+    assert_eq!(source["timeline_frames"],12000);
+    assert_eq!(source["frames"],24000);
+    assert_eq!(source["clip_frames"],24000);
+}
+
+#[test]
+fn stretched_editor_allows_full_width_spectral_mask_past_pcm() {
+    let mut s=fixture();
+    edit(&mut s,"EditClip",json!({"id":"c","action":"stretch","duration_seconds":0.75}));
+    let mut m=mask();
+    m["mask"]["source_start_frame"]=json!(0);
+    m["mask"]["source_end_frame"]=json!(36000);
+    edit(&mut s,"AddSpectralMask",m);
+    let preview=edit(&mut s,"ClipEditorPreview",json!({"id":"c","columns":100}));
+    assert_eq!(preview["frames"],24000);
+    assert_eq!(preview["clip_frames"],36000);
+    wait_warp(&mut s);
+}
+
+#[test]
+fn disabling_fast_warp_restores_original_duration_and_pcm() {
+    let mut s=fixture();
+    let dry=render(&mut s);
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
+    warp_endpoint(&mut s,0.25);
+    wait_warp(&mut s);
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":false}));
+    assert_eq!(s.clips["c"].duration(),0.5);
+    let tail=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":30000,"frames":2048}));
+    assert_eq!(energy(&tail),0.);
+    assert_eq!(render(&mut s)["lsffr"],dry["lsffr"]);
+}
 #[test]fn mixer_observation_uses_actual_post_route_pcm_without_extra_render(){let mut s=fixture();edit(&mut s,"SetTrackMix",json!({"id":"a","gain":0.5,"output_bus_l":"L","output_bus_r":"R"}));let o=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":0,"frames":4096,"publish_visualization":true,"master_gain":0.5}));let v=&o["visualization"];assert!((v["tracks"][0]["meter_peak"].as_f64().unwrap()-0.25).abs()<1e-6);assert!((v["master_meter_peaks"][0].as_f64().unwrap()-0.25).abs()<1e-6);assert!((v["monitor_meter_peaks"][0].as_f64().unwrap()-0.125).abs()<1e-6);assert_eq!(v["master_meter_peaks"][1],0.);}
 
 #[test]
@@ -349,16 +478,33 @@ fn rack_mixer_mute_targets_document_and_undo_restores_audio() {
  edit(&mut s,"SetWarpMap",json!({"id":"c","markers":marks}));
  let snapshot=super::warp_treatment::snapshot(&s);assert_eq!(snapshot[0]["markers"][1]["source_frame"],source);assert!((snapshot[0]["markers"][1]["destination_seconds"].as_f64().unwrap()-0.07).abs()<1e-9);
 }
-#[test] fn warp_clip_bpm_keeps_boundary_and_off_restores_original_pcm(){
- let mut s=fixture();clock(&mut s,120.,1);let original=render(&mut s);edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
- for bpm in [240.,60.]{
-  edit(&mut s,"SetWarpMap",json!({"id":"c","bpm":bpm}));assert_eq!(s.clips["c"].duration(),0.5);
-  let snap=super::warp_treatment::snapshot(&s);let last=snap[0]["markers"].as_array().unwrap().last().unwrap();assert!((last["destination_seconds"].as_f64().unwrap()-60./bpm).abs()<1e-9);
- }
- edit(&mut s,"SetWarpMap",json!({"id":"c","bpm":240.}));wait_warp(&mut s);
- let tail=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":18000,"frames":2048}));assert_eq!(energy(&tail),0.);
- edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":false}));assert_eq!(s.clips["c"].duration(),0.5);assert_eq!(render(&mut s)["lsffr"],original["lsffr"]);
- edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));assert_eq!(super::warp_treatment::snapshot(&s)[0]["bpm"],240.);
+#[test]
+fn warp_clip_bpm_keeps_boundary_and_off_restores_original_pcm() {
+    let mut s=fixture();
+    let original=render(&mut s);
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
+    for bpm in [240.,60.] {
+        edit(&mut s,"SetWarpMap",json!({"id":"c","bpm":bpm}));
+        assert_eq!(s.clips["c"].duration(),0.5);
+        let snap=super::warp_treatment::snapshot(&s);
+        let entry=&snap[0];
+        assert_eq!(entry["bpm"],bpm);
+        let last=entry["markers"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["destination_seconds"],0.5);
+        let beats=super::warp_grid::lines(entry,0.,0.5,800.);
+        assert_eq!(beats.len(),if bpm==240. {3} else {1});
+        assert_eq!(render(&mut s)["lsffr"],original["lsffr"]);
+    }
+    warp_endpoint(&mut s,0.25);
+    wait_warp(&mut s);
+    let tail=edit(&mut s,"RenderRange",json!({"sample_rate":48000,"start_frame":18000,"frames":2048}));
+    assert_eq!(energy(&tail),0.);
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":false}));
+    assert_eq!(s.clips["c"].duration(),0.5);
+    assert_eq!(render(&mut s)["lsffr"],original["lsffr"]);
+    edit(&mut s,"SetClipWarp",json!({"id":"c","enabled":true}));
+    assert_eq!(super::warp_treatment::snapshot(&s)[0]["bpm"],60.);
+    assert_eq!(super::warp_treatment::source_span(&s,"c").unwrap(),(0,48000));
 }
 
 #[test]fn clip_loop_repeats_audio_and_right_extension_is_undoable(){
@@ -379,4 +525,29 @@ fn rack_mixer_mute_targets_document_and_undo_restores_audio() {
  let clip=s.clips["c"].snapshot();edit(&mut s,"PutClip",clip);assert_eq!(s.clips["c"].loop_range,Some([0.,0.1]));
  let p=edit(&mut s,"ClipEditorPreview",json!({"id":"c","columns":32,"fft_waveform":true,"cardinal_fft":true,"wave_view":[0.8,1.]}));
  assert!(p["fft_waveform"].as_array().unwrap().iter().all(|r|r[1].as_f64().unwrap()>0.4));
+}
+
+#[test]
+fn release_blocks_spectral_edits_and_previews() {
+    let mut s = release_fixture();
+    let revision = s.revision;
+    let mut request = mask();
+    request["document_revision"] = json!(revision);
+    for hook in ["AddSpectralMask","ClearSpectralMasks","UndoSpectralMask"] {
+        assert!(dispatch(&mut s,hook,&request).unwrap_err().contains("disabled"));
+    }
+    assert!(super::clip_treatment::preview(&s,&json!({"id":"c","spectrogram":true})).is_err());
+    assert_eq!(s.revision,revision);
+}
+
+#[test]
+fn release_preserves_saved_masks_without_processing_pcm() {
+    let mut s = fixture();
+    let original = render(&mut s);
+    edit(&mut s, "AddSpectralMask", mask());
+    let saved = super::clip_treatment::snapshot(&s);
+    s.test_spectral_edits = false;
+    super::clip_treatment::rebind_project(&mut s).unwrap();
+    assert_eq!(super::clip_treatment::snapshot(&s), saved);
+    assert_eq!(render(&mut s)["lsffr"], original["lsffr"]);
 }

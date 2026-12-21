@@ -228,6 +228,37 @@ vec3 woodlandSample(int tile,vec2 uv,float footprint){
  return mix(color,woodlandAverage(tile),smoothstep(1.0,8.0,footprint*24.0));
 }
 // END GENERATED WOODLAND MATERIALS
+// BEGIN PHONE SPOTLIGHT
+in vec4 lampClip;
+uniform vec4 phoneLamp[219];
+vec4 lampRow(int row){return phoneLamp[row];}
+float lampPlane(int n) { return lampRow(2+n/4)[n%4]; }
+float lampOcclusion(int cell,vec3 point,vec2 bias) {
+    int n=3*cell;
+    vec3 plane=vec3(lampPlane(n),lampPlane(n+1),lampPlane(n+2));
+    return smoothstep(bias.x,bias.y,dot(plane,point));
+}
+vec3 lampBeam(vec3 point,float facing) {
+    vec4 info=lampRow(0);
+    if(info.w<=0.0 || point.z<=0.0 || point.z>=info.z) return vec3(0.0);
+    float d=length(point);
+    vec4 cone=lampRow(1);
+    float cosine=point.z/d;
+    if(d>=info.z || cosine<=cone.x) return vec3(0.0);
+    // The bias covers small differences between visible soil and collision
+    // geometry. Larger foreground occluders still cast a full shadow.
+    vec2 bias=vec2(1.002,1.012)+vec2(0.018,0.085)/d;
+    vec2 cell=clamp((point.xy/point.z*cone.x/sqrt(1.0-cone.x*cone.x)+1.0)*8.0,0.0,16.0);
+    vec2 start=min(floor(cell),vec2(15.0));
+    vec2 t=cell-start;
+    int i=int(start.y)*17+int(start.x);
+    float shadow=mix(mix(lampOcclusion(i,point,bias),lampOcclusion(i+1,point,bias),t.x),
+                     mix(lampOcclusion(i+17,point,bias),lampOcclusion(i+18,point,bias),t.x),t.y);
+    float axis=0.5+0.5*cosine;
+    float energy=info.w*smoothstep(cone.x,cone.y,cosine)*axis*axis*(1.0-smoothstep(info.z*0.52,info.z,d));
+    return vec3(0.917647,0.949020,1.0)*(0.8*energy*clamp(facing,0.0,1.0)*(1.0-shadow));
+}
+// END PHONE SPOTLIGHT
 // BEGIN GENERATED PLANT LIGHTING
 vec3 plantLinear(vec3 c){return pow(max(c,vec3(0.0)),vec3(2.2));}
 vec3 plantDisplay(vec3 c){
@@ -332,6 +363,13 @@ void main(){
  }
  vec3 view=normalize(-worldPosition),light=normalize(sunDirection);
  vec3 linear=plantIllumination(plantLinear(clamp(base,vec3(0.0),vec3(1.0))),n,view,light,roughness,transmission,occlusion,sunVisibility(n,light));
+ // Add the phone after sunlight shadowing and before the display transform.
+ if(lampRow(0).w>0.0){
+  vec3 p=vec3(lampClip.xy*lampRow(0).xy,lampClip.z-lampRow(1).z);
+  float face=abs(dot(n,view));
+  if(materialKind>=8.0 && materialKind<=9.0)face=0.55+0.45*face;
+  linear+=plantLinear(clamp(base,vec3(0.0),vec3(1.0)))*lampBeam(p,0.28+0.72*face)*occlusion;
+ }
  vec3 result=plantDisplay(linear);
  float haze=min(0.97,1.0-exp(-length(worldPosition)/max(atmosphere.w,1.0)));
  pixel=vec4(mix(result,atmosphere.rgb,haze),1.0);

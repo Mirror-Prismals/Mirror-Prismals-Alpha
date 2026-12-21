@@ -47,11 +47,11 @@ pub(super) fn command(s: &mut State, input: &Value) -> Result<Value, String> {
             // identity and disconnected target. It never overwrites a target
             // merely because the user has added an editing lane.
             let originals = s.clip_order.iter().filter_map(|id| s.clips.get(id)).filter(|c| c.track == parent).cloned().collect::<Vec<_>>();
-            if s.clips.len() + s.audio_playlists.extra_count() + originals.len() > 512 {
+            if s.clips.len() + s.audio_playlists.extra_count() + originals.len() > super::limits::CLIPS {
                 return Err("CC comp exceeds document clip capacity".into());
             }
             let points = |c: &super::document::Clip| match &c.content { Content::Cc { points, .. } => points.len(), _ => 0 };
-            if s.clips.values().map(points).sum::<usize>() + originals.iter().map(points).sum::<usize>() > 8192 {
+            if s.clips.values().map(points).sum::<usize>() + originals.iter().map(points).sum::<usize>() > super::limits::DOCUMENT_POINTS {
                 return Err("CC comp exceeds document CC point capacity".into());
             }
             let child = (1..).map(|n| format!("cc-component-{n}")).find(|id| !s.tracks.contains_key(id) && !s.buses.contains(id) && !s.plugins.has_track(id, false)).unwrap();

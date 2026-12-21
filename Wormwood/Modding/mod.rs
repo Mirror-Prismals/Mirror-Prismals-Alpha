@@ -19,7 +19,7 @@ impl Package {
   let identifier=v["id"].as_str().filter(|s|id(s)).ok_or("invalid mod id")?.to_owned();
   let name=v["name"].as_str().filter(|s|!s.is_empty()&&s.len()<=128).ok_or("invalid mod name")?.to_owned();
   let version=v["version"].as_str().filter(|s|!s.is_empty()&&s.len()<=64).ok_or("invalid mod version")?.to_owned();
-  let key=format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH);
+  let key=crate::platform_runtime::library_target();
   let stock = v["kind"] == "mirror-stock";
   let library = if stock { PathBuf::new() } else {
   let relative=Path::new(v["libraries"][&key].as_str().ok_or_else(||format!("mod {identifier} has no library for {key}"))?);
@@ -260,7 +260,7 @@ pub(crate) fn inventory(roots:&[PathBuf])->Result<BTreeMap<String,Package>,Strin
 fn selection(root:&Path)->Result<(Vec<PathBuf>,Vec<String>),String>{
   let mut roots=vec![root.join("Mods")];if let Some(paths)=std::env::var_os("MIRROR_MOD_PATH"){roots.extend(std::env::split_paths(&paths));}
   let selected=if let Ok(value)=std::env::var("MIRROR_MODS"){value.split(',').filter(|s|!s.is_empty()).map(str::to_owned).collect()}
-   else if cfg!(target_os="ios") || std::env::var_os("MIRROR_INSTANCE_ID").is_some() {
+   else if crate::platform_profile::CURRENT.touch() || std::env::var_os("MIRROR_INSTANCE_ID").is_some() {
     crate::instances::get(&crate::instances::active_id()?)?.enabled
    }else{let p=root.join("Mods/enabled.json");if p.is_file(){let v:Value=serde_json::from_slice(&std::fs::read(p).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;if v["schema_version"]!=1{return Err("unsupported mod selection schema".into());}names(&v,"enabled")?}else{Vec::new()}};
   if selected.iter().any(|s|!id(s)){return Err("invalid enabled mod id".into());}Ok((roots,selected))
@@ -315,7 +315,7 @@ pub(crate) fn workstation_plugins(root:&Path)->Result<Value,String>{
  #[test] fn only_selected_packages_supply_bounded_workstation_roots(){
   let root=std::env::temp_dir().join(format!("color-mod-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
   let package=root.join("Mods/color");std::fs::create_dir_all(package.join("Assets/Plugins")).unwrap();
-  let mut manifest=json!({"schema_version":1,"api_version":1,"id":"color","name":"Color","version":"1","libraries":{format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH):"lib/test.dylib"},"dependencies":[],"exports":[],"capabilities":["workstation-plugins"],"workstation_plugins":[{"asset_root":"Plugins","plugin_ids":["4D697261436F6C6F7244697374303031"],"inline":"color-distortion"}]});
+  let mut manifest=json!({"schema_version":1,"api_version":1,"id":"color","name":"Color","version":"1","libraries":{crate::platform_runtime::library_target():"lib/test.dylib"},"dependencies":[],"exports":[],"capabilities":["workstation-plugins"],"workstation_plugins":[{"asset_root":"Plugins","plugin_ids":["4D697261436F6C6F7244697374303031"],"inline":"color-distortion"}]});
   std::fs::write(package.join("mod.json"),manifest.to_string()).unwrap();
   assert_eq!(workstation_plugins(&root).unwrap(),json!([]));
   std::fs::write(root.join("Mods/enabled.json"),json!({"schema_version":1,"enabled":["color"]}).to_string()).unwrap();

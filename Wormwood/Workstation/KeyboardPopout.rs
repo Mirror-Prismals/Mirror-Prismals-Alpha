@@ -15,14 +15,6 @@ const PIANO_CAPS: [&str; 22] = [
     "CAPS", "A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K", "O", "L", "P", ";",
     "'", "]", "ENTER", "\\",
 ];
-const ART: [&str; 6] = [
-    include_str!("../Art/AudioWorkstation/KeyboardPopout/chord.b64"),
-    include_str!("../Art/AudioWorkstation/KeyboardPopout/chord_down.b64"),
-    include_str!("../Art/AudioWorkstation/KeyboardPopout/white.b64"),
-    include_str!("../Art/AudioWorkstation/KeyboardPopout/white_down.b64"),
-    include_str!("../Art/AudioWorkstation/KeyboardPopout/black.b64"),
-    include_str!("../Art/AudioWorkstation/KeyboardPopout/black_down.b64"),
-];
 fn inside(r: [f64; 4], p: [f64; 2]) -> bool {
     p[0] >= r[0] && p[1] >= r[1] && p[0] <= r[0] + r[2] && p[1] <= r[1] + r[3]
 }
@@ -32,6 +24,7 @@ pub(crate) struct Popout {
     position: Option<[f64; 2]>,
     drag: Option<[f64; 2]>,
     captured: bool,
+    wheel_drag: bool,
     down: bool,
     mouse_key: Option<usize>,
     chord: bool,
@@ -43,11 +36,25 @@ pub(crate) struct Popout {
     scale: f64,
 }
 impl Popout {
+    /// Give the normal controller the next turn immediately on an input edge.
+    /// Keeping dispatch in Step preserves the modal, focus and lane checks.
+    pub fn needs_input_step(&self, previous: &Value, next: &Value, sender: &Sender) -> bool {
+        if !sender.enabled() { return false; }
+        let mode = if sender.full_mode {"full"} else if sender.chord_mode {"chords"} else {"keys"};
+        let old = &previous["computer_midi"];
+        let new = &next["computer_midi"];
+        old[mode] != new[mode] || new["cancelled"] == true
+            || (mode == "keys" && old["octave"] != new["octave"])
+            || ["focused","command","alt"].iter().any(|k|previous[*k] != next[*k])
+            || (self.open && (previous["left"] != next["left"]
+                || (self.mouse_key.is_some() && previous["pointer"] != next["pointer"])))
+    }
+
     pub fn toggle(&mut self, sender: &mut Sender) {
         self.cancel();
         self.open = !self.open;
         if self.open { sender.set_enabled(true); }
-        else if sender.full_mode { sender.set_enabled(false); }
+        else {sender.reset_controllers(); if sender.full_mode { sender.set_enabled(false); }}
     }
     fn place(&mut self, view: Viewport, chord: bool) {
         self.chord = chord;
@@ -120,6 +127,7 @@ impl Popout {
     }
     pub fn cancel(&mut self) {
         self.drag = None;
+        self.wheel_drag = false;
         self.captured = false;
         self.down = false;
         self.mouse_key = None;
@@ -182,7 +190,14 @@ impl Popout {
                     self.captured = true;
                     if inside(self.rect(892., 10., 36., 30.), p) {
                         self.open = false;
+                        sender.reset_controllers();
                         if sender.full_mode {sender.set_enabled(false);}
+                    } else if inside(self.rect(146.,12.,82.,30.),p) {
+                        sender.set_enabled(true);
+                        sender.sustain=!sender.sustain;
+                    } else if inside(self.rect(236.,12.,84.,30.),p) {
+                        sender.set_enabled(true);
+                        self.wheel_drag=true;
                     } else if inside(self.rect(328., 12., 130., 30.), p) {
                         sender.set_enabled(!sender.enabled());
                     } else if inside(self.rect(468.,12.,150.,30.),p){
@@ -207,7 +222,13 @@ impl Popout {
                 self.full=sender.full_mode;
                 self.place(view, sender.chord_mode);
             }
-            self.mouse_key = if self.drag.is_none() {
+            if self.wheel_drag {
+                if let Some(p)=p {
+                    let r=self.rect(240.,12.,76.,30.);
+                    sender.modulation=(((p[0]-r[0])/r[2]).clamp(0.,1.)*127.).round() as u8;
+                }
+            }
+            self.mouse_key = if self.drag.is_none() && !self.wheel_drag {
                 p.and_then(|p| self.key_at(p))
             } else {
                 None
@@ -216,6 +237,7 @@ impl Popout {
             self.mouse_key = None;
         }
         if !down {
+            self.wheel_drag=false;
             self.captured = false;
             self.drag = None;
         }
@@ -304,11 +326,14 @@ impl Popout {
                     "COMPUTER PIANO"
                 }
                 .into(),
-                self.rect(18., 10., 300., 32.),
-                19. * self.scale,
+                self.rect(12., 10., 128., 32.),
+                11. * self.scale,
                 light,
             );
+            let wheel=format!("MOD {}",sender.modulation);
             for (text, x, w, selected) in [
+                ("SUSTAIN",146.,82.,sender.sustain),
+                (wheel.as_str(),236.,84.,sender.modulation!=0),
                 (if sender.enabled() {"INPUT ON"} else {"INPUT OFF"}, 328., 130., sender.enabled()),
                 ("QWERTY",468.,150.,sender.full_mode),
                 ("PIANO", 628., 112., !sender.chord_mode && !sender.full_mode),
@@ -332,6 +357,7 @@ impl Popout {
                     light,
                 );
             }
+            face(self.rect(240.+73.*f64::from(sender.modulation)/127.,37.,3.,3.),&button,1.,true);
             if sender.full_mode {
                 label("Every key is a different note · rows ascend from bottom to top · Caps Lock excluded".into(),self.rect(24.,64.,892.,24.),12.*self.scale,light);
                 for i in 0..50 {
@@ -393,7 +419,14 @@ impl Popout {
                         let active = key.is_some_and(|i| self.held_piano[i]);
                         let r = self.piano_rect(pitch);
                         images.push(
-                            json!({"rect":r,"png":ART[if black {4}else{2}+usize::from(active)]}),
+                            // The same four baked images ship in the app. A key
+                            // transition must not serialize 23 full PNGs again.
+                            json!({"rect":r,"keyboard_key":match (black,active) {
+                                (false,false) => "white",
+                                (false,true) => "white_down",
+                                (true,false) => "black",
+                                (true,true) => "black_down",
+                            }}),
                         );
                         let color = if black && !active { light } else { ink };
                         if let Some(i) = key {
@@ -448,6 +481,44 @@ impl Popout {
 mod tests {
     use super::*;
     fn view() -> Viewport { Viewport {width:1200.,height:800.,canvas_scale:1.} }
+    #[test]
+    fn performance_edges_advance_the_next_step_without_spinning_on_holds() {
+        let p = Popout::default();
+        let mut sender = Sender::default();
+        for mode in ["keys", "full", "chords"] {
+            if mode == "full" { sender.choose_full(); } else { sender.choose_mode(mode=="chords"); }
+            let up = json!({"computer_midi":{(mode):[false]}});
+            let down = json!({"computer_midi":{(mode):[true]}});
+            assert!(p.needs_input_step(&up,&down,&sender));
+            assert!(p.needs_input_step(&down,&up,&sender));
+            assert!(!p.needs_input_step(&down,&down,&sender));
+            sender.set_enabled(false);
+            assert!(!p.needs_input_step(&up,&down,&sender));
+        }
+    }
+
+    #[test]
+    fn piano_uses_bounded_baked_key_references() {
+        let mut p = Popout::default();
+        let mut sender = Sender::default();
+        sender.choose_mode(false);
+        p.toggle(&mut sender);
+        p.place(view(), false);
+        let mut keys = Keys::default();
+        keys.down[1] = true;
+        keys.down[2] = true;
+        p.merge_keys(&mut keys, false, &sender);
+        let mut packet = json!({"groups":[p.surface(view(),&sender)]});
+        assert!(super::super::plugin_surface::valid(&packet));
+        assert!(packet.to_string().len() < 32768);
+        let images = packet["groups"][0]["preview_images"].as_array().unwrap();
+        assert_eq!(images.len(),23);
+        for key in ["white","white_down","black","black_down"] {
+            assert!(images.iter().any(|image|image["keyboard_key"] == key));
+        }
+        packet["groups"][0]["preview_images"][0]["keyboard_key"] = json!("../unlisted");
+        assert!(!super::super::plugin_surface::valid(&packet));
+    }
     #[test]
     fn unified_launcher_preserves_mode_and_closing_releases_pointer() {
         let mut p=Popout::default();let mut sender=Sender::default();

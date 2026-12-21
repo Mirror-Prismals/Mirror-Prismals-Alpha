@@ -67,17 +67,20 @@ impl Runtime {
         liquid_ink_color:u32,
     ) -> Result<(bool, bool), String> {
         self.recalled_clip=None;
-        self.capture_poll+=dt;
-        if self.capture_busy || ((self.controls.page==Page::Loopback || self.capture_status.is_null()) && self.capture_poll>=0.15 && !self.controls.consumes_pointer()) {
-            self.capture_poll=0.;
-            match host.invoke("EnvironmentAudioSystem.Retrospective",json!({"action":"listeners","selected":self.controls.capture_source,"columns":240})) {
-                Ok(status)=>self.accept_capture_status(status),Err(error)=>self.notice=Some(error)
+        let keyboard_action=if super::retrospective_runtime::ENABLED {
+            self.capture_poll+=dt;
+            if self.capture_busy || ((self.controls.page==Page::Loopback || self.capture_status.is_null()) && self.capture_poll>=0.15 && !self.controls.consumes_pointer()) {
+                self.capture_poll=0.;
+                match host.invoke("EnvironmentAudioSystem.Retrospective",json!({"action":"listeners","selected":self.controls.capture_source,"columns":240})) {
+                    Ok(status)=>self.accept_capture_status(status),Err(error)=>self.notice=Some(error)
+                }
             }
-        }
-        let undo=raw["undo"]==true;let redo=raw["redo"]==true;
-        let keyboard_action=if self.controls.page==Page::Loopback&&!blocked {if undo&&!self.undo_held{Some("undo")}else if redo&&!self.redo_held{Some("redo")}else{None}}else{None};
-        self.undo_held=undo;self.redo_held=redo;
-        if let Some(action)=keyboard_action{match host.invoke("EnvironmentAudioSystem.Retrospective",json!({"action":action})){Ok(result)=>{self.recalled_clip=result["selected_clip"].as_str().map(str::to_owned);self.notice=None;},Err(error)=>self.notice=Some(error)}}
+            let undo=raw["undo"]==true;let redo=raw["redo"]==true;
+            let keyboard_action=if self.controls.page==Page::Loopback&&!blocked {if undo&&!self.undo_held{Some("undo")}else if redo&&!self.redo_held{Some("redo")}else{None}}else{None};
+            self.undo_held=undo;self.redo_held=redo;
+            if let Some(action)=keyboard_action{match host.invoke("EnvironmentAudioSystem.Retrospective",json!({"action":action})){Ok(result)=>{self.recalled_clip=result["selected_clip"].as_str().map(str::to_owned);self.notice=None;},Err(error)=>self.notice=Some(error)}}
+            keyboard_action
+        }else{None};
         let before = self.packet.clone();
         let was_captured = self.controls.consumes_pointer();
         let input = bottom_panel_adapter::input(raw);
@@ -212,6 +215,7 @@ impl Runtime {
         self.meters.apply(&mut context,&snapshot,observation,dt);
         let layout = self.controls.layout(panel, &context);
         self.packet = bottom_panel_adapter::presentation(&self.controls, &layout);
+        self.packet["insert_name"]=snapshot["tracks"].as_array().into_iter().flatten().chain(snapshot["buses"].as_array().into_iter().flatten()).find(|r|r["id"].as_str()==plugin_track).map_or(Value::Null,|r|r["name"].clone());
         self.packet["track_levels"]=json!(context.tracks.iter().map(|t|json!({"track":t.id,"levels":t.meter})).collect::<Vec<_>>());
         self.packet["selected_bus"]=json!(self.selected_bus);
         self.packet["fader_drag"] = json!(self.controls.dragging_fader());
@@ -228,8 +232,10 @@ impl Runtime {
         if let Some((id,bpm))=self.controls.warp_bpm_preview(){if let Some(entry)=self.packet["preview"]["warp"].as_array_mut().and_then(|a|a.iter_mut().find(|e|e["id"]==id)){
             let previous=entry["bpm"].as_f64().unwrap_or(bpm);if let Some(markers)=entry["markers"].as_array_mut(){for m in markers{if let Some(t)=m["destination_seconds"].as_f64(){m["destination_seconds"]=json!(t*previous/bpm);}}}entry["bpm"]=json!(bpm);
         }}
-        self.packet["capture_history"]=self.capture_status.clone();
-        self.packet["loopback"]=json!({"source":self.controls.capture_source,"sample_rate":self.capture_status["sample_rate"],"oldest_frame":self.capture_status["first_frame"],"head_frame":self.capture_status["end_frame"],"waveform":self.capture_status["waveform"].as_array().cloned().unwrap_or_default(),"selection":self.controls.capture_selection});
+        if super::retrospective_runtime::ENABLED {
+            self.packet["capture_history"]=self.capture_status.clone();
+            self.packet["loopback"]=json!({"source":self.controls.capture_source,"sample_rate":self.capture_status["sample_rate"],"oldest_frame":self.capture_status["first_frame"],"head_frame":self.capture_status["end_frame"],"waveform":self.capture_status["waveform"].as_array().cloned().unwrap_or_default(),"selection":self.controls.capture_selection});
+        }
         self.packet["notice"] = json!(self.notice);
         Ok((handled, before != self.packet))
     }

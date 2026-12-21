@@ -108,7 +108,7 @@ pub(crate) fn presentation(editor: &Editor, rect: Rect, view: Viewport) -> Value
         let bend_curve=[bend_y*u*u*(3.-2.*u),bend_y*6.*u*(1.-u)*d,
             bend_y*(3.-6.*u)*d*d,-2.*bend_y*d*d*d];
         Some(json!({"id":note.id,"x":x,"y":w[1],"length":(end_x-x).max(1e-12),
-            "bend_curve":bend_curve,"height_m":note_height,"age":note.placement_age,"selected":note.selected,"pitch":note.pitch}))
+            "bend_curve":bend_curve,"height_m":note_height,"age":note.placement_age,"selected":note.selected,"muted":note.muted,"pitch":note.pitch}))
     }).collect();
     json!({"height_m":height,"notes":notes,"clip_rect":[lo[0],lo[1],hi[0],hi[1]]})
 }
@@ -193,12 +193,12 @@ pub(crate) fn presentation(editor: &Editor, rect: Rect, view: Viewport) -> Value
                             let loop_face=bar(&packet,"loop");
                             let panel=panel_layout::visual_bounds(view,&motion,options).unwrap()[if swap_horizontal {1}else{0}];
                             let edge=(panel.y+panel.height).clamp(0.,view.height);
-                            close(zoom[1],input.top+offset);
+                            close(bar(&packet,"overview")[1],input.top+offset);
                             let edge=if unfitted{0.}else{edge+8.};
-                            close(zoom[1],edge+offset);
+                            close(zoom[1],edge+offset+36.);
                             if let Some((old_zoom,old_edge))=previous {close(zoom[1]-old_zoom,edge-old_edge);}
                             previous=Some((zoom[1],edge));
-                            close(loop_face[1]-zoom[1],72.);
+                            close(loop_face[1]-zoom[1],36.);
                             assert!(loop_face[1]+loop_face[3]<=input.top+input.height);
                             if scale==1. {
                                 if let Some(first)=first {assert_eq!(zoom,first);}else {first=Some(zoom);}

@@ -70,7 +70,7 @@ mod tests {
     #[test]
     fn cached_surface_grid_preserves_moving_cave_collision_bits() {
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let data:Value=serde_json::from_slice(&std::fs::read(root.join("Procedures/caves.json")).unwrap()).unwrap();
+        let data:Value=serde_json::from_slice(&std::fs::read(root.join("Terrain/Fixtures/caves.json")).unwrap()).unwrap();
         let field=terrain::underground::Field::parse(&data).unwrap().unwrap();
         let frame=json!({"edits":[],"debris":[],"underground":field.snapshot()});
         let mut reused=Cache::default();
@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn startup_collision_snapshot_accepts_enabled_caves() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Procedures/caves.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Terrain/Fixtures/caves.json");
         let caves: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let field = terrain::underground::Field::parse(&caves).unwrap().unwrap();
         let frame = json!({"edits":[], "debris":[], "underground":field.snapshot()});
@@ -113,7 +113,7 @@ mod tests {
     }
     #[test]
     fn vertical_cave_movement_reuses_the_same_water_collision_mesh() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Procedures/caves.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Terrain/Fixtures/caves.json");
         let data: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let cave = terrain::underground::Field::parse(&data).unwrap().unwrap();
         let frame = json!({"edits":[],"debris":[],"underground":cave.snapshot()});

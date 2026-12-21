@@ -25,7 +25,6 @@ fn rotate(v: V, axis: V, angle: f64) -> V {
 }
 #[path = "PlayerSave.rs"]
 mod player_save;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(super) fn saved_at_computer(dir: &std::path::Path) -> Result<Option<bool>, String> {
     Ok(player_save::Pose::read(dir)?.map(|pose| pose.at_computer))
 }
@@ -55,6 +54,7 @@ pub(crate) struct State {
     pending_jump: bool,
     chair_seat: Option<(V,f64)>,
     chair_f_down: bool,
+    chair_claimed_f: bool,
     tool_equipped: bool,
     tool_requested: bool,
     tool_stow_down: bool,
@@ -69,6 +69,39 @@ pub(crate) struct State {
     portal_ready:bool,
 }
 impl State {
+    fn start_at_computer(&mut self, input: &Value, height: f64, eye: V, exit: V) {
+        // Reset first. Player::advance(reset) restores the standing pose and
+        // -Z heading, which otherwise overwrite the seated view toward +Z.
+        if input["reset"] == true {
+            self.player.advance(input, height);
+        }
+        // Startup bypasses the walking spawn below. Never save the planet reset
+        // position as a chair exit, including when reopening an older seated save.
+        self.chair_seat = Some((exit, self.player.settings.eye_height));
+        self.safe_position = Some(exit);
+        self.player.settings.eye_height = 0.8;
+        self.player.sitting = true;
+        self.player.place_view(eye, [0., 0., 1.]);
+        self.view = Value::Null;
+    }
+    fn stand_from_chair(&mut self) -> bool {
+        let Some((exit, height)) = self.chair_seat.take() else { return false };
+        self.chair_claimed_f = true;
+        self.player.settings.eye_height = height;
+        self.player.sitting = false;
+        self.player.place_view(exit, self.player.forward);
+        self.safe_position = Some(exit);
+        self.view = Value::Null;
+        true
+    }
+    // F also selects a water source. Holding the key across a posture change
+    // must not fire an editor ray from the newly restored player position.
+    fn accept_water_edit(&mut self, edit: &Value) -> bool {
+        if edit["operation"] != "source" { self.chair_claimed_f = false; }
+        let accept = edit.is_object() && !self.chair_claimed_f && *edit != self.last_water_edit;
+        self.last_water_edit = edit.clone();
+        accept
+    }
     fn update_tool_selection(&mut self, input: &Value, can_stow: bool) {
         let slot = input["tools"]["slot"].as_u64().filter(|slot| *slot < 4);
         let stow = input["mobile"] != true && input["tool_input"]["drop"] == true;
@@ -178,12 +211,9 @@ fn chair_interaction(state:&mut State,host:&Host,input:&Value) {
             if input["reset"]==true {
                 if let Some((_,eye))=state.chair_seat.take(){state.player.settings.eye_height=eye;state.player.sitting=false;}
             } else if chair_press {
-                if let Some((exit,eye))=state.chair_seat.take(){
-                    state.player.settings.eye_height=eye;state.player.sitting=false;
-                    let forward=state.player.forward;state.player.place_view(exit,forward);
-                    state.safe_position=Some(exit);
-                } else if !state.player.flying && !state.player.noclip && host.theatre.venue.as_ref().is_some_and(|venue|
+                if !state.stand_from_chair() && !state.player.flying && !state.player.noclip && host.theatre.venue.as_ref().is_some_and(|venue|
                     host.theatre.chair.targeted(host.theatre.local(state.player.position),state.player.forward,venue)) {
+                    state.chair_claimed_f=true;
                     state.chair_seat=Some((state.player.position,state.player.settings.eye_height));
                     state.player.settings.eye_height=0.8;state.player.sitting=true;
                     state.player.place_view(host.theatre.world(crate::audio::add(host.theatre.chair.position,[0.,host.theatre.chair.height+0.8,0.])),[0.,0.,1.]);
@@ -492,11 +522,16 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 }
             }
             chair_interaction(&mut state, host, input);
-            if input["startup_seated"]==true && state.chair_seat.is_none() {
-                state.chair_seat=Some((state.player.position,state.player.settings.eye_height));
-                state.player.settings.eye_height=0.8;state.player.sitting=true;
-                state.player.place_view(host.theatre.world(crate::audio::add(host.theatre.chair.position,[0.,host.theatre.chair.height+0.8,0.])),[0.,0.,1.]);
-                state.view=Value::Null;
+            let startup_seat = input["startup_seated"] == true && state.chair_seat.is_none();
+            if startup_seat {
+                let eye = host.theatre.world(crate::audio::add(host.theatre.chair.position,
+                    [0., host.theatre.chair.height + 0.8, 0.]));
+                let height = state.player.settings.eye_height;
+                let exit = host.theatre.spawn(height).unwrap_or_else(|| {
+                    let chair = host.theatre.chair.position;
+                    host.theatre.world([chair[0], chair[1] + height, chair[2] - 3.35])
+                });
+                state.start_at_computer(input, surface["height"].as_f64().unwrap(), eye, exit);
             }
             let mut controls = input.clone();
             if state.chair_seat.is_some(){
@@ -511,9 +546,9 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             let mut previous_position = state.player.position;
             let surf_velocity=state.player.velocity;
             let old_eye=state.player.settings.eye_height;
-            state
-                .player
-                .advance(&controls, surface["height"].as_f64().unwrap());
+            if !startup_seat {
+                state.player.advance(&controls, surface["height"].as_f64().unwrap());
+            }
             // Opt-in bounded benchmark camera flight. Normal input cannot select it.
             // Noclip lets the survey cross geological walls between authored areas;
             // all regular world, water, audio, wildlife and rendering work stays active.
@@ -796,16 +831,19 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 } else if status["paused"] == true {
                     host.invoke("WaterSystem.Pause", json!({"paused":false}))?;
                 }
-                if input["water_edit"].is_object() && input["water_edit"] != state.last_water_edit {
+                if state.accept_water_edit(&input["water_edit"]) {
                     let mut edit = input["water_edit"].clone();
                     edit["position"] = state.view["position"].clone();
                     edit["direction"] = json!(state.player.forward);
                     edit["forward"] = json!(state.player.forward);
                     host.invoke("WaterSystem.Edit", edit)?;
                 }
-                state.last_water_edit = input["water_edit"].clone();
                 let water_view=json!({"position":state.view["position"],"right":state.player.right,"up":state.player.up,"forward":state.player.forward,"aspect":state.aspect});
-                let water=host.invoke("WaterSystem.Step",json!({"position":state.player.position,"forward":state.player.forward,"view":water_view,"dt":input["dt"],"park_gate":input["park_gate"]}))?;
+                // The next scene pump is in the next game iteration. If both
+                // slots are occupied this view cannot consume visual water.
+                // Still run the full step for the player, physics and sound.
+                let defer_mesh = crate::base_system::layer_four::appearance_system::will_skip_game_view(host, &state.view);
+                let water=host.invoke("WaterSystem.Step",json!({"position":state.player.position,"forward":state.player.forward,"view":water_view,"dt":input["dt"],"park_gate":input["park_gate"],"defer_mesh":defer_mesh}))?;
                 state.view["water_instances"] = water["instances"].clone();
                 let feet: V = std::array::from_fn(|i| {
                     state.player.position[i]
@@ -934,6 +972,35 @@ mod tests {
     use super::*;
     fn input() -> Value {
         json!({"entity":1,"dt":0.05,"move":[false,false,false,false,false,false],"look":[0,0],"reset":false,"boost":false})
+    }
+    #[test]
+    fn startup_reset_faces_the_monitor_and_keeps_the_standing_exit_pose() {
+        let mut state = State::default();
+        let height = state.player.settings.eye_height;
+        let exit = ([0., RADIUS + 6. + height, -52.], height);
+        assert_ne!(state.player.position, exit.0);
+        let eye = [0., RADIUS + 8., -48.65];
+        let mut controls = input();
+        controls["reset"] = json!(true);
+        controls["startup_seated"] = json!(true);
+        state.start_at_computer(&controls, 0., eye, exit.0);
+        assert_eq!(state.chair_seat, Some(exit));
+        assert_eq!(state.player.position, eye);
+        assert!(state.player.forward[2] > 0.99999);
+        assert!(state.player.sitting);
+        assert_eq!(state.player.settings.eye_height, 0.8);
+        assert!(state.stand_from_chair());
+        assert_eq!(state.player.position, exit.0);
+        assert_eq!(state.safe_position, Some(exit.0));
+        assert_eq!(state.player.settings.eye_height, height);
+        assert!(!state.player.sitting);
+        assert!(!state.stand_from_chair());
+        let f=json!({"operation":"source"});
+        assert!(!state.accept_water_edit(&f));
+        assert!(!state.accept_water_edit(&json!({"operation":"source","start":null})));
+        assert!(!state.accept_water_edit(&Value::Null));
+        assert!(state.accept_water_edit(&f));
+        assert!(!state.accept_water_edit(&f));
     }
     #[test]
     fn tools_start_stowed_and_selection_and_stow_are_edge_triggered() {

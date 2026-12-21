@@ -93,9 +93,7 @@ fn retainedButtonSample(p:vec2<f32>,sample:i32,button:u32)->vec4<f32> {
  return v;
 }
 @fragment fn fs_retained(input:VertexOutput)->@location(0) vec4<f32> {
- let tf=max(length(dpdx(input.cameraData.xy)),length(dpdy(input.cameraData.xy)));
-  if(input.cameraMaterial>=300. && input.cameraMaterial<324.){return objectSurface(vec4<f32>(input.cameraData.xyz,input.cameraMaterial),tf);}
- if(input.cameraData.w>=99.5 && input.cameraData.w<=104.5){return theatreSample(input.cameraData);}if(input.cameraData.w>89.5){return vec4<f32>(input.cameraData.xyz,1.0);}
+ if input.cameraMaterial>89.5 {return theatreCameraColor(input);}
  var hasForeground=false;
  let p=floor(input.position.xy);var total=vec3<f32>(0.0);
  for(var sample:i32=0;sample<2;sample++) {

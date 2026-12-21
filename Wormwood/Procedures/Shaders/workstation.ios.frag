@@ -2449,4 +2449,17 @@ vec4 objectSurface(vec4 data,float footprint){
 }
 // END OBJECT SURFACES
 
-void main(){float tf=max(length(dFdx(cameraData.xy)),length(dFdy(cameraData.xy)));if(cameraMaterial>=300. && cameraMaterial<324.){pixel=objectSurface(vec4(cameraData.xyz,cameraMaterial),tf);return;}if((cameraData.w>=112. && cameraData.w<117. && floor(cameraData.w)!=114.)){pixel=exteriorSurface(cameraData,max(length(dFdx(cameraData.xyz)),length(dFdy(cameraData.xyz))));return;}if(cameraData.w>=117. && cameraData.w<121.){pixel=carpetSurface(cameraData,max(length(dFdx(cameraData.xyz)),length(dFdy(cameraData.xyz))));return;}if(cameraData.w>=106.0 && cameraData.w<112.0){pixel=tableSurface(cameraData,tf);return;}if(cameraData.w>=99.5 && (cameraData.w<=104.5 || cameraData.w==114.)){pixel=theatreSample(cameraData);return;}if(cameraData.w>89.5){pixel=vec4(cameraData.xyz,1.0);return;}if(gemRow(9).z>0.5&&gemBackdropVisible(screen)){discard;}pixel=workstationShade(screen);}
+// Coordinates interpolate. The packed ID and light settings are flat.
+void main(){
+ vec4 surface=vec4(cameraData.xyz,cameraMaterial);
+ float uvSize=max(length(dFdx(surface.xy)),length(dFdy(surface.xy)));
+ float size=max(length(dFdx(surface.xyz)),length(dFdy(surface.xyz)));
+ if(cameraMaterial>=300. && cameraMaterial<324.){pixel=objectSurface(surface,uvSize);return;}
+ if(cameraMaterial>=112. && cameraMaterial<117. && floor(cameraMaterial)!=114.){pixel=exteriorSurface(surface,size);return;}
+ if(cameraMaterial>=117. && cameraMaterial<121.){pixel=carpetSurface(surface,size);return;}
+ if(cameraMaterial>=106. && cameraMaterial<112.){pixel=tableSurface(surface,uvSize);return;}
+ if(cameraMaterial>=99.5 && (cameraMaterial<=104.5 || cameraMaterial==114.)){pixel=theatreSample(surface);return;}
+ if(cameraMaterial>89.5){pixel=vec4(surface.xyz,1.);return;}
+ if(gemRow(9).z>0.5&&gemBackdropVisible(screen)){discard;}
+ pixel=workstationShade(screen);
+}

@@ -1,7 +1,9 @@
 //! Desktop plugin control stays on main. Serialized preparation owns DSP and
 //! cached automation only; JACK/iOS callbacks never enter this boundary.
 use serde_json::{Value, json};
-use crate::{native_services::windows_vst2, platform_profile::{CURRENT, Target}};
+#[path="OfflineInserts.rs"]
+mod offline_inserts;
+use crate::{native_services::windows_vst2, platform_profile::CURRENT};
 #[cfg(any(target_os="ios",test))]
 use std::collections::BTreeMap;
 #[cfg(any(target_os="wasi",test))]
@@ -15,7 +17,7 @@ use std::{
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn ww_plugins_stage_sidechain(p:*mut c_void,id:u64,pcm:*const f32,frames:i32)->bool;
-    fn ww_plugins_process_bent_timeline_mapped(p:*mut c_void,track:*const c_char,left:*mut f32,right:*mut f32,frames:i32,rate:f64,start:i64,bpm:f64,quarters:f64,numerator:i32,denominator:i32,held:*const f32,discontinuity:i32,tuned:*const f64,count:i32,bend:f64,graph_latency:u64,clocks:*const f64,clock_count:i32)->bool;
+    fn ww_plugins_process_bent_timeline_mapped(p:*mut c_void,track:*const c_char,left:*mut f32,right:*mut f32,frames:i32,rate:f64,start:i64,bpm:f64,quarters:f64,numerator:i32,denominator:i32,held:*const f32,discontinuity:i32,tuned:*const f64,count:i32,bend:f64,graph_latency:u64,clocks:*const f64,clock_count:i32,wheel:i32)->bool;
     fn ww_plugins_create() -> *mut c_void;
     fn ww_plugins_latency_frames(p:*mut c_void,track:*const c_char,chain:*const c_char)->u64;
     fn ww_plugins_process_bent_timeline_compensated(p:*mut c_void,track:*const c_char,left:*mut f32,right:*mut f32,frames:i32,rate:f64,start:i64,bpm:f64,quarters:f64,numerator:i32,denominator:i32,held:*const f32,discontinuity:i32,tuned:*const f64,count:i32,bend:f64,graph_latency:u64)->bool;
@@ -82,6 +84,10 @@ fn saved_stock_bypass(row: &Value) -> Option<(u64, bool)> {
 
 #[derive(Default)]
 pub(crate) struct Connection {
+    missing:std::cell::RefCell<offline_inserts::Missing>,
+    // Generators live before the host's native effect graph, so arranging
+    // and saving the same metronome works with either desktop backend.
+    pub(crate) clicks: std::cell::RefCell<crate::workstation::metronome::Bank>,
     windows: std::cell::RefCell<windows_vst2::Host>,
     #[cfg(target_os="ios")]
     pub(crate) mobile:std::cell::RefCell<crate::mobile_stock_chain::Chain>,
@@ -96,10 +102,13 @@ pub(crate) struct Connection {
     native: Cell<*mut c_void>,
     #[cfg(target_os = "macos")]
     prepared_rate: Cell<u32>,
-    #[cfg(target_os = "macos")]
-    cached: RefCell<Value>,
-    #[cfg(target_os = "macos")]
-    cc_cache: RefCell<Option<(Value,Value)>>,
+    // Shared timing code can borrow a host snapshot without copying its
+    // catalog on each automation tick. Backends that read latency directly
+    // leave this null and keep their own insert graph authoritative.
+    cached: std::cell::RefCell<Value>,
+    // An optional metadata snapshot, independent of the backend. Hosts
+    // that provide a live catalog leave it empty and use their own reader.
+    cc_cache: std::cell::RefCell<Option<(Value,Value)>>,
     #[cfg(target_os="macos")]
     capture_clocks:RefCell<std::collections::BTreeMap<String,(u64,u32)>>,
 }
@@ -135,7 +144,14 @@ impl Connection {
         self.remote_errors.borrow_mut().clear();
         self.continuity.borrow_mut().clear();
     }
+    pub(crate) fn missing_row(&self,id:u64)->Option<Value>{
+        self.missing.borrow().get(id)
+    }
+    pub(crate) fn keep_missing(&self,order:usize,row:Value,reason:String)->Result<(),String>{
+        self.missing.borrow_mut().keep(order,row,reason)
+    }
     pub(crate) fn has_unavailable_desktop_inserts(&self,track:&str,chain:&str)->bool {
+        if self.missing.borrow().has(track,chain,false,true) {return true;}
         #[cfg(target_os="ios")] if self.mobile.borrow().unavailable(track,chain){return true;}
         #[cfg(any(target_os="ios",test))]
         {
@@ -150,8 +166,15 @@ impl Connection {
     }
     #[cfg(test)]pub(crate) fn test_install_tail(&self,track:&str,instrument:bool){*self.test_effect.borrow_mut()=Some(TestEffect{track:track.into(),instrument,tail:[0.;2],resets:0,calls:0});}
     #[cfg(test)]pub(crate) fn test_tail_counters(&self)->(usize,usize){let e=self.test_effect.borrow();let e=e.as_ref().unwrap();(e.resets,e.calls)}
+    // Dispatch order is shared across status, commands, track queries and DSP.
+    // A preserved project owns its remote rows, even on a machine with a local
+    // insert host. Resolve those rows and any injected processors before native
+    // dispatch. Otherwise an empty local catalog can mask saved inserts or the
+    // offline playback guard, making a round trip depend on the build target.
     pub(crate) fn status(&self) -> Value {
-        if CURRENT == Target::Windows { return self.windows.borrow().status(); }
+        self.missing.borrow().status(self.clicks.borrow().status(self.backend_status()))
+    }
+    fn backend_status(&self) -> Value {
         #[cfg(any(target_os="ios",target_os="wasi",test))]
         if let Some(inserts)=self.preserved.borrow().as_ref(){
             let offline=inserts.mode==PreservedPluginMode::OfflineDesktop;
@@ -175,6 +198,7 @@ impl Connection {
             return status;
         }
 
+        if CURRENT.vst2_dll_host() { return self.windows.borrow().status(); }
         #[cfg(target_os="ios")] return self.mobile.borrow().status();
         #[cfg(target_os = "macos")]
         if !self.cached.borrow().is_null() { return self.cached.borrow().clone(); }
@@ -202,8 +226,11 @@ impl Connection {
                 wanted.push((source,kind.into()));
             }
         }}
-        let rows=status["inserts"].as_array().into_iter().flatten().filter(|p|wanted.iter().any(|(id,_)|p["track"]==*id)&&p["chain"].as_str().unwrap_or("playback")=="playback").collect::<Vec<_>>();
+        let rows=status["inserts"].as_array().into_iter().flatten().filter(|p|p["plugin_id"]!="Metronome" && wanted.iter().any(|(id,_)|p["track"]==*id)&&p["chain"].as_str().unwrap_or("playback")=="playback").collect::<Vec<_>>();
         if rows.is_empty(){return Ok(copy);}
+        if let Some(row)=rows.iter().find(|r|r["offline_placeholder"]==true){
+            return Err(format!("Restore or remove the missing plug-in {} before rendering", row["name"].as_str().unwrap_or("insert")));
+        }
         let catalog=if rows.iter().any(|p|p["stock"]!=true){copy.command(&json!({"op":"scan","root":root,"user_root":crate::workstation::audio_library::user_root(std::path::Path::new(root))}))?}else{copy.status()};
         for row in rows{
             let (track,kind)=wanted.iter().find(|(id,_)|row["track"]==*id).map(|(id,kind)|(id.as_str(),kind.as_str())).unwrap();
@@ -224,6 +251,7 @@ impl Connection {
         Ok(copy)
     }
     pub(crate) fn stage_sidechain(&self,id:u64,pcm:&[[f32;2]])->Result<(),String>{
+        if CURRENT.vst2_dll_host(){return self.windows.borrow_mut().stage_sidechain(id,pcm);}
         #[cfg(target_os="macos")]{
             if self.native.get().is_null(){return Ok(());}
             let detector:Vec<f32>=pcm.iter().map(|s|s[0].abs().max(s[1].abs())).collect();
@@ -234,13 +262,14 @@ impl Connection {
     }
 
     pub(crate) fn has_track(&self, track: &str, instrument_only: bool) -> bool {
-        if CURRENT == Target::Windows { return self.windows.borrow().has_track(track, instrument_only); }
+        if self.missing.borrow().has(track,"playback",instrument_only,false){return true;}
         #[cfg(test)]if !instrument_only&&self.test_delays.borrow().contains_key(track){return true;}
 
         #[cfg(any(target_os="ios",target_os="wasi",test))]
         if let Some(inserts)=self.preserved.borrow().as_ref(){return inserts.rows.iter().any(|r|r["track"]==track&&r["chain"].as_str().unwrap_or("playback")=="playback"&&(!instrument_only||r["instrument"]==true));}
 
         #[cfg(test)]if self.test_effect.borrow().as_ref().is_some_and(|e|e.track==track&&(!instrument_only||e.instrument)){return true;}
+        if CURRENT.vst2_dll_host() { return self.windows.borrow().has_track(track, instrument_only); }
         #[cfg(target_os="ios")] return self.mobile.borrow().rows.iter().any(|r|r.meta["track"]==track&&r.meta["chain"].as_str().unwrap_or("playback")=="playback"&&(!instrument_only||r.meta["instrument"]==true));
         #[cfg(target_os = "macos")]
         return self.cached.borrow()["inserts"].as_array().is_some_and(|a| {
@@ -256,13 +285,13 @@ impl Connection {
     /// Cached native metadata only; safe on the serialized preparation worker.
     #[cfg(test)]pub(crate) fn test_install_delay(&self,track:&str,frames:usize){self.test_delays.borrow_mut().insert(track.into(),(frames,std::collections::VecDeque::new(),None));}
     pub(crate) fn latency_frames(&self,track:&str,chain:&str,rate:u32)->Result<usize,String>{
-        if CURRENT == Target::Windows {
-            return Some(self.windows.borrow().latency(track, chain))
-                .filter(|frames| *frames <= rate as usize * 10).ok_or("Plug-in latency exceeds ten seconds".into());
-        }
         #[cfg(test)]if let Some((frames,_,_))=self.test_delays.borrow().get(track){return Ok(*frames);}
 
         if self.has_unavailable_desktop_inserts(track,chain){return Ok(0);}
+        if CURRENT.vst2_dll_host() {
+            return Some(self.windows.borrow().latency(track, chain))
+                .filter(|frames| *frames <= rate as usize * 10).ok_or("Plug-in latency exceeds ten seconds".into());
+        }
         #[cfg(target_os="ios")] return Ok(self.mobile.borrow().rows.iter().filter(|r|r.meta["track"]==track&&r.meta["chain"].as_str().unwrap_or("playback")==chain).filter_map(|r|r.device.as_ref()).map(|d|d.latency()).sum());
         #[cfg(target_os="macos")] {
             if !self.native.get().is_null(){
@@ -275,18 +304,29 @@ impl Connection {
         let _=(track,chain,rate);Ok(0)
     }
     pub(crate) fn latency_before_insert(&self,id:u64)->usize{
-        let status=self.status();let Some(rows)=status["inserts"].as_array() else{return 0};
+        if CURRENT.vst2_dll_host(){return self.windows.borrow().latency_before_insert(id);}
+        // Avoid copying a system-wide plug-in scan for each 1 ms CC tick.
+        if !self.missing.borrow().any() {
+            let status=self.cached.borrow();
+            if !status.is_null(){return Self::latency_from_rows(&status,id);}
+        }
+        Self::latency_from_rows(&self.status(),id)
+    }
+    fn latency_from_rows(status:&Value,id:u64)->usize{
+        let Some(rows)=status["inserts"].as_array() else{return 0};
         let Some(target)=rows.iter().find(|r|r["id"].as_u64()==Some(id)) else{return 0};
         rows.iter().take_while(|r|r["id"].as_u64()!=Some(id)).filter(|r|r["track"]==target["track"]&&r["chain"]==target["chain"])
             .map(|r|r["latency_frames"].as_u64().unwrap_or(0) as usize).sum()
     }
     pub(crate) fn has_preamp(&self,track:&str)->bool {
+        if self.missing.borrow().has(track,"preamp",false,true){return true;}
         #[cfg(target_os="ios")] return self.mobile.borrow().rows.iter().any(|r|r.meta["track"]==track&&r.meta["chain"]=="preamp");
         #[cfg(target_os="macos")]
         return self.cached.borrow()["inserts"].as_array().is_some_and(|rows|rows.iter().any(|p|p["track"]==track&&p["chain"]=="preamp"));
         #[cfg(not(target_os="macos"))] {let _=track;false}
     }
     pub(crate) fn process_preamp(&self,track:&str,pcm:&mut [[f32;2]],rate:u32,capture_start:u64,timeline_start:u64)->Result<(),String>{
+        if self.missing.borrow().has(track,"preamp",false,true){return Err("Restore or remove the missing input effect before recording".into());}
         #[cfg(target_os="ios")] return self.mobile.borrow_mut().process(track,"preamp",rate,pcm,&[0.;128],false);
         #[cfg(target_os="macos")] {
             if self.native.get().is_null()||pcm.is_empty(){return Ok(());}
@@ -305,12 +345,13 @@ impl Connection {
         Ok(())
     }
     pub(crate) fn any(&self) -> bool {
-        if CURRENT == Target::Windows { return self.windows.borrow().any(); }
+        if self.missing.borrow().any(){return true;}
         #[cfg(any(target_os="ios",target_os="wasi",test))]
         if let Some(inserts)=self.preserved.borrow().as_ref(){return !inserts.rows.is_empty();}
 
         #[cfg(target_os="ios")] return !self.mobile.borrow().rows.is_empty();
         #[cfg(test)]if self.test_effect.borrow().is_some(){return true;}
+        if CURRENT.vst2_dll_host() { return self.windows.borrow().any(); }
         #[cfg(target_os = "macos")]
         return self.cached.borrow()["inserts"]
             .as_array()
@@ -319,7 +360,65 @@ impl Connection {
         false
     }
     pub(crate) fn command(&self, q: &Value) -> Result<Value, String> {
-        if CURRENT == Target::Windows { return self.windows.borrow_mut().command(q); }
+        let adjusted;
+        let mut request=q;
+        let mut new_instrument=false;
+        if self.missing.borrow().any() {
+            if q["id"].is_u64() {
+                let handled=self.missing.borrow_mut().command(q)?;
+                if let Some(result)=handled {return if result.is_null(){Ok(self.status())}else{Ok(result)};}
+            }
+            if q["op"]=="add" {
+                let status=self.status();
+                let rows=status["inserts"].as_array().ok_or("No insert host")?;
+                let descriptor=status["catalog"].as_array().into_iter().flatten().find(|p|
+                    (q["index"].is_u64()&&p["index"]==q["index"])||(q["stock"].is_string()&&p["stock"]==q["stock"]));
+                if self.missing.borrow().has(q["track"].as_str().unwrap_or(""),"playback",true,false)
+                    && descriptor.is_none_or(|d|d["instrument"]!=false) {
+                    return Err("Remove the missing instrument before replacing it".into());
+                }
+                new_instrument=!rows.iter().any(|p|p["track"]==q["track"] && p["instrument"]==true);
+                if let Some(id)=q["restore_id"].as_u64() {
+                    if self.missing.borrow().contains(id){return Err("Duplicate plug-in id".into());}
+                } else if q["stock"]!="Metronome" {
+                    // A native host cannot reserve IDs belonging to unloaded modules.
+                    let id=rows.iter().filter_map(|p|p["id"].as_u64()).filter(|&n|n<4_000_000_000).max().unwrap_or(0)+1;
+                    let mut add=q.clone();add["restore_id"]=json!(id);
+                    adjusted=add;request=&adjusted;
+                }
+            }
+        }
+        if self.clicks.borrow().owns(request) {
+            let backend=self.missing.borrow().status(self.backend_status());
+            return self.clicks.borrow_mut().command(request,backend);
+        }
+        let mut reorder;
+        if request["op"]=="transfer" && self.backend_status()["inserts"].as_array().into_iter().flatten()
+            .any(|p|p["id"]==request["id"] && p["chain"]==request["chain"]) {
+            // Dragging within a playback chain does not require an audio
+            // input or a preamp. This also permits MIDI/Windows reordering.
+            reorder=request.clone();
+            reorder["op"]=json!("reorder");
+            request=&reorder;
+        }
+        let edit=if self.missing.borrow().any() &&
+            matches!(request["op"].as_str(),Some("remove"|"transfer"|"move"|"reorder")) {
+            Some(offline_inserts::Edit::plan(self.status(),request)?)
+        } else {None};
+        let request=edit.as_ref().map_or(request,|e|&e.request);
+        let result=self.backend_command(request)?;
+        if new_instrument && let Some(instrument)=result["inserts"].as_array().into_iter().flatten()
+            .find(|p|p["track"]==request["track"] && p["instrument"]==true) {
+            self.missing.borrow_mut().instrument_added(instrument);
+        }
+        if let Some(edit)=edit {edit.commit(&mut self.missing.borrow_mut());}
+        if result["inserts"].is_array(){
+            // The uninitialized backend may already have returned full status.
+            if result["missing_insert_count"].is_number(){return Ok(result);}
+            Ok(self.missing.borrow().status(self.clicks.borrow().status(result)))
+        }else{Ok(result)}
+    }
+    fn backend_command(&self, q: &Value) -> Result<Value, String> {
         #[cfg(any(target_os="ios",target_os="wasi",test))]
         if let Some(inserts)=self.preserved.borrow().as_ref(){
             return match q["op"].as_str(){
@@ -329,6 +428,7 @@ impl Connection {
             };
         }
 
+        if CURRENT.vst2_dll_host() { return self.windows.borrow_mut().command(q); }
         #[cfg(target_os="ios")] return self.mobile.borrow_mut().command(q);
         #[cfg(target_os = "macos")]
         {
@@ -396,10 +496,36 @@ impl Connection {
     }
     /// Metadata cache is invalidated by the real insert graph, and refreshed
     /// explicitly when opening/reselecting an automation target.
+    // CC destinations are selected by slot. Reinsert offline slots before
+    // resolving controls, or automation would jump to the next real device.
+    fn complete_catalog(&self, mut catalog:Value)->Value {
+        if !self.missing.borrow().any(){return catalog;}
+        let status=self.status();
+        if let Some(devices)=catalog["devices"].as_array_mut(){
+            let mut counts=std::collections::BTreeMap::new();
+            for row in status["inserts"].as_array().into_iter().flatten(){
+                if row["plugin_id"]=="Metronome" || row["chain"]=="preamp"{continue;}
+                let track=row["track"].as_str().unwrap_or("");
+                let order=counts.entry(track).or_insert(0);
+                if row["offline_placeholder"]==true {
+                    let at=devices.iter().enumerate().filter(|(_,d)|d["track"]==track).nth(*order)
+                        .map_or(devices.len(),|(i,_)|i);
+                    devices.insert(at,json!({"track":track,"id":row["id"],"chain":"playback","label":"OFFLINE",
+                        "instrument":row["instrument"],"parameters":[{"label":"Unavailable","writable":false}]}));
+                }
+                *order+=1;
+            }
+        }
+        catalog
+    }
     pub(crate) fn automation_catalog(&self,refresh:bool)->Result<Value,String>{
-        let graph=Self::automation_graph(&self.status());
+        self.backend_automation_catalog(refresh).map(|c|self.complete_catalog(c))
+    }
+    fn backend_automation_catalog(&self,refresh:bool)->Result<Value,String>{
+        if CURRENT.vst2_dll_host() {return Ok(self.windows.borrow().automation_catalog());}
+        let graph=Self::automation_graph(&self.backend_status());
         if graph.as_array().is_none_or(Vec::is_empty){
-            #[cfg(target_os="macos")] {self.cc_cache.borrow_mut().take();}
+            self.cc_cache.borrow_mut().take();
             return Ok(json!({"devices":[]}));
         }
         #[cfg(target_os="macos")] {
@@ -411,6 +537,24 @@ impl Connection {
         #[cfg(not(target_os="macos"))] {let _=refresh;Ok(json!({"devices":[]}))}
     }
     pub(crate) fn automation_catalog_cached(&self)->Result<Value,String>{
+        self.backend_catalog_cached().map(|c|self.complete_catalog(c))
+    }
+    // Preparation reads only. Keep the borrow scoped and never enter the
+    // editor through this callback. The populated desktop cache can contain
+    // thousands of controls. Missing devices require the complete, slot-
+    // preserving catalog before any CC destination can be resolved.
+    pub(crate) fn with_automation_catalog<T>(
+        &self, read:impl FnOnce(&Value)->Result<T,String>,
+    )->Result<T,String>{
+        if !self.missing.borrow().any() {
+            if let Some((_,catalog))=&*self.cc_cache.borrow() {
+                return read(catalog);
+            }
+        }
+        read(&self.automation_catalog_cached()?)
+    }
+    fn backend_catalog_cached(&self)->Result<Value,String>{
+        if CURRENT.vst2_dll_host() {return Ok(self.windows.borrow().automation_catalog());}
         #[cfg(target_os="ios")] return self.automation_catalog(false);
         #[cfg(target_os="macos")] {
             if let Some((_,catalog))=&*self.cc_cache.borrow(){return Ok(catalog.clone());}
@@ -420,9 +564,16 @@ impl Connection {
         }
         Ok(json!({"devices":[]}))
     }
+    // UI owner only. This is deliberately separate from playback's automate().
+    pub(crate) fn read_automation(&self,insert:u64,parameter:u32)->Option<f64>{
+        if CURRENT.vst2_dll_host() {return self.windows.borrow_mut().read_automation(insert,parameter);}
+        self.command(&json!({"op":"read_automation","id":insert,"parameter":parameter})).ok()?
+            ["value"].as_f64().filter(|v|v.is_finite() && (0.0..=1.0).contains(v))
+    }
     /// Preparation-thread route; native controllers and editor windows remain
     /// on main. Called while the document owner excludes graph/lifecycle edits.
     pub(crate) fn automate(&self,insert:u64,parameter:u32,value:f64)->Result<(),String>{
+        if CURRENT.vst2_dll_host() {return self.windows.borrow_mut().automate(insert,parameter,value);}
         #[cfg(target_os="macos")] {
             if self.native.get().is_null(){return Err("Plugin automation has no native host".into());}
             if !unsafe{ww_plugins_automate(self.native.get(),insert,parameter,value)} {
@@ -434,6 +585,10 @@ impl Connection {
         #[cfg(not(target_os="macos"))] {let _=(insert,parameter,value);Err("Native plugin automation is unavailable".into())}
     }
     pub(crate) fn reset_stock_automation(&self,track:&str)->Result<(),String>{
+        if CURRENT.vst2_dll_host() {
+            self.windows.borrow_mut().reset_stock_automation(track);
+            return Ok(());
+        }
         #[cfg(target_os="ios")] for r in self.mobile.borrow_mut().rows.iter_mut().filter(|r|r.meta["track"]==track){if let Some(d)=&mut r.device{d.reset_automation()?;}}
         #[cfg(target_os="macos")] {
             if self.native.get().is_null(){return Ok(());}
@@ -465,26 +620,12 @@ impl Connection {
         self.process_bent_compensated(track,pcm,rate,start,clock,held,sequence,tuned,bend,0)
     }
     pub(crate) fn process_bent_compensated(&self,track:&str,pcm:&mut[[f32;2]],rate:u32,start:u64,clock:[f64;4],held:&[f32;128],sequence:Option<crate::workstation::render_clock::Sequence>,tuned:&[[f64;5]],bend:f64,graph_latency:usize)->Result<(),String>{
-        self.process_bent_inner(track,pcm,rate,start,clock,held,sequence,tuned,bend,graph_latency,None)
+        self.process_bent_inner(track,pcm,rate,start,clock,held,sequence,tuned,bend,0,graph_latency,None)
     }
-    pub(crate) fn process_bent_mapped(&self,track:&str,pcm:&mut[[f32;2]],rate:u32,start:u64,clock:[f64;4],held:&[f32;128],sequence:Option<crate::workstation::render_clock::Sequence>,tuned:&[[f64;5]],bend:f64,graph_latency:usize,timing:&dyn Fn(usize,usize)->[f64;5])->Result<(),String>{
-        self.process_bent_inner(track,pcm,rate,start,clock,held,sequence,tuned,bend,graph_latency,Some(timing))
+    pub(crate) fn process_bent_mapped(&self,track:&str,pcm:&mut[[f32;2]],rate:u32,start:u64,clock:[f64;4],held:&[f32;128],sequence:Option<crate::workstation::render_clock::Sequence>,tuned:&[[f64;5]],bend:f64,wheel:u8,graph_latency:usize,timing:&dyn Fn(usize,usize)->[f64;5])->Result<(),String>{
+        self.process_bent_inner(track,pcm,rate,start,clock,held,sequence,tuned,bend,wheel,graph_latency,Some(timing))
     }
-    fn process_bent_inner(&self,track:&str,pcm:&mut[[f32;2]],rate:u32,start:u64,clock:[f64;4],held:&[f32;128],sequence:Option<crate::workstation::render_clock::Sequence>,tuned:&[[f64;5]],bend:f64,graph_latency:usize,timing:Option<&dyn Fn(usize,usize)->[f64;5]>)->Result<(),String>{
-        if CURRENT == Target::Windows {
-            if !tuned.is_empty() || bend != 0. {
-                return Err("Tuning and pitch bend are unavailable in the Windows VST2 host".into());
-            }
-            let reset = sequence.is_none_or(|s| self.continuity.borrow().get(track)
-                .copied().unwrap_or_default().discontinuity(s,rate));
-            self.windows.borrow_mut().process(track, pcm, rate, held, reset)?;
-            if let Some(s) = sequence {
-                self.continuity.borrow_mut().entry(track.into()).or_default().commit(s,pcm.len(),rate);
-            } else {
-                self.continuity.borrow_mut().remove(track);
-            }
-            return Ok(());
-        }
+    fn process_bent_inner(&self,track:&str,pcm:&mut[[f32;2]],rate:u32,start:u64,clock:[f64;4],held:&[f32;128],sequence:Option<crate::workstation::render_clock::Sequence>,tuned:&[[f64;5]],bend:f64,wheel:u8,graph_latency:usize,timing:Option<&dyn Fn(usize,usize)->[f64;5]>)->Result<(),String>{
         #[cfg(test)]if let Some((delay,history,next))=self.test_delays.borrow_mut().get_mut(track){
             let current=sequence.map_or((0,start,rate),|s|(s.generation,s.frame,rate));
             if *next!=Some(current){history.clear();history.resize(*delay,[0.;2]);}
@@ -515,6 +656,20 @@ impl Connection {
             effect.calls+=1;
             for sample in pcm.iter_mut(){for ch in 0..2{let input=if effect.instrument{held.iter().sum()}else{sample[ch]};effect.tail[ch]=input+effect.tail[ch]*0.5;sample[ch]=effect.tail[ch];}}
             if let Some(s)=sequence{self.continuity.borrow_mut().entry(track.into()).or_default().commit(s,pcm.len(),rate);}else{self.continuity.borrow_mut().remove(track);}
+            return Ok(());
+        }
+        if CURRENT.vst2_dll_host() {
+            if !tuned.is_empty() || bend != 0. {
+                return Err("Tuning and pitch bend are unavailable in the Windows VST2 host".into());
+            }
+            let reset = sequence.is_none_or(|s| self.continuity.borrow().get(track)
+                .copied().unwrap_or_default().discontinuity(s,rate));
+            self.windows.borrow_mut().process(track, pcm, rate, held, reset, wheel)?;
+            if let Some(s) = sequence {
+                self.continuity.borrow_mut().entry(track.into()).or_default().commit(s,pcm.len(),rate);
+            } else {
+                self.continuity.borrow_mut().remove(track);
+            }
             return Ok(());
         }
         #[cfg(target_os="ios")] {
@@ -566,7 +721,7 @@ impl Connection {
                         clock[3] as i32,
                         held.as_ptr(),
                         reset,
-                        tuned.as_ptr().cast(),tuned.len()as i32,bend,graph_latency as u64,transport.as_ptr(),(transport.len()/6)as i32,
+                        tuned.as_ptr().cast(),tuned.len()as i32,bend,graph_latency as u64,transport.as_ptr(),(transport.len()/6)as i32,i32::from(wheel),
                     )
                 };
                 if !ok {
@@ -636,12 +791,17 @@ pub(crate) fn dispatch(
                     crate::workstation::sidechain_routing::validate(document,&proposed,None)?;
                 }
             }
-            let result = document.plugins.command(&q)?;
-            if matches!(
-                q["op"].as_str(),
-                Some("add" | "transfer" | "remove" | "move" | "reorder" | "bypass" | "restore" | "parameter" | "load_deck")
-            ) || (q["op"]=="stock_parameter"&&matches!(q["parameter"].as_str(),Some("source"|"linear_phase"))) {
-                document.plugin_changed();
+            let movement=matches!(q["op"].as_str(),Some("stock_parameter"|"parameter"|"bypass"));
+            if document.automation_writing() {
+                if matches!(q["op"].as_str(),Some("add"|"remove"|"move"|"reorder"|"transfer")){
+                    return Err("Stop automation recording before changing the insert chain".into());
+                }
+                if movement {document.sample_automation(q["id"].as_u64());}
+            }
+            let result = document.plugin_edit(&q,&status)?;
+            if document.automation_writing() {
+                if movement {document.sample_automation(q["id"].as_u64());}
+                else if q["op"]=="tick" {document.sample_automation(None);}
             }
             Ok(result)
             })

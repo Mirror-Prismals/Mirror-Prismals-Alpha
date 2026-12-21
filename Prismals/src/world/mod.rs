@@ -118,7 +118,14 @@ pub(crate) fn stage(root:&Path,input:&Value)->Result<Value,String>{
  };Ok(json!({"scene":venue.packet(),"result":result}))
 }
 pub(crate) fn cities_packet()->Value{json!(regional_cities::cities().iter().map(|c|json!({"center":c.center,"origin":c.origin,"scene":c.venue.packet()})).collect::<Vec<_>>())}
-pub(crate) fn cave_profile(root:&Path,mut value:Value)->Result<Value,String>{
+pub(crate) fn cave_profile(root:&Path,base:Value)->Result<Value,String>{
+ // Mirror keeps its building excavation. The natural underground network,
+ // formations and the park connection belong to this package.
+ let mut value=if base["basement_only"]==true {
+  let mut authored=read(root,"Procedures/caves.json")?;
+  authored["theatre_basement"]=base["theatre_basement"].clone();
+  authored
+ }else{base};
  let patch=read(root,"Procedures/caves.patch.json")?;
  let origin=waterpark::theatre_origin();let offset=waterpark::site_offset(origin);
  let convert=|p:V|{let p=add(origin,add(offset,p));[p[0],length(p)-crate::terrain::RADIUS,p[2]]};

@@ -14,6 +14,13 @@ try {
  # executable compiled with another CARGO_MANIFEST_DIR or source revision.
  & cmd.exe /d /c 'cargo clean -p wormwood > output\windows-package-clean.log 2>&1'
  if($LASTEXITCODE -ne 0){throw 'Package cache cleanup failed'}
+ # Match Build.command, including the same production UI and session tests.
+ # Fetch locked crates first so the portable check can run offline.
+ & cargo fetch --locked
+ if($LASTEXITCODE -ne 0){throw 'Locked dependency preparation failed'}
+ $env:PYTHONUTF8='1'
+ & python BuildSupport\Parity\check.py --menu --report output\platform-gates.md
+ if($LASTEXITCODE -ne 0){throw 'Shared platform checks failed'}
  & cmd.exe /d /c 'cargo test --locked > output\windows-tests.log 2>&1'
  if($LASTEXITCODE -ne 0){throw 'Windows tests failed; see windows-tests.log'}
  & cmd.exe /d /c 'cargo build --locked > output\windows-build.log 2>&1'

@@ -4,10 +4,13 @@ pub(super) fn convert(source:&Source, rate:u32)->Result<Source,String>{
  if source.sample_rate==rate{return Ok(source.clone());}
  let frames=source.samples.len()/source.channels;
  let count=(frames as f64*rate as f64/source.sample_rate as f64).round() as usize;
- if count==0 || count.checked_mul(source.channels).is_none_or(|n|n>super::drum_sample::MAX_TIMELINE_VALUES){return Err("Converted audio exceeds source capacity".into());}
- let mut samples=Vec::with_capacity(count*source.channels);
- for i in 0..count {let value=sample(source,i as f64*source.sample_rate as f64/rate as f64,rate,None);samples.extend_from_slice(&value[..source.channels]);}
- Ok(Source{sample_rate:rate,channels:source.channels,samples:samples.into()})
+ if count==0 || count>rate as usize*86400{return Err("Converted audio exceeds timeline".into());}
+ let mut samples=super::pcm::Decoder::default();
+ for i in 0..count {
+   let value=sample(source,i as f64*source.sample_rate as f64/rate as f64,rate,None);
+   for &x in &value[..source.channels] { samples.push(x)?; }
+ }
+ Ok(Source{sample_rate:rate,channels:source.channels,samples:samples.finish()?})
 }
 pub(super) fn sample(source:&Source, position:f64, rate:u32, loop_range:Option<[usize;2]>)->[f32;2]{
  let frames=source.samples.len()/source.channels;

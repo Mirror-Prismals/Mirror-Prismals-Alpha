@@ -1,5 +1,6 @@
 //! Output components are document-owned and never occupy timeline lanes.
-//! The four stem sums precede both hardware matrices and parallel monitor mixes.
+//! A matrix has one destination. Direct feeds reach the physical array and
+//! its headphone fold. A mix receives only matrices explicitly patched to it.
 use super::{document::State, render_clock::Clock};
 use serde_json::{Value, json};
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -23,7 +24,7 @@ pub(crate) fn physical_outputs() -> Value {
 }
 impl Default for Buses {
     fn default() -> Self {
-        let mut rows: Vec<_> = STEMS
+        let rows: Vec<_> = STEMS
             .iter()
             .enumerate()
             .map(|(i, s)| Bus {
@@ -37,16 +38,6 @@ impl Default for Buses {
                 mute: false,
             })
             .collect();
-        rows.push(Bus {
-            id: "mix-1".into(),
-            name: "Mix Bus 1".into(),
-            kind: "mix".into(),
-            input: 0,
-            destination: 0,
-            output: "monitor".into(),
-            gain: 1.,
-            mute: false,
-        });
         Self { rows }
     }
 }
@@ -54,8 +45,45 @@ impl Buses {
     pub fn contains(&self, id: &str) -> bool {
         self.rows.iter().any(|b| b.id == id)
     }
+    /// Never infer connections from bus order or the presence of a mix.
+    /// The matrix output is the sole owner of the connection, including on disk.
+    fn feeds<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Bus> {
+        self.rows.iter().filter(move |m| m.kind == "matrix" && m.output == id)
+    }
+    pub(super) fn connected_mix(&self, b: &Bus) -> bool {
+        b.kind == "mix" && b.output == "monitor" && self.feeds(&b.id).next().is_some()
+    }
+    fn matrix_destination(&self, output: &str) -> bool {
+        matches!(output, "flown_array" | "OFF")
+            || self.rows.iter().any(|b| b.kind == "mix" && b.id == output)
+    }
+    pub(super) fn valid_outputs(&self) -> bool {
+        let mut seen = std::collections::BTreeSet::new();
+        self.rows.len() <= 32 && self.rows.iter().all(|b| {
+            seen.insert(&b.id) && match b.kind.as_str() {
+                "matrix" => self.matrix_destination(&b.output),
+                "mix" => !matches!(b.id.as_str(), "flown_array" | "OFF" | "monitor")
+                    && matches!(b.output.as_str(), "monitor" | "OFF"),
+                "channel" => true,
+                _ => false,
+            }
+        })
+    }
     pub fn snapshot(&self) -> Value {
-        json!(self.rows.iter().map(|b|json!({"id":b.id,"name":b.name,"kind":b.kind,"input":if b.kind=="mix"{"LSFFR"}else if b.kind=="channel"{"STEREO"}else{STEMS[b.input]},"output":b.output,"output_channel":STEMS[b.destination],"gain":b.gain,"mute":b.mute,"accepts_fx":b.kind!="matrix","timeline":false})).collect::<Vec<_>>())
+        Value::Array(self.rows.iter().map(|b| {
+            let input = match b.kind.as_str() {
+                "mix" => "MATRIX",
+                "channel" => "STEREO",
+                _ => STEMS[b.input],
+            };
+            let mut row = json!({"id":b.id,"name":b.name,"kind":b.kind,"input":input,
+                "output":b.output,"output_channel":STEMS[b.destination],"gain":b.gain,
+                "mute":b.mute,"accepts_fx":b.kind!="matrix","timeline":false});
+            if b.kind == "mix" {
+                row["matrix_inputs"] = json!(self.feeds(&b.id).map(|m| &m.id).collect::<Vec<_>>());
+            }
+            row
+        }).collect())
     }
 }
 fn text(v: &Value, key: &str) -> Result<String, String> {
@@ -87,7 +115,15 @@ pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, St
             .ok_or("unknown bus")?;
         // Keep dormant insert ownership for content Undo. Never process a deleted bus
         // or silently give its chain to a new component reusing the same identity.
-        s.buses.rows.remove(i);
+        if s.buses.rows.remove(i).kind == "mix" {
+            // Removing a listening bus restores the previous direct channels
+            // in the same undo entry. An explicit OFF remains disconnected.
+            for m in &mut s.buses.rows {
+                if m.kind == "matrix" && m.output == id {
+                    m.output = "flown_array".into();
+                }
+            }
+        }
         return Ok(s.changed());
     }
     let old = s.buses.rows.iter().position(|b| b.id == id);
@@ -99,6 +135,9 @@ pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, St
             return Err("bus capacity reached".into());
         }
         let kind = text(v, "kind")?;
+        if kind == "mix" && matches!(id.as_str(), "flown_array" | "OFF" | "monitor") {
+            return Err("Mix bus identity is reserved for an output".into());
+        }
         if !matches!(kind.as_str(), "matrix" | "mix" | "channel") {
             return Err("bus kind must be matrix, mix or channel".into());
         }
@@ -159,8 +198,8 @@ pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, St
     if let Some(n) = v.get("input") {
         if b.kind == "matrix" {
             b.input = stem(n)?;
-        } else if n != if b.kind=="channel"{"STEREO"}else{"LSFFR"} {
-            return Err("mix bus input is the LSFFR sum".into());
+        } else if n != if b.kind=="channel"{"STEREO"}else{"MATRIX"} {
+            return Err("Route matrices by setting their output to a mix bus".into());
         }
     }
     if let Some(n) = v.get("output_channel") {
@@ -172,15 +211,12 @@ pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, St
     if v.get("output").is_some() {
         let out = text(v, "output")?;
         if b.kind=="channel" {super::channels::validate_output(s,&id,&out,true)?;}
-        else if out != "OFF"
-            && out
-                != if b.kind == "matrix" {
-                    "flown_array"
-                } else {
-                    "monitor"
-                }
-        {
-            return Err("unknown output destination".into());
+        else if b.kind == "matrix" {
+            if !s.buses.matrix_destination(&out) {
+                return Err("Choose a direct output, mix bus or OFF".into());
+            }
+        } else if !matches!(out.as_str(), "monitor" | "OFF") {
+            return Err("Mix buses can only feed the monitor or OFF".into());
         }
         b.output = out;
     }
@@ -191,95 +227,99 @@ pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, St
     }
     Ok(s.changed())
 }
-/// Preparation worker only: native plugin calls never enter the audio callback.
-/// Every mix reads the same original fold, then their outputs add without
-/// normalization. Matrix feeds and exported stems never pass through this FX.
+/// Playback, stereo export and preview must trim the same latency. An
+/// unpatched bus cannot delay the song. Keep muted routes in the plan so
+/// toggling mute never moves another output in time.
+pub(super) fn monitor_latencies(s: &State, rate: u32) -> Result<std::collections::BTreeMap<&str, usize>, String> {
+    s.buses.rows.iter().filter(|b| s.buses.connected_mix(b))
+        .map(|b| Ok((b.id.as_str(), s.plugins.latency_frames(&b.id, "playback", rate)?)))
+        .collect()
+}
+
+/// Preparation worker only. The two returned buffers have distinct consumers:
+/// physical cabinets get the direct mono feeds, headphones get the direct
+/// fold plus the selected stereo returns. Stem export is upstream of both.
 pub(super) fn render(
     s: &State,
     stems: &[[f32; 4]],
     direct: &std::collections::BTreeMap<String,Vec<f32>>,
     rate: u32,
     clock: &Clock,
-    master_gain: f32,
+    monitor_gain: f32,
     process_fx: bool,
     graph_latency: usize,
 ) -> Result<(Vec<[f32; 4]>, Vec<[f32; 2]>, Value), String> {
     let mut hardware = vec![[0.; 4]; stems.len()];
-    let mut monitor = vec![[0.; 2]; stems.len()];
-    let mut monitor_stems=stems.to_vec();
-    for b in s.buses.rows.iter().filter(|b|b.kind=="matrix"){if let Some(feed)=direct.get(&b.id){for (i,sample) in feed.iter().enumerate(){monitor_stems[i][b.input]+=sample;}}}
-    // Parallel monitor mixes must describe the same source instant when they
-    // are summed. Keep muted mix paths in the plan so toggling mute cannot
-    // move every other path in time. Stem exports deliberately exclude mix FX.
-    let mut mix_latencies = std::collections::BTreeMap::new();
-    for b in s.buses.rows.iter().filter(|b| b.kind == "mix" && b.output == "monitor") {
-        mix_latencies.insert(b.id.as_str(), if process_fx {
-            s.plugins.latency_frames(&b.id, "playback", rate)?
-        } else { 0 });
-    }
-    let mix_latency = mix_latencies.values().copied().max().unwrap_or(0);
-    let mut meters = Vec::new();
-    for b in &s.buses.rows {
-        if b.kind=="channel"{continue;}
-        let mut peaks = [0f32; 2];
-        if b.kind == "matrix" {
-            let mut pcm: Vec<_> = stems.iter().enumerate().map(|(i, frame)| {
-                let sample = frame[b.input] + direct.get(&b.id).map_or(0., |f| f[i]);
-                [sample; 2]
-            }).collect();
-            // Hardware outputs bypass mix effects, but still align with those
-            // monitor branches. Exported stems remain at the graph output tap.
-            s.delay_compensation.borrow_mut().apply(
-                &format!("matrix-output:{}", b.id), mix_latency, &mut pcm, clock, rate,
-            )?;
-            for (i, frame) in pcm.iter().enumerate() {
-                let sample = if b.mute { 0. } else { frame[0] * b.gain };
-                peaks[0] = peaks[0].max(sample.abs());
-                peaks[1] = peaks[0];
-                if b.output == "flown_array" {
-                    hardware[i][b.destination] += sample;
-                }
-            }
-        } else {
-            let mut pcm: Vec<_> = monitor_stems
-                .iter()
-                .map(|f| {
-                    if b.mute {
-                        [0.; 2]
-                    } else {
-                        super::routing::listen(*f)
-                    }
-                })
-                .collect();
-            if process_fx && s.plugins.has_track(&b.id, false) {
-                // The shared scheduler splits mapped tempo/rubato and loop
-                // boundaries at each insert's delayed source position.
-                super::plugin_render::process_latency_clocked(
-                    s, &b.id, &mut pcm, rate, clock, b.mute, None, true, graph_latency,
-                )?;
-            }
-            let own_latency = mix_latencies.get(b.id.as_str()).copied().unwrap_or(0);
-            s.delay_compensation.borrow_mut().apply(
-                &format!("mix-output:{}", b.id), mix_latency.saturating_sub(own_latency),
-                &mut pcm, clock, rate,
-            )?;
-            for (i, frame) in pcm.iter().enumerate() {
-                for ch in 0..2 {
-                    let sample = if b.mute {
-                        0.
-                    } else {
-                        frame[ch] * b.gain * master_gain
-                    };
-                    peaks[ch] = peaks[ch].max(sample.abs());
-                    if b.output == "monitor" {
-                        monitor[i][ch] += sample;
-                    }
-                }
+    let latencies = if process_fx { monitor_latencies(s, rate)? } else { Default::default() };
+    let latency = latencies.values().copied().max().unwrap_or(0);
+    let mut peaks = vec![[0f32; 2]; s.buses.rows.len()];
+    // Route matrices before processing any returns so bus order is irrelevant.
+    let mut inputs = std::collections::BTreeMap::new();
+    for (index, b) in s.buses.rows.iter().enumerate().filter(|(_, b)| b.kind == "matrix") {
+        let feed = direct.get(&b.id);
+        let mut mix = latencies.contains_key(b.output.as_str()).then(|| {
+            inputs.entry(b.output.as_str()).or_insert_with(|| vec![[0f32; 2]; stems.len()])
+        });
+        let mut peak = 0f32;
+        for (i, frame) in stems.iter().enumerate() {
+            let mono = if b.mute { 0. } else {
+                (frame[b.input] + feed.map_or(0., |f| f[i])) * b.gain
+            };
+            peak = peak.max(mono.abs());
+            if b.output == "flown_array" {
+                hardware[i][b.destination] += mono;
+            } else if let Some(pcm) = mix.as_mut() {
+                // Match the stereo position of the direct channel being
+                // replaced, even when the user has repatched its stem input.
+                let mut channels = [0.; 4];
+                channels[b.destination] = mono;
+                let [l, r] = super::routing::listen(channels);
+                pcm[i][0] += l;
+                pcm[i][1] += r;
             }
         }
-        meters.push(json!({"id":b.id,"peaks":peaks}));
+        peaks[index] = [peak; 2];
     }
-    Ok((hardware, monitor, json!(meters)))
+    // Compensate only the listening fold. A headphone insert must never
+    // delay the physical cabinets, virtual mic, or the exported stems.
+    let mut monitor: Vec<_> = hardware.iter().copied().map(super::routing::listen).collect();
+    s.delay_compensation.borrow_mut().apply("direct-monitor", latency, &mut monitor, clock, rate)?;
+    for (index, b) in s.buses.rows.iter().enumerate().filter(|(_, b)| b.kind == "mix") {
+        let Some(mut pcm) = inputs.remove(b.id.as_str()) else { continue };
+        if b.mute { pcm.fill([0.; 2]); }
+        if s.plugins.has_track(&b.id, false) {
+            super::plugin_render::process_latency_clocked(
+                s, &b.id, &mut pcm, rate, clock, b.mute, None, true, graph_latency,
+            )?;
+        }
+        s.delay_compensation.borrow_mut().apply(
+            &format!("mix-output:{}", b.id), latency - latencies[b.id.as_str()],
+            &mut pcm, clock, rate,
+        )?;
+        if b.mute { continue; }
+        for (dest, frame) in monitor.iter_mut().zip(pcm) {
+            for ch in 0..2 {
+                let sample = frame[ch] * b.gain;
+                peaks[index][ch] = peaks[index][ch].max(sample.abs());
+                dest[ch] += sample;
+            }
+        }
+    }
+    for frame in &mut monitor { *frame = frame.map(|v| v * monitor_gain); }
+    let meters = s.buses.rows.iter().zip(peaks).filter(|(b, _)| b.kind != "channel")
+        .map(|(b, peak)| json!({"id":b.id,"peaks":peak})).collect();
+    Ok((hardware, monitor, Value::Array(meters)))
+}
+
+/// Fixtures that exercise listening FX must wire a bus just as the UI does.
+#[cfg(test)]
+pub(super) fn patch_test_mix(s: &mut State, id: &str, matrices: &[&str]) {
+    super::document::dispatch(s, "PutBus",
+        &json!({"document_revision":s.revision,"id":id,"name":id,"kind":"mix"})).unwrap();
+    for matrix in matrices {
+        super::document::dispatch(s, "SetBus",
+            &json!({"document_revision":s.revision,"id":matrix,"output":id})).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -327,55 +367,90 @@ mod tests {
         let v = call(&mut s, "Snapshot", &Value::Null).unwrap();
         assert_eq!(v["tracks"], json!([]));
         assert_eq!(v["clips"], json!([]));
-        assert_eq!(v["buses"].as_array().unwrap().len(), 5);
+        assert_eq!(v["buses"].as_array().unwrap().len(), 4);
         assert_eq!(v["buses"][0]["input"], "L");
         assert_eq!(v["buses"][3]["input"], "R");
         assert_eq!(v["physical_outputs"][0]["id"], "flown_array");
     }
     #[test]
-    fn parallel_unity_mixes_double_monitor_and_never_hardware_or_stems() {
+    fn direct_is_audible_without_mixes_and_idle_buses_are_inert() {
         let mut s = fixture();
         let before = pcm(&mut s);
         assert_eq!(before["master_stereo"][0], json!([1., 2.]));
-        edit(
-            &mut s,
-            "PutBus",
-            json!({"id":"parallel","name":"Parallel","kind":"mix"}),
-        );
+        assert_eq!(before["matrix_pcm"][0], json!([1., 0., 0., 2.]));
+        patch_test_mix(&mut s, "unused", &[]);
+        s.plugins.test_install_delay("unused", 55);
         let after = pcm(&mut s);
-        assert_eq!(after["lsffr"], before["lsffr"]);
-        assert_eq!(after["matrix_pcm"], before["matrix_pcm"]);
-        assert_eq!(after["master_stereo"][0], json!([2., 4.]));
-        edit(&mut s, "SetBus", json!({"id":"parallel","mute":true}));
-        assert_eq!(pcm(&mut s)["master_stereo"], before["master_stereo"]);
-        edit(&mut s, "RemoveBus", json!({"id":"mix-1"}));
-        assert_eq!(pcm(&mut s)["master_stereo"], json!(vec![[0., 0.]; 4]));
-        assert_eq!(pcm(&mut s)["matrix_pcm"], before["matrix_pcm"]);
+        for key in ["lsffr","matrix_pcm","master_stereo"] {
+            assert_eq!(after[key], before[key]);
+        }
+        assert_eq!(after["visualization"]["buses"][4]["peaks"],json!([0.,0.]));
     }
     #[test]
-    fn parallel_mix_latency_aligns_monitor_and_hardware_without_moving_stem_tap() {
+    fn mix_takes_only_its_assigned_matrix_after_gain_and_mute() {
         let mut s = fixture();
-        edit(&mut s, "PutBus", json!({"id":"parallel","name":"Dry parallel","kind":"mix"}));
+        patch_test_mix(&mut s, "listen", &["matrix-L"]);
+        edit(&mut s, "SetBus", json!({"id":"matrix-L","gain":0.5}));
+        edit(&mut s, "SetBus", json!({"id":"listen","gain":0.5}));
+        let out = pcm(&mut s);
+        assert_eq!(out["master_stereo"][0],json!([0.25,2.]));
+        assert_eq!(out["matrix_pcm"][0],json!([0.,0.,0.,2.]));
+        assert_eq!(out["lsffr"][0],json!([1.,0.,0.,2.]));
+        assert_eq!(out["visualization"]["buses"][0]["peaks"],json!([0.5,0.5]));
+        assert_eq!(out["visualization"]["buses"][4]["peaks"],json!([0.25,0.]));
+        edit(&mut s, "SetBus", json!({"id":"matrix-L","mute":true}));
+        assert_eq!(pcm(&mut s)["master_stereo"][0],json!([0.,2.]));
+        edit(&mut s, "Undo", json!({}));
+        edit(&mut s, "SetBus", json!({"id":"listen","output":"OFF"}));
+        assert_eq!(pcm(&mut s)["master_stereo"][0],json!([0.,2.]));
+        edit(&mut s, "Undo", json!({}));
+        edit(&mut s, "RemoveBus", json!({"id":"listen"}));
+        let direct = pcm(&mut s);
+        assert_eq!(direct["matrix_pcm"][0],json!([0.5,0.,0.,2.]));
+        assert_eq!(direct["master_stereo"][0],json!([0.5,2.]));
+        edit(&mut s,"Undo",json!({}));
+        assert_eq!(pcm(&mut s)["master_stereo"],out["master_stereo"]);
+        assert_eq!(s.buses.snapshot()[4]["matrix_inputs"],json!(["matrix-L"]));
+        edit(&mut s,"Redo",json!({}));
+        assert_eq!(pcm(&mut s)["matrix_pcm"],direct["matrix_pcm"]);
+    }
+    #[test]
+    fn repatching_between_mixes_is_exclusive_even_if_the_mix_precedes_the_matrix() {
+        let mut s = fixture();
+        patch_test_mix(&mut s,"one",&["matrix-L"]);
+        patch_test_mix(&mut s,"two",&["matrix-R"]);
+        edit(&mut s,"SetBus",json!({"id":"one","gain":0.5}));
+        edit(&mut s,"SetBus",json!({"id":"two","gain":0.25}));
+        assert_eq!(pcm(&mut s)["master_stereo"][0],json!([0.5,0.5]));
+        edit(&mut s,"SetBus",json!({"id":"matrix-L","output":"two"}));
+        assert_eq!(pcm(&mut s)["master_stereo"][0],json!([0.25,0.5]));
+        edit(&mut s,"PutBus",json!({"id":"aux","kind":"matrix","name":"Aux","output_channel":"S","input":"L","output":"one"}));
+        assert_eq!(pcm(&mut s)["master_stereo"][0],json!([0.5,0.75]));
+    }
+    #[test]
+    fn listening_insert_aligns_the_direct_fold_without_delaying_physical_outputs() {
+        let mut s = fixture();
+        patch_test_mix(&mut s, "mix-1", &["matrix-L"]);
         s.plugins.test_install_delay("mix-1", 3);
         let out = pcm(&mut s);
-        assert_eq!(out["master_stereo"], json!([[0.,0.],[0.,0.],[0.,0.],[2.,4.]]));
-        assert_eq!(out["matrix_pcm"], json!([[0.,0.,0.,0.],[0.,0.,0.,0.],[0.,0.,0.,0.],[1.,0.,0.,2.]]));
-        // Stem export is upstream of the parallel listening mixes.
+        assert_eq!(out["master_stereo"], json!([[0.,0.],[0.,0.],[0.,0.],[1.,2.]]));
+        assert_eq!(out["matrix_pcm"][0],json!([0.,0.,0.,2.]));
         assert_eq!(out["lsffr"][0], json!([1.,0.,0.,2.]));
         edit(&mut s, "SetBus", json!({"id":"mix-1","mute":true}));
-        let muted = pcm(&mut s);
-        assert_eq!(muted["master_stereo"], json!([[0.,0.],[0.,0.],[0.,0.],[1.,2.]]));
+        assert_eq!(pcm(&mut s)["master_stereo"], json!([[0.,0.],[0.,0.],[0.,0.],[0.,2.]]));
     }
     #[test]
-    fn parallel_mix_delay_survives_unequal_render_blocks() {
+    fn independent_mixes_align_through_unequal_render_blocks() {
         let mut s = fixture();
-        edit(&mut s, "PutBus", json!({"id":"parallel","name":"Dry parallel","kind":"mix"}));
-        s.plugins.test_install_delay("mix-1", 5);
+        patch_test_mix(&mut s, "left", &["matrix-L"]);
+        patch_test_mix(&mut s, "right", &["matrix-R"]);
+        s.plugins.test_install_delay("left", 5);
+        s.plugins.test_install_delay("right", 2);
         let first = edit(&mut s, "RenderRange", json!({"sample_rate":8000,"start_frame":0,"frames":2,"playback_clock":{"generation":1,"sequence":0}}));
         let next = edit(&mut s, "RenderRange", json!({"sample_rate":8000,"start_frame":2,"frames":6,"playback_clock":{"generation":1,"sequence":2}}));
         assert_eq!(first["master_stereo"], json!([[0.,0.],[0.,0.]]));
-        assert_eq!(next["master_stereo"], json!([[0.,0.],[0.,0.],[0.,0.],[2.,4.],[0.,0.],[0.,0.]]));
-        assert_eq!(next["matrix_pcm"][3], json!([1.,0.,0.,2.]));
+        assert_eq!(next["master_stereo"], json!([[0.,0.],[0.,0.],[0.,0.],[1.,2.],[0.,0.],[0.,0.]]));
+        assert_eq!(next["matrix_pcm"], json!(vec![[0.;4];6]));
     }
     #[test]
     fn disconnected_mix_does_not_delay_connected_outputs() {
@@ -387,28 +462,28 @@ mod tests {
         assert_eq!(out["matrix_pcm"][0], json!([1.,0.,0.,2.]));
     }
     #[test]
-    fn matrix_repatch_and_delete_change_only_physical_feeds_and_undo_restores() {
+    fn matrix_repatch_and_delete_update_the_direct_fold_and_undo_restores() {
         let mut s = fixture();
         let before = pcm(&mut s);
         edit(&mut s, "SetBus", json!({"id":"matrix-L","input":"R"}));
         let patched = pcm(&mut s);
         assert_eq!(patched["matrix_pcm"][0], json!([2., 0., 0., 2.]));
         assert_eq!(patched["lsffr"], before["lsffr"]);
-        assert_eq!(patched["master_stereo"], before["master_stereo"]);
+        assert_eq!(patched["master_stereo"][0], json!([2., 2.]));
         edit(&mut s, "RemoveBus", json!({"id":"matrix-R"}));
         assert_eq!(pcm(&mut s)["matrix_pcm"][0], json!([2., 0., 0., 0.]));
         edit(&mut s, "Undo", json!({}));
         assert_eq!(pcm(&mut s)["matrix_pcm"], patched["matrix_pcm"]);
     }
     #[test]
-    fn output_patch_and_disconnect_preserve_stems_and_monitor_and_support_undo() {
+    fn output_patch_and_disconnect_preserve_stems_and_support_undo() {
         let mut s=fixture();
         let before=pcm(&mut s);
         edit(&mut s,"SetBus",json!({"id":"matrix-L","output":"flown_array","output_channel":"FF"}));
         let connected=pcm(&mut s);
         assert_eq!(connected["matrix_pcm"][0],json!([0.,0.,1.,2.]));
         assert_eq!(connected["lsffr"],before["lsffr"]);
-        assert_eq!(connected["master_stereo"],before["master_stereo"]);
+        assert_eq!(connected["master_stereo"][0],json!([0.5,2.5]));
         edit(&mut s,"SetBus",json!({"id":"matrix-L","output":"OFF"}));
         assert_eq!(pcm(&mut s)["matrix_pcm"][0],json!([0.,0.,0.,2.]));
         edit(&mut s,"Undo",json!({}));
@@ -417,11 +492,15 @@ mod tests {
     #[test]
     fn rejected_routes_and_stale_requests_do_not_mutate() {
         let mut s = fixture();
+        patch_test_mix(&mut s, "mix-1", &[]);
         let original = s.buses.snapshot();
         for patch in [
             json!({"id":"matrix-L","input":"NO","gain":2.}),
             json!({"id":"matrix-L","output":"imaginary"}),
             json!({"id":"mix-1","input":"L"}),
+            json!({"id":"mix-1","output":"matrix-L"}),
+            json!({"id":"matrix-R","output":"matrix-L"}),
+            json!({"id":"mix-1","output":"mix-1"}),
             json!({"id":"matrix-L","gain":-1.}),
             json!({"id":"matrix-L","mute":5}),
         ] {
@@ -442,6 +521,7 @@ mod tests {
     #[test]
     fn mix_effect_tail_does_not_enter_stems_or_array_and_survives_natural_wrap() {
         let mut s = fixture();
+        patch_test_mix(&mut s, "mix-1", &["matrix-L","matrix-R"]);
         s.plugins.test_install_tail("mix-1", false);
         let out = edit(
             &mut s,
@@ -453,7 +533,7 @@ mod tests {
             json!([[1., 2.], [0.5, 1.], [0.25, 0.5], [0.125, 0.25]])
         );
         assert_eq!(out["lsffr"][1], json!([0., 0., 0., 0.]));
-        assert_eq!(out["matrix_pcm"], out["lsffr"]);
+        assert_eq!(out["matrix_pcm"], json!(vec![[0.;4];4]));
         let out = edit(
             &mut s,
             "RenderRange",
@@ -469,6 +549,7 @@ mod tests {
     fn stem_export_ignores_live_mix_plugins_and_bus_deletion() {
         let mut s = fixture();
         let before = pcm(&mut s)["lsffr"].clone();
+        patch_test_mix(&mut s, "mix-1", &["matrix-L","matrix-R"]);
         s.plugins.test_install_tail("mix-1", false);
         edit(&mut s, "RemoveBus", json!({"id":"matrix-L"}));
         let frozen = s.freeze_for_export();

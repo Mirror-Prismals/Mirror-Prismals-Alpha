@@ -88,7 +88,10 @@ struct Rt {
     cursor: usize,
     tail: u32,
 }
+#[path="JackTitle.rs"]
+pub(crate) mod title;
 struct Callback {
+    title: Option<std::sync::Arc<title::Ring>>,
     sample_rate: f64,
     stream: UnsafeCell<Option<crate::audio::chuck::Output>>,
     buffer: Buffer,
@@ -120,7 +123,18 @@ unsafe extern "C" fn process(n: u32, arg: *mut c_void) -> c_int {
         return 0;
     }
     let go = s.go.load(Ordering::Acquire);
-    if go {
+    if !go {
+        if let Some(queue)=s.title.as_ref().filter(|q|q.playing.load(Ordering::Acquire)) {
+            let left=unsafe{std::slice::from_raw_parts_mut(a,n as usize)};
+            let right=unsafe{std::slice::from_raw_parts_mut(b,n as usize)};
+            queue.drain(left,right);
+            let monitor=unsafe{std::slice::from_raw_parts(input,n as usize)};
+            let peak=monitor.iter().fold(0f32,|p,x|p.max(x.abs()));
+            s.peak.fetch_max(peak.to_bits(),Ordering::Relaxed);
+            s.callbacks.fetch_add(1,Ordering::Relaxed);
+            return 0;
+        }
+    } else {
         if let Some(stream) = unsafe { &mut *s.stream.get() } {
             let left = unsafe { std::slice::from_raw_parts_mut(a,n as usize) };
             let right = unsafe { std::slice::from_raw_parts_mut(b,n as usize) };
@@ -204,6 +218,9 @@ pub(super) struct Session {
 }
 impl Session {
     pub(super) fn prepare(root: &Path, entity: u64, audicle: u64) -> Result<Self, String> {
+        Self::prepare_inner(root,entity,audicle,None)
+    }
+    fn prepare_inner(root:&Path,entity:u64,audicle:u64,title:Option<std::sync::Arc<title::Ring>>)->Result<Self,String>{
         let mut errors = Vec::new();
         let mut loaded = None;
         for path in candidates() {
@@ -219,17 +236,17 @@ impl Session {
         let api = unsafe { Api::load(&library) }?;
         let preferences=crate::workstation::audio_settings::Config::load();
         let explicit_output = std::env::var("WORMWOOD_JACK_OUTPUT").ok().or(preferences.output.clone());
-        let follows_default = cfg!(target_os = "macos")
+        let follows_default = crate::platform_profile::CURRENT.devices() == crate::platform_profile::DeviceService::CoreAudio
             && explicit_output.is_none()
             && std::env::var_os("WORMWOOD_JACK_SERVER").is_none();
         let output_device = match explicit_output {
             Some(device) => device,
-            None if cfg!(target_os = "macos") => super::route::default_uid()?,
+            None if crate::platform_profile::CURRENT.devices() == crate::platform_profile::DeviceService::CoreAudio => super::route::default_uid()?,
             None => String::new(),
         };
         let explicit_server = std::env::var("WORMWOOD_JACK_SERVER").ok();
         let server_name = explicit_server.clone().unwrap_or_else(|| {
-            if cfg!(any(target_os = "windows", target_os = "macos")) {
+            if crate::platform_profile::CURRENT.devices().managed() {
                 #[cfg(target_os="macos")]
                 {unsafe{unsafe extern "C" {fn ww_mac_audio_server_name()->*mut c_char;fn free(p:*mut c_void);}let p=ww_mac_audio_server_name();if p.is_null(){"Wormwood".into()}else{let name=CStr::from_ptr(p).to_string_lossy().into_owned();free(p.cast());name}}}
                 #[cfg(not(target_os="macos"))]
@@ -245,7 +262,8 @@ impl Session {
         #[cfg(target_os="macos")]
         let input_authorized=unsafe {unsafe extern "C" {fn ww_workstation_input_authorized()->bool;} ww_workstation_input_authorized()};
         #[cfg(not(target_os="macos"))]
-        let input_authorized=false;
+        let input_authorized=crate::platform_profile::CURRENT.devices().port_audio() &&
+            std::env::var("WORMWOOD_JACK_INPUT").ok().or(preferences.input.clone()).is_some_and(|s|!s.is_empty());
         let mut s = Self {
             api,
             library: Some(library),
@@ -273,7 +291,7 @@ impl Session {
         };
         let mut status = 0;
         // JackServerName selects our isolated server; never auto-start libjack defaults.
-        if !cfg!(any(target_os = "windows", target_os = "macos")) || explicit_server.is_some() {
+        if !crate::platform_profile::CURRENT.devices().managed() || explicit_server.is_some() {
             s.client = unsafe {
                 (s.api.open)(
                     c"WormwoodCue".as_ptr(),
@@ -283,8 +301,15 @@ impl Session {
                 )
             };
         }
+        // A running default server owns its device. Attach without changing it or
+        // requesting capture. Otherwise start a private, process-owned server.
+        if crate::platform_profile::CURRENT.devices().port_audio()
+            && explicit_server.is_none() && s.output_device.is_empty() {
+            s.client = unsafe { (s.api.open)(c"WormwoodCue".as_ptr(), NO_START_SERVER, &mut status) };
+            if !s.client.is_null() { s.server_name = "default".into(); }
+        }
         if s.client.is_null() {
-            if !cfg!(any(target_os = "macos", target_os = "windows")) {
+            if !crate::platform_profile::CURRENT.devices().managed() {
                 return Err("managed server startup requires macOS or Windows".into());
             }
             std::fs::create_dir_all(root.to_path_buf()).map_err(|e| e.to_string())?;
@@ -292,7 +317,7 @@ impl Session {
                 std::fs::File::create(root.join("jack-server.log")).map_err(|e| e.to_string())?;
             let err = log.try_clone().map_err(|e| e.to_string())?;
             let exe = std::env::var_os("WORMWOOD_JACKD").unwrap_or_else(|| {
-                if cfg!(target_os = "windows") {
+                if crate::platform_profile::CURRENT.devices().port_audio() {
                     r"C:\Program Files\JACK2\jackd.exe".into()
                 } else {
                     "/opt/homebrew/bin/jackd".into()
@@ -303,13 +328,12 @@ impl Session {
             // engine. Parent-owned cleanup still handles ordinary shutdown and
             // failures before a client opens; never leave a permanent server.
             command.arg("-T");
-            if cfg!(target_os = "windows") {
-                // Output-only PortAudio with an explicit device and period. No silent driver fallback.
-                let device = std::env::var("WORMWOOD_JACK_OUTPUT").map_err(
-                    |_| "Set WORMWOOD_JACK_OUTPUT to an explicit PortAudio playback device",
-                )?;
-                let period =
-                    std::env::var("WORMWOOD_JACK_PERIOD").unwrap_or_else(|_| "1024".into());
+            if crate::platform_profile::CURRENT.devices().port_audio() {
+                // -P alone selects the default PortAudio output. A saved or
+                // explicitly requested device must never silently fall back.
+                let period = std::env::var("WORMWOOD_JACK_PERIOD")
+                    .unwrap_or_else(|_| preferences.buffer_frames.to_string());
+                let rate = preferences.sample_rate.to_string();
                 let frames = period.parse::<u32>().map_err(|_| "invalid JACK period")?;
                 if !(64..=8192).contains(&frames) || !frames.is_power_of_two() {
                     return Err("JACK period must be a power of two from 64 to 8192".into());
@@ -329,9 +353,15 @@ impl Session {
                     "-d",
                     "portaudio",
                     "-P",
-                    &device,
+                ]);
+                if !s.output_device.is_empty() {command.arg(&s.output_device);}
+                if let Some(input)=s.input_device.as_deref(){
+                    // JACK treats zero as unlimited. -C explicitly enables capture.
+                    command.arg("-C").arg(input);
+                }
+                command.args([
                     "-r",
-                    "48000",
+                    &rate,
                     "-p",
                     &period,
                     "-i",
@@ -446,6 +476,7 @@ impl Session {
             s.physical_input_ports.push(source.to_string_lossy().into_owned());
         }
         s.callback = Some(Box::new(Callback {
+            title,
             sample_rate: s.rate as f64,
             stream: UnsafeCell::new(None),
             buffer: s.api.buffer,
@@ -700,7 +731,9 @@ mod tests {
         let mut left = [99.0f32; 8];
         let mut right = [99.0f32; 8];
         let mut input = [0.0f32; 8];
+        let q=std::sync::Arc::new(title::Ring::new());
         let s = Callback {
+            title:Some(q.clone()),
             sample_rate: 48000.,
             stream: UnsafeCell::new(None),
             buffer,
@@ -722,6 +755,15 @@ mod tests {
         assert_eq!(left, [0.0; 8]);
         assert_eq!(right, left);
         assert_eq!(s.produced.load(Ordering::Relaxed), 0);
+        q.push(&[0xC0004000;16]);
+        q.playing.store(true,Ordering::Release);
+        unsafe {process(8,p);}
+        assert_eq!(left,[0.5;8]);
+        assert_eq!(right,[-0.5;8]);
+        q.playing.store(false,Ordering::Release);
+        unsafe {process(8,p);}
+        assert_eq!(left,[0.;8]);
+        assert_eq!(right,left);
         s.go.store(true, Ordering::Release);
         unsafe { process(8, p) };
         assert_eq!(&left[..5], &[0.01, 0.02, 0.0, -0.01, -0.02]);

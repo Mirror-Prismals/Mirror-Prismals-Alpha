@@ -1,5 +1,13 @@
 // Included inside Host::tests; uses the same public upload/document hooks as UI.
 #[test]
+fn capture_history_disabled_rejects_listener_and_recall_hooks(){
+ let mut host=traced_host();
+ for hook in ["EnvironmentAudioSystem.Retrospective","WorkstationDataSystem.BeginRetrospectiveAudio","WorkstationDataSystem.InsertRetrospectiveMidi"] {
+  assert!(host.invoke(hook,json!({"action":"listeners"})).unwrap_err().contains("Capture history is unavailable"));
+ }
+}
+#[test]
+#[ignore = "Retained for when capture history is re-enabled"]
 fn capture_history_long_recall_preserves_independent_sources_and_is_atomic(){
  std::thread::Builder::new().stack_size(16*1024*1024).spawn(||{
   use crate::workstation::retrospective_runtime::Service;

@@ -30,6 +30,18 @@
           "Phone/Flashlight.rs",
           "BaseSystem/LayerFour/AppearanceSystem.rs",
           "Render/FlashlightCheck.rs",
+          "Render/SceneAssets.rs",
+          "BuildSupport/generate_phone_light.py",
+          "BuildSupport/generate_vegetation_lighting.py",
+          "BuildSupport/Phone/check_flashlight.py",
+          "Procedures/Shaders/triangle.wgsl",
+          "Procedures/Shaders/triangle.frag",
+          "Procedures/Shaders/triangle.gl.frag",
+          "Procedures/Shaders/scene.ios.frag",
+          "Procedures/Shaders/vegetation.wgsl",
+          "Procedures/Shaders/vegetation.frag",
+          "Procedures/Shaders/vegetation.gl.frag",
+          "Procedures/Shaders/vegetation.ios.frag",
           "BaseSystem/LayerFour/ObjectSurface.rs",
           "Art/Materials/ObjectSurfaces/export_prop_surfaces.py",
           "Procedures/Assets/Materials/object_surfaces.rgba"
@@ -44,8 +56,8 @@
           {
             "id": "phone_light",
             "kind": "behavior",
-            "expectation": "Equipped flashlight uses the actual camera aiming ray, intensity 2, 28m range and 22/42degree inner/outer cone. Ordinary RGB and packed-soil triangles receive bounded longest-edge refinement toward 0.5m edges (14 levels, at most16384 extra triangles per scene); illuminated interiors must not require an original lit corner. Each vertex receives its own visibility decision from the bounded17x17 trace grid. Off packets and shader coordinate payloads remain exact. Baked reflectance and shadow edges remain approximate; textured theatre/rock, separate vegetation/water/player shaders are excluded.",
-            "procedure": "Run flashlight regressions for aiming, cone/range, large-face interiors, partial/full shadows, packed-soil UVs, special-material preservation and global refinement/trace budgets. Run --check-flashlight with an explicit native backend and review off/level/down/shadow captures plus CPU cost. Inspect native night/indoor movement separately before claiming live scene performance."
+            "expectation": "The equipped phone illuminates world and vegetation fragments from the same camera view at intensity 2, range 28 m, and 22/42 degree inner/outer angles. Textured theatre surfaces receive light even with house and work lighting at zero. The 17 by 17 blocker grid bounds tracing. The beam requires no extra triangles or changes to texture coordinates. The phone overlay, emissive monitor, sky and audio ribbons retain their own lighting. Switching the lamp off or changing cameras clears the light header.",
+            "procedure": "Run the phone, scene asset and vegetation tests. Run --check-flashlight for each native backend with a separate WORMWOOD_OUTPUT_ROOT. Run BuildSupport/Phone/check_flashlight.py on those directories. Inspect level, downward, partial shadow, off again, theatre blackout, stage and grass captures. Check movement and frame timing separately in game."
           }
         ]
       }

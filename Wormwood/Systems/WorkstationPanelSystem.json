@@ -115,9 +115,9 @@
       },
       {
         "id": "edison_socket_demo",
-        "description": "Present upright authored Edison sockets in the selected desktop track's bottom insert row with adjacent page/track navigation, Cardinal face scale and vertical centering. Instrument first, ordered effects after it; native editor visibility controls the connected plug silhouette. Release toggles editors, drag reorders effects with a marker, Delete removes the selected insert, and continuous scrolling clips inserts beside navigation.",
+        "description": "Present the theme's painted 2D or modeled 3D Edison sockets in the selected desktop track's bottom insert row with adjacent page/track navigation, Cardinal face scale and vertical centering. Instrument first, ordered effects after it; native editor visibility controls the connected plug silhouette. Release toggles editors, drag reorders effects with a marker, Delete removes the selected insert, and continuous scrolling clips inserts beside navigation.",
         "retention": "experimental",
-        "selection": "User explicitly requested Cardinal placement/functionality and clarified that the old painter's angle was only a 2D depth illusion. Retire the baked 20/-25 degree presentation tilt, fake extrusion spacing, shrinking face fit, open-only press action, whole-slot scrolling and invented empty socket. Preserve the approved 56 mm rounded cube, 34 mm plug, cavities, mating origin and immutable meshes. The mixer specimens remain on a separate page; hosting is excluded from mobile. Native catalog-menu loading remains; legacy browser drag-loading is not claimed.",
+        "selection": "User explicitly requested Cardinal placement/functionality and clarified that the old painter's angle was only a 2D depth illusion. Retire the baked 20/-25 degree presentation tilt, fake extrusion spacing, shrinking face fit, open-only press action, whole-slot scrolling and invented empty socket. Preserve the approved 56 mm rounded cube, 34 mm plug, cavities, mating origin and immutable meshes. The mixer specimens remain on a separate page; hosting is excluded from mobile. Native catalog-menu loading remains; legacy browser drag-loading is not claimed. The theme selector now offers the original 2D drawing alongside the upright 3D hardware. July defaults to 2D. Both variants are immutable artwork and share the insert interaction model.",
         "implements": [
           "Load",
           "View",
@@ -132,14 +132,19 @@
           "Render/Workstation.rs",
           "Procedures/Shaders/workstation.shared.glsl",
           "Workstation/PluginInserts.rs",
+          "Workstation/Settings.rs",
+          "Render/WorkstationBaked.rs",
+          "Render/WorkstationBaked.wgsl",
+          "BuildSupport/Workstation/bake_edison_2d.cpp",
+          "Art/AudioWorkstation/Baked/Edison2D.rgba8",
           "Art/AudioWorkstation/EdisonHardware/connected.json"
         ],
         "checks": [
           {
             "id": "rounded_socket_and_demo_placement",
             "kind": "behavior",
-            "expectation": "The approved 56 mm socket and 34 mm plug retain their geometry and cavity fit without presentation tilt. The selected-track row follows Cardinal face scale, vertical centering and instrument/effect ordering. Page/track arrows share draw/pick bounds. Release toggles editors; release outside cancels. Drag changes effect order only, and insert Delete cannot delete a clip or note. Continuous scrolling is clipped beside navigation. Plug visibility follows native close without moving sockets. Hidden controls do not receive clicks; mobile has no plugin interaction.",
-            "procedure": "Generate the Blender model and runtime packet, inspect the preview and original slot alignment, compile native shaders/Rust, and playtest open/closed, expanded, swapped, portrait and landscape panel layouts on Mac and mobile. Compilation and model-authoring checks alone do not establish native appearance."
+            "expectation": "July starts with the original 2D outlets. Each theme can switch between 2D and 3D without moving slots, changing editor state or touching the audio graph. In 3D the approved 56 mm socket and 34 mm plug retain their geometry and cavity fit without presentation tilt. The selected-track row follows Cardinal face scale, vertical centering and instrument/effect ordering. Page/track arrows share draw/pick bounds. Release toggles editors; release outside cancels. Drag changes effect order only, and insert Delete cannot delete a clip or note. Continuous scrolling is clipped beside navigation. Plug visibility follows native close without moving sockets. Hidden controls do not receive clicks; mobile has no plugin interaction.",
+            "procedure": "Verify Edison 2D and Edison 3D, drag previews, Apply, Cancel and saved copies. Generate the Blender model and runtime packet, inspect the preview and original slot alignment, compile native shaders/Rust, and playtest open/closed, expanded, swapped, portrait and landscape panel layouts on Mac and mobile. Compilation and model-authoring checks alone do not establish native appearance."
           }
         ]
       },

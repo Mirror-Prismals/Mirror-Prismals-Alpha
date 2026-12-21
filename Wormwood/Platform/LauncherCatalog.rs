@@ -66,7 +66,7 @@ fn parse(bytes: &[u8]) -> Result<Vec<Release>, String> {
             return Err("Update catalog contains an invalid download".into());
         }
     }
-    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let platform = crate::platform_runtime::library_target();
     Ok(c.downloads
         .into_iter()
         .filter(|r| r.platform == platform)

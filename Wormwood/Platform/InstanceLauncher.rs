@@ -250,7 +250,7 @@ fn validate_library(package: &modding::Package) -> Result<(), String> {
         &fs::read(package.root.join("mod.json")).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let arch = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let arch = crate::platform_runtime::library_target();
     let library = if manifest["kind"] == "mirror-stock" {
         "lib/stock.dylib"
     } else {
@@ -756,7 +756,7 @@ mod tests {
     }
     fn package(path: &Path, version: &str, with_library: bool) {
         fs::create_dir_all(path.join("lib")).unwrap();
-        let arch = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let arch = crate::platform_runtime::library_target();
         fs::write(path.join("mod.json"),json!({"schema_version":1,"api_version":1,"id":"prismals","name":"Prismals","version":version,"libraries":{arch:"lib/test.dylib"},"dependencies":[],"exports":[],"capabilities":[]}).to_string()).unwrap();
         if with_library {
             fs::write(path.join("lib/test.dylib"), version).unwrap();

@@ -8,6 +8,8 @@ vec2 terrainMaterialUV(float encoded){
  return vec2(mod(code,2048.0),floor(code/2048.0))/scale;
 }
 // END ADAPTIVE TERRAIN UV
-void main(){screen=position.xy/position.w;viewDistance=position.w;gl_Position=position;gl_Position.z=2.0*position.z-position.w;data=tint;material=data.w;
+out vec4 lampClip;
+void main(){lampClip=vec4(position.xyw,float(gl_VertexID/3));
+    screen=position.xy/position.w;viewDistance=position.w;gl_Position=position;gl_Position.z=2.0*position.z-position.w;data=tint;material=data.w;
     soilUV=terrainMaterialUV(data.w);
     if(data.w<=-4096.){float rockCode=-data.w-4096.;float tag=floor(rockCode/1048576.);rockCode=mod(rockCode,1048576.);soilUV=vec2(mod(rockCode,1024.),floor(rockCode/1024.))/64.;material=-4096.-tag;}}

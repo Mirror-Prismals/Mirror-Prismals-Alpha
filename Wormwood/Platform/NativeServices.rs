@@ -6,6 +6,39 @@ use crate::platform_profile::{Target,CURRENT};
 #[path = "Vst2Compat/WindowsHost.rs"]
 pub(crate) mod windows_vst2;
 
+// Each UI event loop owns its performance keyboard. Native stock editors
+// query its current state on a click, including editors opened before Input On.
+thread_local! {
+    static PERFORMANCE_KEYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(crate) fn stock_performance_keyboard(enabled: bool) {
+    PERFORMANCE_KEYS.set(enabled);
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn ww_stock_performance_keyboard() -> bool {
+    PERFORMANCE_KEYS.get()
+}
+
+#[test]
+fn stock_keyboard_ownership_follows_the_performance_input_on_its_ui_thread() {
+    use crate::workstation::midi_keyboard::Sender;
+    let mut sender = Sender::default();
+    sender.set_enabled(true);
+    for mode in 0..3 {
+        match mode {
+            0 => sender.choose_mode(false),
+            1 => sender.choose_mode(true),
+            _ => sender.choose_full(),
+        }
+        stock_performance_keyboard(sender.enabled());
+        assert!(ww_stock_performance_keyboard());
+    }
+    assert!(!std::thread::spawn(|| ww_stock_performance_keyboard()).join().unwrap());
+    sender.set_enabled(false);
+    stock_performance_keyboard(sender.enabled());
+    assert!(!ww_stock_performance_keyboard());
+}
+
 pub(crate) fn cancel_restart(){
     #[cfg(target_os="macos")]
     unsafe {unsafe extern "C" {fn ww_game_cancel_restart();}ww_game_cancel_restart();}
@@ -59,6 +92,13 @@ fn parse_path(raw:&str,json:bool)->Result<Option<PathBuf>,String>{
 }
 pub(crate) fn choose_project(save:bool)->Result<Option<PathBuf>,String>{
     match CURRENT {
+        #[cfg(target_os="macos")]
+        Target::MacOS => {
+            unsafe extern "C" { fn ww_project_choose(save:i32) -> *const std::ffi::c_char; }
+            let p = unsafe { ww_project_choose(i32::from(save)) };
+            if p.is_null() {return Ok(None)}
+            Ok(Some(PathBuf::from(unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())))
+        }
         Target::Linux=>{
             let mut command=Command::new("zenity");command.args(["--file-selection","--title=Mirror project","--file-filter=Mirror projects | *.wormwood","--file-filter=All files | *"]);
             if save{command.args(["--save","--confirm-overwrite","--filename=Untitled.wormwood"]);}
@@ -94,6 +134,11 @@ pub(crate) fn audio_converter(source:&std::path::Path,destination:&std::path::Pa
 /// Same Save / Discard / Cancel values as the Cocoa adapter.
 pub(crate) fn confirm_close()->Result<i32,String>{
     match CURRENT {
+        #[cfg(target_os="macos")]
+        Target::MacOS => {
+            unsafe extern "C" {fn ww_project_confirm_quit()->i32;}
+            Ok(unsafe {ww_project_confirm_quit()})
+        }
         Target::Linux=>{
             let out=Command::new("zenity").args(["--question","--title=Mirror","--text=Save your project before closing?","--ok-label=Save","--cancel-label=Cancel","--extra-button=Discard"]).output().map_err(|e|format!("Close confirmation requires Zenity: {e}"))?;
             if !out.status.success(){return Ok(0);}
@@ -137,6 +182,11 @@ pub(crate) fn confirm_close()->Result<i32,String>{
 pub(crate) fn title_music(paths:&[std::path::PathBuf])->Result<(),String>{native_ui_audio(&serde_json::json!(paths))}
 
 // Reviewed native output boundary shared by title and onboarding playback.
+pub(crate) fn independent_ui_audio() -> bool {
+    // JACK hands the title client to the workstation. Cues then use its
+    // preview path, whereas the Cocoa soundtrack continues independently.
+    CURRENT.appkit()
+}
 pub(crate) fn native_ui_audio(command:&serde_json::Value)->Result<(),String>{
     #[cfg(target_os="macos")]
     {
@@ -148,7 +198,101 @@ pub(crate) fn native_ui_audio(command:&serde_json::Value)->Result<(),String>{
     }
     #[cfg(not(target_os="macos"))]
     {
-        if command.as_array().is_some_and(|v|!v.is_empty()){eprintln!("Title soundtrack is unavailable on this native audio service; the title screen remains usable.");}
-        Ok(())
+        #[cfg(target_os="windows")]
+        if CURRENT==Target::Windows{return crate::base_system::layer_one::jack_connection_system::title_command(command);}
+        if command.as_array().is_some_and(|a|a.is_empty()){Ok(())}else{Err("Native UI audio unavailable".into())}
     }
 }
+
+// JACK's list operation exits with a driver initialization error even on
+// success. Require a complete inventory rather than trusting the exit code.
+fn jack_devices(text:&str)->Result<Vec<serde_json::Value>,String>{
+    let (inventory,_)=text.split_once("End of list").ok_or("JACK returned an incomplete device list")?;
+    let mut devices=Vec::new();
+    for device in inventory.split("-------- device #").skip(1){
+        let field=|key:&str|device.lines().filter_map(|s|s.split_once('=')).find(|(k,_)|k.trim()==key).map(|(_,v)|v.trim());
+        let name=field("Name").filter(|s|!s.is_empty()).ok_or("Missing JACK device name")?;
+        let count=|key|field(key).and_then(|v|v.parse::<usize>().ok()).ok_or("Invalid JACK channel count");
+        devices.push(serde_json::json!({"name":name,"uid":name,"inputs":count("Max inputs")?,"outputs":count("Max outputs")?}));
+    }
+    if devices.is_empty(){return Err("JACK found no audio devices".into())}
+    Ok(devices)
+}
+pub(crate) fn managed_devices()->Result<Vec<serde_json::Value>,String>{
+    if std::env::var_os("WORMWOOD_JACK_SERVER").is_some(){return Err("External JACK server owns audio device selection".into())}
+    let exe=std::env::var_os("WORMWOOD_JACKD").ok_or("Missing bundled JACK server")?;
+    let out=Command::new(exe).args(["-n",&format!("MirrorInventory-{}",std::process::id()),"-d","portaudio","-l"]).output().map_err(|e|format!("JACK enumeration: {e}"))?;
+    jack_devices(&String::from_utf8_lossy(&out.stdout)).or_else(|_|jack_devices(&String::from_utf8_lossy(&out.stderr)))
+}
+#[test]
+fn jack_inventory_requires_complete_device(){
+    let list="-------- device #12 ----\nName = ASIO::Focusrite USB ASIO\nMax inputs = 20\nMax outputs = 8\n*** End of list ***";
+    let devices=jack_devices(list).unwrap();
+    assert_eq!(devices[0]["inputs"],20);
+    assert_eq!(devices[0]["uid"],"ASIO::Focusrite USB ASIO");
+    assert!(jack_devices(&list[..50]).is_err());
+}
+
+// The shared loop owns retries, graph lifetime, and errors. Only the native
+// permission adapter is permitted to call into the application event loop.
+pub(crate) fn workstation_access_ready() -> bool {
+    #[cfg(all(target_os="macos",not(test)))] {
+        unsafe extern "C" { fn ww_workstation_access_status()->i32; }
+        return unsafe {ww_workstation_access_status()==2};
+    }
+    #[cfg(any(not(target_os="macos"),test))] {true}
+}
+
+pub(crate) fn request_audio_access() {
+    #[cfg(all(target_os="macos",not(test)))]
+    unsafe {
+        unsafe extern "C" {fn ww_workstation_retry_audio_access();}
+        ww_workstation_retry_audio_access();
+    }
+}
+
+// Service adapters return the same uid/name/channel packet. Keep UI choices,
+// edit buffering, recording checks and graph restarts in the shared caller.
+pub(crate) fn privacy_links_available() -> bool { CURRENT.appkit() }
+pub(crate) fn validate_devices(input: Option<&str>, output: Option<&str>) -> Result<(),String> {
+    CURRENT.devices().validate(input,output,std::env::var_os("WORMWOOD_JACK_SERVER").is_some())
+}
+pub(crate) fn audio_devices() -> Result<Vec<serde_json::Value>,String> {
+    #[cfg(target_os="macos")]
+    {
+        unsafe extern "C" {
+            fn ww_mac_audio_devices() -> *mut std::ffi::c_char;
+            fn free(p:*mut std::ffi::c_void);
+        }
+        let p=unsafe {ww_mac_audio_devices()};
+        if p.is_null() {return Err("Could not enumerate audio devices".into())}
+        let result=serde_json::from_slice(unsafe {std::ffi::CStr::from_ptr(p)}.to_bytes());
+        unsafe {free(p.cast())};
+        return result.map_err(|error|error.to_string());
+    }
+    if CURRENT.devices().managed() {managed_devices()}
+    else {Err("This audio service manages device selection outside Mirror".into())}
+}
+
+#[path = "ExportDialog.rs"]
+pub(crate) mod export_dialog;
+
+// Consume the native completion token here. A missing editor cannot publish
+// a save notification, and must return a useful error when opened.
+pub(crate) fn sound_editor_saved() -> bool {
+    #[cfg(target_os="macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn ww_sound_editor_poll()->*mut std::ffi::c_char;
+            fn free(p:*mut std::ffi::c_void);
+        }
+        let p=ww_sound_editor_poll();
+        if !p.is_null() {free(p.cast());return true}
+    }
+    false
+}
+pub(crate) fn open_sound_editor(path:&std::path::Path)->Result<(),String>{
+ #[cfg(target_os="macos")]unsafe{unsafe extern "C"{fn ww_background_edit_shader(path:*const std::ffi::c_char,mode:i32);}let p=std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|e|e.to_string())?;ww_background_edit_shader(p.as_ptr(),-1);Ok(())}
+ #[cfg(not(target_os="macos"))]{Err("The sound code editor is currently available on macOS".into())}
+}
+

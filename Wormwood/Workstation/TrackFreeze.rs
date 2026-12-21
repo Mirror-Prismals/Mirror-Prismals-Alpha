@@ -67,7 +67,7 @@ pub(crate) fn dispatch(s: &mut Document, hook: &str, q: &Value) -> Result<Value,
             let id = q["id"].as_str().ok_or("Select a track handle first")?;
             let track = s.tracks.get(id).ok_or("Unknown track")?;
             if matches!(track.kind.as_str(),"cc"|"cc3d"|"meter") || s.freeze.frozen(id) {
-                return Err("Select an unfrozen audio or MIDI track".into());
+                return Err("Select an unfrozen audio or MIDI lane".into());
             }
             if s.recording.busy(id) {
                 return Err("Stop recording and finish pending captures before freezing".into());
@@ -111,7 +111,7 @@ pub(crate) fn dispatch(s: &mut Document, hook: &str, q: &Value) -> Result<Value,
             let stored = s.sources.values().map(|s| s.samples.len()).sum::<usize>();
             if end <= start
                 || end - start > ((MAX_VALUES.saturating_sub(stored)) / 2) as u64
-                || s.sources.len() >= 256
+                || s.sources.len() >= super::limits::SOURCES
             {
                 return Err("Freeze exceeds the available source memory budget".into());
             }
@@ -245,7 +245,7 @@ pub(crate) fn dispatch(s: &mut Document, hook: &str, q: &Value) -> Result<Value,
             );
             s.clips.insert(
                 clip.clone(),
-                Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0.,
+                Clip { window:None, style:Default::default(), mida_source:None, loop_range:None, output:String::new(),lane:0.,
                     id: clip.clone(),
                     track: job.track.clone(),
                     start: job.start as f64 / job.rate as f64,
@@ -534,7 +534,7 @@ mod tests {
         let Content::Audio { source, .. } = &c.content else {
             panic!()
         };
-        assert_eq!(&*s.sources[source].samples, &[0.25, -0.125, 0.5, -0.25]);
+        assert_eq!(&s.sources[source].samples[..], &[0.25, -0.125, 0.5, -0.25]);
         assert_eq!(s.tracks["a"].gain, gain);
         assert_eq!(s.tracks["a"].route.snapshot(), route);
         let id = c.id.clone();

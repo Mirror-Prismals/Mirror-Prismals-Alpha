@@ -11,6 +11,47 @@ pub(crate) struct Packet {
     pub optics: Value,
     pub ripples: Value,
 }
+/// Compact repeated wet corners once, before validation, scene publication
+/// and conversion to native f32 vertices. Position is a lookup hint only.
+/// Hard seams and signed zeros must survive in every attribute. Collisions
+/// can miss reuse but never replace a different corner.
+pub(crate) fn indexed_rows(rows:&[[[f64;4];6]], faces:&[u32])
+    ->Result<(Vec<[[f64;4];6]>,Vec<u32>),String> {
+    let mut unique:Vec<[[f64;4];6]>=Vec::with_capacity(faces.len()/2);
+    let mut indices=Vec::with_capacity(faces.len());
+    let mut slots=[u32::MAX;2048];
+    for &id in faces {
+        let row=rows.get(id as usize).ok_or("invalid water index")?;
+        let [x,y,z,_]=row[0].map(f64::to_bits);
+        let hash=(x ^ y.rotate_left(19) ^ z.rotate_left(37)).wrapping_mul(0x9e3779b97f4a7c15);
+        let slot=&mut slots[(hash>>53) as usize];
+        if !unique.get(*slot as usize).is_some_and(|p| {
+            p.iter().zip(row).all(|(a,b)|a.map(f64::to_bits)==b.map(f64::to_bits))
+        }) {
+            *slot=unique.len() as u32;
+            unique.push(*row);
+        }
+        indices.push(*slot);
+    }
+    Ok((unique,indices))
+}
+
+#[cfg(test)]
+#[test]
+fn indexed_water_preserves_triangle_order_and_attribute_seams() {
+    let mut rows=vec![[[1.;4];6];5];
+    rows[1][0][0]=2.;
+    rows[2][5][3]=0.;
+    rows[3][5][3]=-0.;
+    rows[4][1][3]=0.7;
+    let faces=[0,1,2,0,2,1,3,4,0];
+    let (storage,indices)=indexed_rows(&rows,&faces).unwrap();
+    assert!(storage.len()<faces.len());
+    for (actual,wanted) in indices.iter().zip(faces) {
+        assert_eq!(storage[*actual as usize].map(|v|v.map(f64::to_bits)),rows[wanted as usize].map(|v|v.map(f64::to_bits)));
+    }
+    assert!(indexed_rows(&rows,&[0,1,5]).is_err());
+}
 impl Packet {
     /// Deep terrain omits the exterior height field. Surface pools cannot be
     /// drawn through that missing domain; crossing descent sheets remain.

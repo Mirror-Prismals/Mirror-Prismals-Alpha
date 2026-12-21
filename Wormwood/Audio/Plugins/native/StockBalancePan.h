@@ -17,7 +17,18 @@ struct StockBalancePan {
     std::atomic<double> position{0.};
     std::array<double,4> matrix{{1.,0.,0.,1.}};
     bool initialized=false;
+    std::atomic<bool> mono{false},invertLeft{false},invertRight{false};
     std::array<double,4> target()const {
+        if(bypassed.load())return {{1.,0.,0.,1.}};
+        auto m=panMatrix();
+        // Invert source channels before folding down so the mono check can
+        // also reveal anti-phase content. Unity for centered dual mono.
+        if(invertLeft.load()){m[0]*=-1.;m[2]*=-1.;}
+        if(invertRight.load()){m[1]*=-1.;m[3]*=-1.;}
+        if(mono.load()){m[0]=m[2]=.5*(m[0]+m[2]);m[1]=m[3]=.5*(m[1]+m[3]);}
+        return m;
+    }
+    std::array<double,4> panMatrix()const {
         if(bypassed.load(std::memory_order_relaxed))return {{1.,0.,0.,1.}};
         const double value=position.load(std::memory_order_relaxed);
         const double p=std::isfinite(value)?std::clamp(value,-1.,1.):0.;
@@ -42,10 +53,19 @@ struct StockBalancePan {
             outRight[i]=float(matrix[2]*l+matrix[3]*r);
         }
     }
-    nlohmann::json state()const{return {{"version",1},{"bypassed",bypassed.load()},{"mode",panMode.load()?"pan":"balance"},{"position",position.load()}};}
+    nlohmann::json state()const{return {{"version",1},{"bypassed",bypassed.load()},{"mode",panMode.load()?"pan":"balance"},{"position",position.load()},{"mono",mono.load()},{"invert_left",invertLeft.load()},{"invert_right",invertRight.load()}};}
+    void parameter(const std::string& key,const nlohmann::json& v){
+        if(key=="mono")mono.store(v.get<bool>());
+        else if(key=="invert_left")invertLeft.store(v.get<bool>());
+        else if(key=="invert_right")invertRight.store(v.get<bool>());
+        else if(key=="mode"&&(v=="pan"||v=="balance"))panMode.store(v=="pan");
+        else if(key=="position"&&v.is_number()&&std::isfinite(v.get<double>()))position.store(std::clamp(v.get<double>(),-1.,1.));
+        else throw std::runtime_error("Invalid balance/pan parameter");
+    }
     void restore(const nlohmann::json& s){
         if(!s.is_object())return;
         if(s.contains("bypassed")&&s["bypassed"].is_boolean())bypassed.store(s["bypassed"].get<bool>());
+        mono.store(s.value("mono",false));invertLeft.store(s.value("invert_left",false));invertRight.store(s.value("invert_right",false));
         panMode.store(s.value("mode",std::string("balance"))=="pan");
         if(s.contains("position")&&s["position"].is_number()){
             const double value=s["position"].get<double>();

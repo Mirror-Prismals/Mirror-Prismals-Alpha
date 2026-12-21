@@ -4,7 +4,7 @@ use super::document::{Clip,Content,State as Document};
 use serde_json::{json,Value};
 use std::collections::{BTreeMap,BTreeSet};
 const MAX_LANES:usize=128;
-const MAX_CLIPS:usize=512;
+use super::limits::CLIPS as MAX_CLIPS;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Lane {name:String,clips:Vec<Clip>}
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -70,6 +70,13 @@ impl State {
     pub fn first_record_lane(&self,id:&str)->usize{self.active.get(id).copied().unwrap_or_else(||usize::from(self.lane_count(id)>0))}
     pub fn grouped(&self,id:&str)->bool{self.active.contains_key(id)}
     pub fn record_target(&self,id:&str)->usize{self.tracks.get(id).and_then(|t|t.record_target.filter(|i|*i<t.lanes.len())).unwrap_or(0)}
+    pub(super) fn extra_clips(&self) -> impl Iterator<Item=&Clip> {
+        self.tracks.values().flat_map(|t| t.lanes.iter().skip(1)).flat_map(|l| &l.clips)
+    }
+    pub(super) fn comp_clips(&self, track:&str, lane:usize) -> &[Clip] {
+        self.tracks.get(track).and_then(|t|t.lanes.get(lane))
+            .map_or(&[],|l|l.clips.as_slice())
+    }
     pub fn extra_ids(&self)->BTreeSet<String>{self.tracks.values().flat_map(|t|t.lanes.iter().skip(1)).flat_map(|l|l.clips.iter().map(|c|c.id.clone())).collect()}
     pub fn extra_count(&self)->usize{self.tracks.values().flat_map(|t|t.lanes.iter().skip(1)).map(|l|l.clips.len()).sum()}
     pub fn contains(&self,id:&str)->bool{self.tracks.values().flat_map(|t|t.lanes.iter().skip(1)).any(|l|l.clips.iter().any(|c|c.id==id))}
@@ -80,19 +87,21 @@ impl State {
                 "lanes":t.lanes.iter().enumerate().map(|(index,l)|json!({"index":index,"name":l.name,"active":index==self.active_lane(id),"clips":if index==0 {document.clip_order.iter().filter_map(|key|{let c=&document.clips[key];(c.track==*id).then(||c.snapshot())}).collect::<Vec<_>>()}else{l.clips.iter().map(|c|{let mut v=c.snapshot();if let Content::Audio{source,offset,duration}=&c.content {if let Some(audio)=document.sources.get(source){v["rainbow_waveform"]=super::rainbow_waveform::analyze(audio,*offset,*duration);v["pcm_rgb_waveform"]=super::amplitude_rgb::analyze(audio,(*offset*audio.sample_rate as f64).round()as usize,((*offset+*duration)*audio.sample_rate as f64).round()as usize,128);v["pcm_rgb_smooth"]=json!(super::amplitude_rgb::smooth((*offset*audio.sample_rate as f64).round()as usize,((*offset+*duration)*audio.sample_rate as f64).round()as usize,128));v["fft_waveform"]=super::fft_waveform::analyze(audio,(*offset*audio.sample_rate as f64).round()as usize,((*offset+*duration)*audio.sample_rate as f64).round()as usize,128);}}v}).collect::<Vec<_>>()}})).collect::<Vec<_>>()})
         }).collect::<Vec<_>>())
     }
-    pub fn insert_capture(&mut self,track:&str,playlist:usize,incoming:Clip,reserved:&BTreeSet<String>)->Result<(),String>{
+    pub fn insert_capture(&mut self,track:&str,playlist:usize,incoming:Clip,reserved:&BTreeSet<String>)->Result<Vec<(String,Option<String>)>,String>{
         if playlist==0{return Err("main playlist uses the active document insertion path".into());}
         let lane=self.tracks.get_mut(track).and_then(|t|t.lanes.get_mut(playlist)).ok_or("recording playlist no longer exists")?;
         let a=incoming.start;let b=a+incoming.duration();let mut result=Vec::new();
+        let mut edits=Vec::new();
         let mut used=reserved.clone();used.extend(lane.clips.iter().map(|c|c.id.clone()));used.insert(incoming.id.clone());
         for old in &lane.clips {
-            let end=old.start+old.duration();
-            if end<=a||old.start>=b {result.push(old.clone());continue;}
-            let Content::Audio{source,offset,..}=&old.content else{return Err("audio playlist contains a nonaudio clip".into());};
-            if old.start<a {let mut left=old.clone();left.content=Content::Audio{source:source.clone(),offset:*offset,duration:a-old.start};result.push(left);}
-            if end>b {let mut right=old.clone();if old.start<a {right.id=identity("playlist-split",&used);used.insert(right.id.clone());}right.start=b;right.content=Content::Audio{source:source.clone(),offset:*offset+b-old.start,duration:end-b};result.push(right);}
+            if !super::recording::overlaps(old,a,b) {result.push(old.clone());continue;}
+            let (left,right)=super::recording::punch_remainders(old,a,b,&mut used)?;
+            let split=right.as_ref().filter(|c|c.id!=old.id).map(|c|c.id.clone());
+            edits.push((old.id.clone(),split));
+            result.extend(left);
+            result.extend(right);
         }
-        result.push(incoming);result.sort_by(|a,b|a.start.total_cmp(&b.start));lane.clips=result;Ok(())
+        result.push(incoming);result.sort_by(|a,b|a.start.total_cmp(&b.start));lane.clips=result;Ok(edits)
     }
 }
 fn identity(prefix:&str,used:&BTreeSet<String>)->String{(1..=used.len()+1).map(|n|format!("{prefix}-{n}")).find(|s|!used.contains(s)).unwrap()}
@@ -114,6 +123,9 @@ pub(super) fn command(document:&mut Document,input:&Value)->Result<Value,String>
     match action {
         "new"|"duplicate"=>{
             if t.lanes.len()>=MAX_LANES{return Err("audio playlist capacity reached".into());}
+            if action=="duplicate" && t.lanes[index].clips.iter().any(|c|document.warp.entries.contains_key(&c.id)||document.clip_treatments.contains_key(&c.id)){
+                return Err("Render the treated clips before duplicating this take lane".into());
+            }
             let clips=if action=="duplicate"{t.lanes[index].clips.iter().map(|c|{let mut c=c.clone();c.id=identity("playlist-copy",&used);used.insert(c.id.clone());c}).collect()}else{Vec::new()};
             if document.clips.len()+total_extra+clips.len()>MAX_CLIPS{return Err("audio playlist duplication exceeds document clip capacity".into());}
             t.lanes.push(Lane{name:format!("Take {}",t.lanes.len()),clips});t.record_target=Some(t.lanes.len()-1);t.expanded=true;
@@ -134,7 +146,7 @@ pub(super) fn command(document:&mut Document,input:&Value)->Result<Value,String>
  fn setup()->Document{let mut d=Document::default();edit(&mut d,"PutTrack",json!({"id":"a","name":"Audio","kind":"audio"}));d}
  #[test]fn new_lane_is_silent_and_sets_only_record_destination(){let mut d=setup();edit(&mut d,"AudioPlaylist",json!({"id":"a","action":"new"}));let s=d.audio_playlists.snapshot(&d);assert_eq!(s[0]["active"],0);assert_eq!(s[0]["selected"],0);assert_eq!(s[0]["record_target"],1);assert_eq!(s[0]["lanes"][1]["name"],"Take 1");edit(&mut d,"AudioPlaylist",json!({"id":"a","action":"select","index":1}));assert_eq!(d.audio_playlists.snapshot(&d)[0]["active"],0);assert!(d.clips.is_empty());}
  #[test]fn deletion_reindexes_record_target_and_keeps_main(){let mut d=setup();for _ in 0..2{edit(&mut d,"AudioPlaylist",json!({"id":"a","action":"new"}));}edit(&mut d,"AudioPlaylist",json!({"id":"a","action":"delete","index":1}));assert_eq!(d.audio_playlists.record_target("a"),1);edit(&mut d,"AudioPlaylist",json!({"id":"a","action":"delete","index":1}));assert_eq!(d.audio_playlists.record_target("a"),0);assert!(command(&mut d,&json!({"id":"a","action":"delete","index":0})).is_err());}
- #[test]fn alternate_lane_capture_trims_exact_offsets_without_touching_main(){let mut d=setup();edit(&mut d,"AudioPlaylist",json!({"id":"a","action":"new"}));let clip=|id:&str,start,duration|Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,id:id.into(),track:"a".into(),start,content:Content::Audio{source:"s".into(),offset:5.,duration}};d.audio_playlists.insert_capture("a",1,clip("old",0.,10.),&BTreeSet::new()).unwrap();d.audio_playlists.insert_capture("a",1,clip("new",3.,2.),&BTreeSet::new()).unwrap();let s=d.audio_playlists.snapshot(&d);let c=s[0]["lanes"][1]["clips"].as_array().unwrap();assert_eq!(c.len(),3);assert_eq!(c[2]["source_offset_seconds"],10.);assert!(d.clips.is_empty());}
+ #[test]fn alternate_lane_capture_trims_exact_offsets_without_touching_main(){let mut d=setup();edit(&mut d,"AudioPlaylist",json!({"id":"a","action":"new"}));let clip=|id:&str,start,duration|Clip { window:None, style:Default::default(), mida_source:None, loop_range:None, output:String::new(),lane:0., gain:1., fade_in:0., fade_out:0.,id:id.into(),track:"a".into(),start,content:Content::Audio{source:"s".into(),offset:5.,duration}};d.audio_playlists.insert_capture("a",1,clip("old",0.,10.),&BTreeSet::new()).unwrap();d.audio_playlists.insert_capture("a",1,clip("new",3.,2.),&BTreeSet::new()).unwrap();let s=d.audio_playlists.snapshot(&d);let c=s[0]["lanes"][1]["clips"].as_array().unwrap();assert_eq!(c.len(),3);assert_eq!(c[2]["source_offset_seconds"],10.);assert!(d.clips.is_empty());}
 }
 
 // Manual take editing. Alternate lanes remain silent until a clip is moved to
@@ -153,10 +165,12 @@ fn edit_clip(d:&mut Document,track:&str,action:&str,v:&Value)->Result<Value,Stri
    if let Some(index)=v.get("lane"){target=index.as_u64().and_then(|n|usize::try_from(n).ok()).ok_or("invalid take lane")?;}
    if target>lanes.lane_count(track){return Err("unknown take lane".into());}},
   "split_clip"=>{let at=v["at_seconds"].as_f64().filter(|n|n.is_finite()&&*n>c.start&&*n<c.start+c.duration()).ok_or("slice must be inside clip")?;
-   let used=clips.keys().cloned().chain(lanes.extra_ids()).collect();let mut second=c.clone();second.id=identity("slice",&used);second.start=at;
-   let Content::Audio{offset,duration,..}=&mut second.content else{unreachable!()};*offset+=at-c.start;*duration-=at-c.start;
-   let Content::Audio{duration,..}=&mut c.content else{unreachable!()};*duration=at-c.start;
-   c.fade_in=c.fade_in.min(c.duration());c.fade_out=0.;second.fade_in=0.;second.fade_out=second.fade_out.min(second.duration());right=Some(second);},
+   let used=clips.keys().cloned().chain(lanes.extra_ids()).collect();
+   let second_id=identity("slice",&used);
+   let mut second=super::timeline_edits::slice_unwarped(&c,at,c.start+c.duration())?;
+   second.id=second_id;
+   c=super::timeline_edits::slice_unwarped(&c,c.start,at)?;
+   right=Some(second);},
   "fade_clip"=>{c.fade_in=v["fade_in_seconds"].as_f64().ok_or("fade in required")?;c.fade_out=v["fade_out_seconds"].as_f64().ok_or("fade out required")?;super::clip_fades::validate(&c)?;},
   "remove_clip"=>{},_=>unreachable!()
  }

@@ -97,6 +97,7 @@ pub(crate) fn color_hex(s: &str) -> Result<Color, String> {
 pub(crate) const INDICATOR_KEYS: [&str;4] = ["playhead_laser","playhead_chevron","routing_hologram","clip_overview_hologram"];
 pub(crate) const INDICATOR_DEFAULTS: [[u8;3];4] = [[255,0,0],[255,255,255],[230,15,15],[255,40,48]];
 pub(crate) fn indicator_color(index:usize)->Option<Color>{
+    if let Some(c) = super::theme_studio::preview_indicator(index) {return Some(c);}
     selected(&root()).ok().flatten().and_then(|theme|theme.document[INDICATOR_KEYS[index]].as_str().and_then(|s|color_hex(s).ok()))
 }
 impl Theme {
@@ -128,6 +129,9 @@ impl Theme {
             .ok_or("theme needs a name (1..256 bytes)")?
             .to_owned();
         if let Some(value) = document.get("presentation") {
+            Dimension::parse(value)?;
+        }
+        if let Some(value) = document.get("edison_style") {
             Dimension::parse(value)?;
         }
         if let Some(value) = document.get("element_dimensions") {
@@ -542,11 +546,16 @@ impl Theme {
     pub fn matches_artwork(&self, source: &Value) -> bool {
         let mut expected = self.document.clone();
         let mut source = source.clone();
-        if let Some(d) = expected.as_object_mut() {
-            for key in ["builtin","name","visual_layers","artwork_source"]{d.remove(key);}
-        }
-        if let Some(d) = source.as_object_mut() {
-            for key in ["builtin","name","visual_layers","artwork_source"]{d.remove(key);}
+        // These fields are drawn separately from the baked crystal surfaces.
+        // Compare every material field even when a copy names a source atlas.
+        for doc in [&mut expected,&mut source] {
+            if let Some(d)=doc.as_object_mut(){
+                for key in ["builtin","name","visual_layers","artwork_source","clip_finish",
+                    "waveform_palette","workspace_background","background_parameters",
+                    "piano_appearance","font_percent","square_handles","edison_style"].into_iter().chain(INDICATOR_KEYS) {
+                    d.remove(key);
+                }
+            }
         }
         artwork_equal(&expected, &source)
     }
@@ -644,12 +653,14 @@ pub(crate) fn preview_document(document:Value)->Result<(),String>{
 pub fn validate_selection(root: &Path, name: &str) -> Result<(), String> {
     let theme = load_choice(root, name)?;
     if theme.needs_crystal_artwork() {
-        if theme.name.contains('/') || theme.name.contains('\\') || theme.name == ".." {
+        // Use the same source as the renderer when validating a Studio copy.
+        let artwork_name=theme.document["artwork_source"].as_str().unwrap_or(&theme.name);
+        if artwork_name.contains('/') || artwork_name.contains('\\') || artwork_name == ".." {
             return Err("invalid crystal atlas name".into());
         }
         let p = root
             .join("Art/AudioWorkstation/CardinalThemes/Baked")
-            .join(&theme.name)
+            .join(artwork_name)
             .join("manifest.json");
         let d: Value = serde_json::from_slice(&std::fs::read(&p).map_err(|_| {
             "Crystal theme needs an explicit offline bake_cardinal_themes.py build"

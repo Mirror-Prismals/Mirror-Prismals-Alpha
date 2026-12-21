@@ -43,7 +43,7 @@ const MAX_VISIBLE_CLIPS: usize = 128;
 const MAX_SECONDS: f64 = 86_400.;
 
 // View-only sizes follow stable track IDs and never touch the audio document.
-pub(crate) fn lane_height(track:&Value)->f64 {let minimum=if super::track_handles::square(){super::track_handles::side(track)}else{32.};if let Some(h)=track["display_height"].as_f64(){return h.max(minimum);}track["lane_height"].as_f64().filter(|h|h.is_finite()).unwrap_or(if track["kind"]=="audio"||track["kind"]=="cc3d"{96.}else{LANE_HEIGHT}).clamp(minimum,256.)}
+pub(crate) fn lane_height(track:&Value)->f64 {let minimum=if super::track_handles::square(){super::track_handles::side(track)}else{32.};if let Some(h)=track["display_height"].as_f64(){return h.max(minimum*track["overview_scale"].as_f64().unwrap_or(1.));}track["lane_height"].as_f64().filter(|h|h.is_finite()).unwrap_or(if track["kind"]=="audio"||track["kind"]=="cc3d"{96.}else{LANE_HEIGHT}).clamp(minimum,256.)}
 pub(crate) fn lane_top(tracks:&[Value],scroll:usize,row:usize)->f64 {if let Some(top)=tracks.get(row).and_then(|t|t["layout_top"].as_f64()){return top;}tracks.iter().take(row).skip(scroll).map(lane_height).sum::<f64>()-tracks.get(scroll).and_then(|t|t["vertical_remainder"].as_f64()).unwrap_or(0.)}
 pub(crate) fn lane_count(tracks:&[Value],scroll:usize,height:f64)->usize {if tracks.iter().any(|t|t["layout_top"].is_number()){return tracks.iter().enumerate().skip(scroll).take(MAX_VISIBLE_TRACKS).filter(|(i,_)|lane_top(tracks,scroll,*i)<height).map(|(i,_)|i-scroll+1).max().unwrap_or(0);}if tracks.get(scroll).is_none_or(|t|t.get("vertical_remainder").is_none()){let mut used=0.;return tracks.iter().skip(scroll).take(MAX_VISIBLE_TRACKS).take_while(|t|{used+=lane_height(t);used<=height}).count();}let mut used=-tracks.get(scroll).and_then(|t|t["vertical_remainder"].as_f64()).unwrap_or(0.);tracks.iter().skip(scroll).take(MAX_VISIBLE_TRACKS).take_while(|t|{let visible=used<height;used+=lane_height(t);visible}).count()}
 /// Shared time axis. Callers reserve space only for visible lane furniture.
@@ -63,6 +63,7 @@ pub(crate) enum Action {
     OpenMida(String),
     OpenTrackPlugins(String),
     OpenWaveform(String),
+    TimeMenu(f64),
     ClipMenu(String),
     MeterClipMenu(String),
     OpenAudioPlaylistMenu(String),
@@ -154,6 +155,7 @@ pub(crate) struct Arrangement {
     clips: Vec<Value>,
     selected_track: Option<String>,
     selected_clip: Option<String>,
+    markers:Vec<f64>,
     selected_clips:BTreeSet<String>,
     marquee:Option<Marquee>,
     start_seconds: f64,
@@ -185,6 +187,8 @@ pub(crate) struct Arrangement {
     bar_time:Option<f64>,
     transport_rate:f64,
     screen_height:f64,
+    // Overview scales the shared time and lane coordinates before hit testing.
+    overview_scale:f64,
     vertical_zoom:f64,
     vertical_offset:f64,
     vertical_rail:Option<Rect>,
@@ -206,7 +210,7 @@ impl Default for Arrangement {
             clips: Vec::new(),
             selected_track: None,
             selected_clip: None,
-            selected_clips:BTreeSet::new(),marquee:None,
+            markers:Vec::new(),selected_clips:BTreeSet::new(),marquee:None,
             start_seconds: 0.,
             seconds_per_width: 16.,
             scroll_tracks: 0,
@@ -227,7 +231,7 @@ impl Default for Arrangement {
             plugin_press:None,plugin_click:None,
             range:None,
             playhead:None,timeline_zero_seconds:0.,musical_time:Default::default(),
-            bars:Default::default(),bar_time:None,transport_rate:44100.,screen_height:1080.,vertical_zoom:1.,vertical_offset:0.,vertical_rail:None,vertical_drag:None,
+            bars:Default::default(),bar_time:None,transport_rate:44100.,screen_height:1080.,overview_scale:1.,vertical_zoom:1.,vertical_offset:0.,vertical_rail:None,vertical_drag:None,
         }
     }
 }
@@ -256,7 +260,7 @@ fn read_snapshot(snapshot: &Value) -> Result<(u64, Vec<Value>, Vec<Value>), Stri
         .ok_or("arrangement: invalid track list")?;
     let clips = snapshot["clips"]
         .as_array()
-        .filter(|c| c.len() <= 512)
+        .filter(|c| c.len() <= super::limits::CLIPS)
         .ok_or("arrangement: invalid clip list")?;
     let mut track_ids = BTreeSet::new();
     for track in tracks {
@@ -344,7 +348,7 @@ impl Arrangement {
     }
     pub(crate) fn set_mix_preview(&mut self, preview:Value) { self.mix_preview=preview; }
     pub(crate) fn browser_midi_clips(&self)->Vec<Value>{
-        self.clips.iter().filter(|v|v["kind"]=="midi").map(|v|{
+        self.clips.iter().filter(|v|v["kind"]=="midi" && v["pattern_bank"].is_null()).map(|v|{
             let mut v=v.clone();v["format"]=json!("MIDI");
             if !v["name"].is_string(){v["name"]=json!(format!("MIDI {}",v["id"].as_str().unwrap_or("CLIP")));}v
         }).collect()
@@ -369,14 +373,21 @@ impl Arrangement {
             }
         };
         for clip in &mut clips {
+            if let Some(id)=clip["id"].as_str() {
+                if snapshot["drum_rack"]["instances"][id].is_u64() {
+                    let bank=snapshot["drum_rack"]["instance_pages"][id].as_u64().unwrap_or(0)+1;
+                    clip["pattern_bank"]=json!(bank);
+                    clip["name"]=json!(format!("Pattern {bank}"));
+                }
+            }
             if let Some(entry)=snapshot["warp"].as_array().and_then(|a|a.iter().find(|e|e["id"]==clip["id"])){
                 let mut entry=entry.clone();entry.as_object_mut().unwrap().remove("status");entry.as_object_mut().unwrap().remove("error");clip["warp"]=entry;
             }
         }
         self.all_track_ids=tracks.iter().map(|t|t["id"].clone()).collect();
-        if snapshot["buses"].as_array().is_some_and(|bs|bs.iter().any(|b|b["kind"]=="mix")) {
+        if snapshot["buses"].as_array().is_some_and(|bs|bs.iter().any(|b|b["kind"]=="matrix" || b["kind"]=="mix")) {
             let id=super::mix_preview::ID;
-            tracks.push(json!({"id":id,"name":match self.mix_preview["phase"].as_str(){Some("rendering"|"preparing")=>"Master Mix (updating)",Some("failed")=>"Master Mix (unavailable)",_=>"Master Mix (preview)"},"kind":"audio","read_only":true,"gain":1.,"mute":false,"solo":false}));
+            tracks.push(json!({"id":id,"name":match self.mix_preview["phase"].as_str(){Some("rendering"|"preparing")=>"Monitor (updating)",Some("failed")=>"Monitor (unavailable)",_=>"Monitor (preview)"},"kind":"audio","read_only":true,"gain":1.,"mute":false,"solo":false}));
             if self.mix_preview["revision"]==revision && self.mix_preview["phase"]=="ready" {
                 clips.push(json!({"id":id,"track":id,"kind":"audio","read_only":true,"start_seconds":self.mix_preview["start_seconds"],"duration_seconds":self.mix_preview["duration_seconds"],"rainbow_waveform":self.mix_preview["rainbow_waveform"]}));
             }
@@ -386,7 +397,7 @@ impl Arrangement {
         tracks.retain(|t|self.viewports.visible(t["cc_comp_parent"].as_str().or(t["id"].as_str()).unwrap_or("")));
         clips.retain(|c|c["track"]==""||tracks.iter().any(|t|t["id"]==c["track"]));
         super::cc_comp::project(&mut tracks, &mut clips);
-        // View rows are attached to their real audio track, never mixer tracks.
+        // View rows are attached to their real audio lane, never mixer tracks.
         let parents=tracks.clone();tracks.clear();
         for parent in parents {
             let id=parent["id"].as_str().unwrap();tracks.push(parent.clone());
@@ -401,7 +412,27 @@ impl Arrangement {
         }
         self.lane_record_tracks=snapshot["recording"]["record_enabled_tracks"].clone();
         self.musical_time=super::musical_time::Timing::from_snapshot(&snapshot["musical_time"]);
-        self.timeline_zero_seconds=snapshot["timeline_zero_seconds"].as_f64().unwrap_or(0.);
+        // Storage frames are unsigned. When earlier material extends the
+        // document, translate every retained cursor by the same amount as the
+        // clips. The user sees the same signed times, including through undo.
+        let zero = snapshot["timeline_zero_seconds"].as_f64().unwrap_or(0.);
+        let delta = zero - self.timeline_zero_seconds;
+        if delta != 0. && self.revision.is_some() {
+            self.start_seconds += delta;
+            self.playhead = self.playhead.map(|p| (p + delta).max(0.));
+            if let Some(pending) = &mut self.pending { pending.preview_start += delta; }
+            if let Some(r) = &mut self.range { r.anchor += delta; r.end += delta; }
+            let mut interval = self.bars.range;
+            interval.start = (interval.start + delta).max(0.);
+            interval.end = (interval.end + delta).min(MAX_SECONDS);
+            if interval.end <= interval.start {
+                interval = super::timeline_bars::LoopRange::default();
+                interval.start = zero;
+                interval.end = (zero + interval.end).min(MAX_SECONDS);
+            }
+            self.bars.rebased(delta, interval);
+        }
+        self.timeline_zero_seconds = zero;
         let changed = self.revision.is_some_and(|old| old != revision)
             || self.tracks != tracks
             || self.clips != clips;
@@ -449,6 +480,7 @@ impl Arrangement {
                 Some("The track reorder was rejected or superseded; the document order was restored.".into())
             };
         }
+        self.markers=serde_json::from_value(snapshot["markers"].clone()).unwrap_or_default();
         self.revision = Some(revision);
         self.ready = true;
         self.tracks = tracks;
@@ -477,19 +509,23 @@ impl Arrangement {
     /// The ruler, track handles, monitor gutter and hidden canvas are not targets.
     pub(crate) fn drum_pattern_drop(&self,rect:Rect,point:[f64;2])->Result<(String,f64),String>{
         if !self.ready||!valid_rect(rect)||!contains(self.clip_body(rect),point){return Err("Drop the pattern onto its linked MIDI lane".into());}
-        let row=self.row_at(point,rect).ok_or("No MIDI lane under pattern")?;let track=&self.tracks[row];
+        // Empty space is a valid target, with the pad providing the lane.
+        let Some(row)=self.row_at(point,rect) else {
+            return Ok((String::new(),self.time_at(point[0],rect).clamp(-MAX_SECONDS,MAX_SECONDS)));
+        };
+        let track=&self.tracks[row];
         if track["kind"]!="midi"{return Err("Drum patterns require their MIDI lane".into());}
-        Ok((track["id"].as_str().ok_or("MIDI identity missing")?.into(),self.time_at(point[0],rect).clamp(0.,MAX_SECONDS)))
+        Ok((track["id"].as_str().ok_or("MIDI identity missing")?.into(),self.time_at(point[0],rect).clamp(-MAX_SECONDS,MAX_SECONDS)))
     }
     pub(crate) fn loopback_drop(&self,rect:Rect,point:[f64;2])->Result<(String,f64,f64),String>{
-        let target=self.audio_drop(rect,point)?;if target.0.is_empty(){return Err("Loopback copies require an audio track".into());}Ok(target)
+        let target=self.audio_drop(rect,point)?;if target.0.is_empty(){return Err("Loopback copies require an audio lane".into());}Ok(target)
     }
     pub(crate) fn audio_drop(&self,rect:Rect,point:[f64;2])->Result<(String,f64,f64),String>{
         if !self.ready||!valid_rect(rect)||!contains(self.clip_body(rect),point){return Err("Drop copied audio onto an audio lane.".into())}
-        let Some(row)=self.row_at(point,rect)else{return Ok((String::new(),self.time_at(point[0],rect).clamp(0.,MAX_SECONDS),self.seconds_per_width));};
+        let Some(row)=self.row_at(point,rect)else{return Ok((String::new(),self.time_at(point[0],rect).clamp(-MAX_SECONDS,MAX_SECONDS),self.seconds_per_width));};
         let track=&self.tracks[row];if track["read_only"]==true||track["kind"]!="audio"{return Err("Loopback copies require an audio lane.".into())}
         if track["frozen"]==true||track["freeze_state"]=="frozen"{return Err("Frozen lanes cannot accept copied audio.".into())}
-        Ok((if track["trackless"]==true{String::new()}else{track["comp_parent"].as_str().or(track["id"].as_str()).ok_or("audio lane identity missing")?.into()},self.time_at(point[0],rect).clamp(0.,MAX_SECONDS),self.seconds_per_width))
+        Ok((if track["trackless"]==true{String::new()}else{track["comp_parent"].as_str().or(track["id"].as_str()).ok_or("audio lane identity missing")?.into()},self.time_at(point[0],rect).clamp(-MAX_SECONDS,MAX_SECONDS),self.seconds_per_width))
     }
     pub(crate) fn comp_drop_slot(&self,rect:Rect,point:[f64;2])->Option<usize>{
         let row=self.row_at(point,rect)?;
@@ -543,8 +579,9 @@ impl Arrangement {
     }
 
     fn track_handle_hit(&self,row:usize,rect:Rect,point:[f64;2])->bool {
-        super::track_handles::face(&self.tracks[row],self.height(row)).contains([
-            point[0]-rect.left,point[1]-rect.top-RULER_HEIGHT-self.row_top(row)])
+        let tracks=self.display_tracks();
+        super::track_handles::face(&tracks[row],lane_height(&tracks[row])).contains([
+            point[0]-rect.left,point[1]-rect.top-RULER_HEIGHT-lane_top(&tracks,self.layout_scroll(),row)])
     }
 
     /// Hosted plug-ins attach to an existing timeline lane, not an insertion gap.
@@ -646,13 +683,48 @@ impl Arrangement {
         self.cc3d_editor.is_some() || self.pointer_capture
     }
 
+    pub(crate) fn audio_punch_range(&self)->Option<[f64;2]>{
+        self.range.as_ref().filter(|r|!r.dragging).map(|r|[r.anchor.min(r.end),r.anchor.max(r.end)])
+    }
+    pub(crate) fn selection_ids(&self)->&BTreeSet<String>{&self.selected_clips}
+    pub(crate) fn time_choices(&self,t:f64,punch:Option<[f64;2]>)->Vec<Value>{
+        let exists=self.markers.contains(&t);
+        let signed=|v:f64| v-self.timeline_zero_seconds;
+        let mut rows=vec![json!({"label":format!("{} marker at {:.3} s",if exists{"Remove"}else{"Add"},signed(t)),"edit":{"action":"marker","seconds":t}})];
+        if let Some(&m)=self.markers.iter().rev().find(|&&m|m<t-1e-6) {
+            rows.push(json!({"label":format!("Previous marker  {:.3} s",signed(m)),"seek_marker":m}));
+        }
+        if let Some(&m)=self.markers.iter().find(|&&m|m>t+1e-6) {
+            rows.push(json!({"label":format!("Next marker  {:.3} s",signed(m)),"seek_marker":m}));
+        }
+        if let Some([a,b])=punch {
+            rows.push(json!({"label":format!("Disable audio punch  {:.3} – {:.3} s",signed(a),signed(b)),"audio_punch":null}));
+        }
+        if let Some(range)=self.audio_punch_range().filter(|[a,b]|b>a){
+            if punch!=Some(range) {
+                let action=if punch.is_some(){"Move"}else{"Set"};
+                rows.push(json!({"label":format!("{action} audio punch  {:.3} – {:.3} s",signed(range[0]),signed(range[1])),"audio_punch":range}));
+            }
+            rows.push(json!({"label":format!("Insert {:.3} s on all lanes",range[1]-range[0]),"edit":{"action":"insert_time","range":range}}));
+            rows.push(json!({"label":format!("Ripple delete {:.3} s on all lanes",range[1]-range[0]),"edit":{"action":"delete_time","range":range}}));
+        }
+        rows
+    }
+    pub(crate) fn reveal_marker(&mut self,t:f64) {
+        self.set_playhead(Some(t));
+        if t<self.start_seconds || t>=self.start_seconds+self.seconds_per_width {
+            self.start_seconds=(t-self.seconds_per_width/4.).clamp(-MAX_SECONDS, (MAX_SECONDS-self.seconds_per_width).max(0.));
+        }
+    }
     pub(crate) fn has_range(&self)->bool{self.range.is_some()}
     pub(crate) fn set_playhead(&mut self,time:Option<f64>){self.playhead=time.filter(|t|t.is_finite()&&*t>=0.&&*t<=MAX_SECONDS);}
     /// View-only tracking; never seeks transport or changes the document.
     pub(crate) fn follow_playhead(&mut self,time:Option<f64>,playing:bool) {
         if !playing || self.is_interacting() || self.cc3d_editor_open() {return;}
         if let Some(time)=time.filter(|t|t.is_finite()&&*t>=0.&&*t<=MAX_SECONDS) {
-            self.start_seconds=(time-self.seconds_per_width*0.25).max(0.);
+            // Follow the recorded frame clock, which may already contain
+            // an intro before musical zero. Manual panning has no such stop.
+            self.start_seconds=(time-self.seconds_per_width*0.25).clamp(0.,MAX_SECONDS-self.seconds_per_width);
         }
     }
     pub(crate) fn range_action(&self)->Result<Action,String>{
@@ -669,8 +741,7 @@ impl Arrangement {
         self.sync(snapshot)?;
         bars.rebased(request.shift,request.range);self.bars=bars;
         self.range=range.map(|mut r|{r.anchor+=request.shift;r.end+=request.shift;r});
-        self.start_seconds+=request.shift;
-        self.playhead=request.seek.or_else(||self.playhead.map(|p|p+request.shift));
+        self.playhead=request.seek.or(self.playhead);
         self.pointer_capture=self.bars.active();self.notice=None;Ok(())
     }
     pub(crate) fn timeline_zero(&self)->f64{self.timeline_zero_seconds}
@@ -678,6 +749,15 @@ impl Arrangement {
     pub(crate) fn loop_toggle_action(&mut self)->Action {
         self.bars.range.enabled=!self.bars.range.enabled;
         Action::SetLoop(self.bars.range)
+    }
+    pub(crate) fn set_overview_scale(&mut self,scale:f64) {
+        if self.overview_scale==scale || !scale.is_finite() || scale<=0. {return;}
+        // Apply only the change in camera scale. A manual zoom while pulled
+        // back must still be there when we return to the normal view.
+        let ratio=scale/self.overview_scale;
+        self.seconds_per_width/=ratio;
+        self.vertical_zoom*=ratio;
+        self.overview_scale=scale;
     }
     pub(crate) fn set_screen_height(&mut self,height:f64){if height.is_finite()&&height>0.{self.screen_height=height;}}
     pub(crate) fn set_loop_from_transport(&mut self, transport:&Value) {
@@ -695,11 +775,11 @@ impl Arrangement {
             self.bars.over_zoom(canvas,self.clip_body(canvas),self.start_seconds,self.seconds_per_width,p))
     }
     fn bar_presentation(&self,canvas:Rect)->Value {
-        let mut bars=self.bars.clone();let extent=super::clip_overview::extent(&self.clips,true);
-        bars.set_overview_range(extent[0],extent[1]);
+        let mut bars=self.bars.clone();let extent=super::clip_overview::arrangement_extent(&self.clips,self.timeline_zero_seconds);
+        bars.set_arrangement_overview_range(extent[0],extent[1]);
         let g=bars.geometry(canvas,self.clip_body(canvas),self.start_seconds,self.seconds_per_width,self.playhead);
         let rect=|r:Rect|[r.left,r.top,r.width,r.height];
-        json!({"zoom":rect(g.zoom),"overview":rect(g.overview),"overview_window":rect(g.overview_window),"view_start_seconds":self.start_seconds,"view_span_seconds":self.seconds_per_width,"overview_start_seconds":g.overview_start,"overview_end_seconds":g.overview_end,"playhead_seconds":self.playhead,"loop":rect(g.loop_face),"playhead_handle":g.playhead.map(rect),
+        json!({"zoom":rect(g.zoom),"overview":rect(g.overview),"overview_window":rect(g.overview_window),"view_start_seconds":self.start_seconds-self.timeline_zero_seconds,"view_span_seconds":self.seconds_per_width,"overview_start_seconds":g.overview_start,"overview_end_seconds":g.overview_end,"playhead_seconds":self.playhead,"loop":rect(g.loop_face),"playhead_handle":g.playhead.map(rect),
             "vertical":self.vertical_rail.map(rect),"vertical_zoom":self.vertical_zoom,"vertical_offset":self.vertical_origin(),"offset_y":self.bars.offset_y,"loop_start_seconds":self.bars.range.start,
             "loop_end_seconds":self.bars.range.end,"loop_enabled":self.bars.range.enabled})
     }
@@ -737,6 +817,10 @@ impl Arrangement {
         }
     }
 
+    pub(crate) fn select_copies(&mut self, ids:&[Value]) {
+        self.deselect();
+        self.selected_clips=ids.iter().filter_map(|id|id.as_str().map(str::to_owned)).collect();
+    }
     pub(crate) fn select_clip(&mut self, id: &str) {
         self.selected_clips.clear();
         self.cancel_interaction();
@@ -763,6 +847,26 @@ impl Arrangement {
         else {
             return;
         };
+        // Free lanes have arbitrary (possibly non-monotonic) positions. Move
+        // the vertical camera by the minimum distance to expose the selection.
+        // Row counts only make sense for the packed layouts below.
+        if self.lane_layout == 2 {
+            let body = self.clip_body(rect);
+            let top = self.row_top(index);
+            let height = self.height(index);
+            let delta = if top < 0. || height > body.height {
+                top
+            } else {
+                (top + height - body.height).max(0.)
+            };
+            if delta != 0. && body.height > 0. {
+                let origin = self.vertical_origin() + delta / self.vertical_zoom;
+                self.cancel_interaction();
+                self.scroll_tracks = 0;
+                self.vertical_offset = origin.clamp(0., 49056.);
+            }
+            return;
+        }
         let count = self.visible_rows(rect);
         if count == 0 {
             return;
@@ -800,7 +904,7 @@ impl Arrangement {
     fn display_tracks(&self) -> Vec<Value> {
         let mut tracks=self.track_drag.as_ref().or(self.pending_track.as_ref()).map_or_else(||self.tracks.clone(),|d|reordered_tracks(&self.tracks,d));
         for t in &mut tracks {if let Some(h)=t["id"].as_str().and_then(|id|self.heights.get(id)){t["lane_height"]=json!(h);}}
-        for t in &mut tracks {t["display_height"]=json!(lane_height(t)*self.vertical_zoom);if self.vertical_rail.is_some()||self.vertical_offset!=0.||self.vertical_zoom!=1.{t["vertical_remainder"]=json!(self.vertical_offset*self.vertical_zoom);}}
+        for t in &mut tracks {t["display_height"]=json!(lane_height(t)*self.vertical_zoom);if self.overview_scale!=1.{t["overview_scale"]=json!(self.overview_scale);}if self.vertical_rail.is_some()||self.vertical_offset!=0.||self.vertical_zoom!=1.{t["vertical_remainder"]=json!(self.vertical_offset*self.vertical_zoom);}}
         if self.lane_layout!=0 {
             let scroll=self.layout_scroll();
             let total: f64=tracks.iter().skip(scroll).map(lane_height).sum();
@@ -836,14 +940,30 @@ impl Arrangement {
 
     /// Keep the last eligible document clips: later clips own overlap priority.
     /// The same bounded set drives tape presentation and pointer picking.
+    // Build bounds once per pass. The full track documents may contain
+    // automation and plugin data, so never clone them per lane or per clip.
+    fn lane_geometry(&self,tracks:&[Value])->Vec<(f64,f64)> {
+        let scroll=self.layout_scroll();
+        let remainder=tracks.get(scroll).and_then(|t|t["vertical_remainder"].as_f64()).unwrap_or(0.);
+        let mut y=0.;
+        tracks.iter().enumerate().map(|(i,track)|{
+            let top=track["layout_top"].as_f64().unwrap_or(y-remainder);
+            let height=lane_height(track);
+            if i>=scroll {y+=height;}
+            (top,height)
+        }).collect()
+    }
     fn visible_clip_indices(&self, rect: Rect) -> (Vec<usize>, usize) {
-        if !valid_rect(rect) {
-            return (Vec::new(), 0);
-        }
-        let tracks = self.display_tracks();
+        if !valid_rect(rect) || self.clips.is_empty(){return (Vec::new(),0);}
+        let tracks=self.display_tracks();
+        self.visible_in(rect,&tracks)
+    }
+    fn visible_in(&self,rect:Rect,tracks:&[Value])->(Vec<usize>,usize){
         let body=self.clip_body(rect);
-        let track_ids = tracks.iter().enumerate().filter(|(index,track)|{
-            let top=lane_top(&tracks,self.layout_scroll(),*index);
+        let begin=self.time_at(rect.left,rect);
+        let finish=self.time_at(rect.left+rect.width,rect);
+        let track_ids = tracks.iter().enumerate().skip(self.layout_scroll()).filter(|(index,track)|{
+            let top=lane_top(tracks,self.layout_scroll(),*index);
             let height=lane_height(track);
             top+height>0.&&top<body.height
         }).take(MAX_VISIBLE_TRACKS).map(|(_,track)|track["id"].as_str().unwrap()).collect::<BTreeSet<_>>();
@@ -857,7 +977,7 @@ impl Arrangement {
                 }
                 let start = self.displayed_clip_start(clip);
                 let end = start + clip["duration_seconds"].as_f64().unwrap();
-                (end > self.time_at(rect.left,rect) && start < self.time_at(rect.left+rect.width,rect))
+                (end>begin && start<finish)
                     .then_some(index)
             })
             .collect::<Vec<_>>();
@@ -951,12 +1071,22 @@ impl Arrangement {
         self.selected_clips.clear();self.selected_clip=None;self.selected_track=None;self.range=None;
         self.marquee=Some(Marquee{origin:point,end:point,canvas,revision:self.revision.unwrap()});self.pointer_capture=true;
     }
+    pub(crate) fn extension_before(&self,time:f64)->Option<Action>{
+        if time >= 0. {return None;}
+        let shift=super::timeline_bars::rebase_shift(time,self.transport_rate.max(1.),self.musical_time.quantum());
+        let mut range=self.bars.range;
+        range.start+=shift;
+        range.end+=shift;
+        let request=super::timeline_bars::Rebase{shift,seek:None,range};
+        Some(Action::Rebase{revision:self.revision?,request})
+    }
     fn seek_at(&self,x:f64,canvas:Rect)->Action{
         let time=self.time_at(x,canvas).clamp(-MAX_SECONDS,MAX_SECONDS);
-        if time>=0.{return Action::Seek(time);}
-        let rate=self.transport_rate.max(1.);let quantum=self.musical_time.quantum().max(1./rate);
-        let shift=((-time+2.*quantum)/quantum).ceil()*quantum;
-        Action::Rebase{revision:self.revision.unwrap(),request:super::timeline_bars::Rebase{shift,seek:Some(time+shift),range:super::timeline_bars::LoopRange{start:self.bars.range.start+shift,end:self.bars.range.end+shift,enabled:self.bars.range.enabled}}}
+        if let Some(Action::Rebase{revision,mut request})=self.extension_before(time) {
+            request.seek=Some(time+request.shift);
+            return Action::Rebase{revision,request};
+        }
+        Action::Seek(time)
     }
 
     /// Inputs contain held keys/buttons and wheel deltas. Release commits one
@@ -1054,7 +1184,7 @@ impl Arrangement {
             } else {self.notice=Some("Select an audio clip and place the edit cursor before splitting.".into());}
             return actions;
         }
-        if input.create_range_pressed && point.is_some() && !self.is_interacting() {
+        if input.create_range_pressed && !self.is_interacting() {
             match self.range_action() {
                 Ok(action)=>{self.notice=None;actions.push(action);},
                 Err(error)=>self.notice=Some(error),
@@ -1103,7 +1233,7 @@ impl Arrangement {
             if pressed {self.vertical_drag=Some((point,self.vertical_zoom,self.vertical_origin()));self.pointer_capture=true;}
             if let Some((origin,zoom,offset))=self.vertical_drag {
                 let body=self.clip_body(rect);let anchor=(origin[1]-body.top)/zoom+offset;
-                self.vertical_zoom=(zoom*((point[0]-origin[0])*0.01).exp()).clamp(0.05,8.);
+                self.vertical_zoom=(zoom*((point[0]-origin[0])*0.01).exp()).clamp(0.05*self.overview_scale,8.*self.overview_scale);
                 let next=(anchor-(point[1]-body.top)/self.vertical_zoom).clamp(-49056.,49056.);
                 self.scroll_tracks=0;self.vertical_offset=next;
                 // Skip fully hidden real rows; the free canvas keeps its continuous origin.
@@ -1184,16 +1314,16 @@ impl Arrangement {
                             actions.push(Action::MeterClipMenu(id.to_owned()));
                         } else if target=="lane" && self.tracks.iter().any(|t|t["id"]==track&&t["kind"]=="meter") {
                             let snapshot=json!({"revision":self.revision,"tracks":self.tracks,"clips":self.clips});
-                            match create_clip(&snapshot,&track,self.time_at(point[0],rect).max(0.)){Ok(action)=>actions.push(action),Err(error)=>self.notice=Some(error)}
+                            match create_clip(&snapshot,&track,self.time_at(point[0],rect)){Ok(action)=>actions.push(action),Err(error)=>self.notice=Some(error)}
                         } else if target=="lane" && self.tracks.iter().any(|t|t["id"]==track&&t["mida"]==true) {
                             let snapshot=json!({"revision":self.revision,"tracks":self.tracks,"clips":self.clips});
-                            match create_clip(&snapshot,&track,self.time_at(point[0],rect).max(0.)) {
+                            match create_clip(&snapshot,&track,self.time_at(point[0],rect)) {
                                 Ok(action)=>{let id=if let Action::Document{request,..}=&action{request["id"].as_str().map(str::to_owned)}else{None};actions.push(action);if let Some(id)=id{actions.push(Action::OpenMida(id));}},
                                 Err(error)=>self.notice=Some(error),
                             }
                         } else if target=="lane" && self.tracks.iter().any(|t|t["id"]==track&&t["kind"]=="cc3d") {
                             let snapshot=json!({"revision":self.revision,"tracks":self.tracks,"clips":self.clips});
-                            match create_clip(&snapshot,&track,self.time_at(point[0],rect).max(0.)) {
+                            match create_clip(&snapshot,&track,self.time_at(point[0],rect)) {
                                 Ok(action)=>{if let Action::Document{request,..}=&action {self.cc3d_editor=request["id"].as_str().map(str::to_owned);}actions.push(action);},
                                 Err(error)=>self.notice=Some(error),
                             }
@@ -1214,7 +1344,11 @@ impl Arrangement {
                 self.bars.range.enabled=false;
                 actions.push(Action::SetLoop(self.bars.range));
             } else if let Some(r)=&self.range {
-                if self.bars.select_loop(r.anchor,r.end) {actions.push(Action::SetLoop(self.bars.range));}
+                let (start,end)=(r.anchor.min(r.end),r.anchor.max(r.end));
+                if let Some(Action::Rebase{revision,mut request})=self.extension_before(start).filter(|_|end>start) {
+                    request.range=super::timeline_bars::LoopRange{start:start+request.shift,end:end+request.shift,enabled:true};
+                    actions.push(Action::Rebase{revision,request});
+                } else if self.bars.select_loop(start,end) {actions.push(Action::SetLoop(self.bars.range));}
             } else {
                 self.bars.range.enabled=true;
                 actions.push(Action::SetLoop(self.bars.range));
@@ -1242,7 +1376,8 @@ impl Arrangement {
             let clip=self.clips.iter().find(|c|c["id"]==d.id).unwrap();let looping=clip["loop_range"].is_array();
             let extend=looping||d.stretch||matches!(clip["kind"].as_str(),Some("midi"|"meter"))||clip["warp_enabled"]==true;
             let max=if extend{(MAX_SECONDS-d.start)/d.duration}else if clip["kind"]=="audio"{(clip["source_duration_seconds"].as_f64().unwrap_or(d.duration)-clip["source_offset_seconds"].as_f64().unwrap_or(0.))/d.duration}else{1.};
-            let source_start=if clip["kind"]=="audio"{clip["source_offset_seconds"].as_f64().unwrap_or(0.)}else{clip["clip_window"]["offset"].as_f64().unwrap_or(0.)};let low=if looping{-d.start/d.duration}else{(-source_start/d.duration).max(-d.start/d.duration)};
+            let source_start=if clip["kind"]=="audio"{clip["source_offset_seconds"].as_f64().unwrap_or(0.)}else{clip["clip_window"]["offset"].as_f64().unwrap_or(0.)};
+            let low=if looping{-MAX_SECONDS/d.duration}else{-source_start/d.duration};
             d.fraction=if d.edge==0 {delta.clamp(low,1.-min)}else{(1.+delta).clamp(min,max.max(1.))};
             if released {let d=self.trim_drag.take().unwrap();self.pointer_capture=false;
                 if (d.fraction-if d.edge==0{0.}else{1.}).abs()>1e-9 {
@@ -1264,8 +1399,8 @@ impl Arrangement {
             let dt=self.bar_time.map_or(0.,|last|(now-last).max(0.));self.bar_time=Some(now);
             let map=self.musical_time.for_clock(self.transport_rate,self.timeline_zero_seconds);
             let offset=self.start_seconds;let span=self.seconds_per_width;
-            let extent=super::clip_overview::extent(&self.clips,true);
-            self.bars.set_overview_range(extent[0],extent[1]);
+            let extent=super::clip_overview::arrangement_extent(&self.clips,self.timeline_zero_seconds);
+            self.bars.set_arrangement_overview_range(extent[0],extent[1]);
             self.bars.rebase_quantum_seconds=self.musical_time.quantum();
             let update=self.bars.update(input,pressed,rect,self.clip_body(rect),&mut self.start_seconds,
                 &mut self.seconds_per_width,self.playhead,self.transport_rate,dt,
@@ -1286,8 +1421,8 @@ impl Arrangement {
         }
         if self.range.as_ref().is_some_and(|r|r.dragging){
             let body=self.clip_body(rect);
-            let raw=self.time_at(point[0].clamp(body.left,body.left+body.width),rect).clamp(0.,MAX_SECONDS);
-            let time=if input.command||self.selected_clip.as_ref().is_some_and(|id|self.clips.iter().any(|c|c["id"]==*id&&c["kind"]=="audio")){raw}else{let grid=range_grid(self.seconds_per_width);(raw/grid).round()*grid}.clamp(0.,MAX_SECONDS);
+            let raw=self.time_at(point[0].clamp(body.left,body.left+body.width),rect).clamp(-MAX_SECONDS,MAX_SECONDS);
+            let time=if input.command||self.selected_clip.as_ref().is_some_and(|id|self.clips.iter().any(|c|c["id"]==*id&&c["kind"]=="audio")){raw}else{let grid=range_grid(self.seconds_per_width);((raw-self.timeline_zero_seconds)/grid).round()*grid+self.timeline_zero_seconds}.clamp(-MAX_SECONDS,MAX_SECONDS);
             let row=self.row_from_y(point[1]-body.top).min(self.tracks.len().saturating_sub(1));
             let r=self.range.as_mut().unwrap();r.end=time;r.last=row;
             if released {r.dragging=false;self.pointer_capture=false;if r.anchor==r.end&&r.first==r.last{self.range=None;}}
@@ -1307,7 +1442,7 @@ impl Arrangement {
                 // Native virtual pointer coordinates already continue beyond every
                 // screen edge. Do not add synthetic movement while it is stationary.
                 let minimum=if super::track_handles::square(){(super::track_handles::side(&self.tracks[drag.original_index])/self.vertical_zoom).min(256.)}else{32.};
-                let height=(drag.original_height+dx/self.vertical_zoom).clamp(minimum,256.);
+                let height=(drag.original_height+dx/self.vertical_zoom).clamp(minimum.min(256.),256.);
                 self.heights.insert(drag.id.clone(),height);
                 // Discard overshoot at a limit so reversing responds immediately.
                 drag.origin_x=point[0]-(height-drag.original_height)*self.vertical_zoom;
@@ -1359,7 +1494,7 @@ impl Arrangement {
             }
             if drag.moved {
                 drag.preview_start = (drag.original_start + delta * drag.seconds_per_point)
-                    .clamp(0., MAX_SECONDS - drag.duration);
+                    .clamp(-MAX_SECONDS, MAX_SECONDS - drag.duration);
             }
             if released {
                 let drag = self.drag.take().unwrap();
@@ -1455,6 +1590,7 @@ impl Arrangement {
         if wheel != [0., 0.] && point[1] >= body.top {
             self.last_clip_click=None;
             if !handle_hit && input.command && wheel[1] != 0. {
+                self.bars.remember_view(self.start_seconds, self.seconds_per_width);
                 let anchor = self.time_at(point[0], rect);
                 let fraction = (point[0] - body.left) / body.width;
                 self.seconds_per_width =
@@ -1482,8 +1618,8 @@ impl Arrangement {
             self.start_seconds = self.start_seconds
                 .clamp(-MAX_SECONDS, MAX_SECONDS - self.seconds_per_width);
         }
-        // DawLaneInputSystem:1310..1365: right-click selects an audio clip
-        // and exposes its editor actions; the lane handle owns the track menu.
+        // Right-click seeks. Option/Alt-right-click opens the edit menu.
+        // A lane handle always owns its track menu.
         if right_pressed && input.alt && !self.is_interacting() && !handle_hit {
             if let Some(index) = self.hit_free(point,rect).or_else(||row.and_then(|row| self.hit_clip(row, point, rect))) {
                 if self.clips[index]["kind"]=="meter" {
@@ -1491,9 +1627,13 @@ impl Arrangement {
                 }else {
                     let id=self.clips[index]["id"].as_str().unwrap().to_owned();
                     let take=self.clips[index]["comp_parent"].is_string();
-                    self.select_clip(&id);
+                    if !self.selected_clips.contains(&id){self.select_clip(&id);}
                     if take{self.notice=Some("Option-click to slice a take; drag pieces to the main lane to use them.".into());}else{actions.push(Action::ClipMenu(id));}
                 }
+            }else if contains(body,point){
+                let t=self.time_at(point[0],rect).clamp(-MAX_SECONDS,MAX_SECONDS);
+                let t=self.markers.iter().copied().find(|m|(m-t).abs()<6.*self.seconds_per_width/body.width).unwrap_or(t);
+                actions.push(Action::TimeMenu(t));
             }
             return actions;
         }
@@ -1506,7 +1646,16 @@ impl Arrangement {
         self.pointer_capture = true;
         if point[1] < rect.top + RULER_HEIGHT {return actions;}
         let hit=self.hit_free(point,rect).or_else(||row.and_then(|r|self.hit_clip(r,point,rect)));
-        if !handle_hit && !input.command && point[0]>=body.left && hit.is_none(){self.begin_marquee(point,rect);return actions;}
+        // Empty lane interiors own ordinary press/drag. Reserve box selection
+        // for the gutters, free canvas and Alt-drag, so release still reaches
+        // the lane's double-click detector and Cmd/Ctrl-Shift-M has a range.
+        let in_lane = row.is_some_and(|i|{
+            let y=point[1]-body.top-self.row_top(i);
+            (CLIP_MARGIN..self.height(i)-CLIP_MARGIN).contains(&y)
+        });
+        if !handle_hit && !input.command && point[0]>=body.left && hit.is_none() && (!in_lane || input.alt){
+            self.begin_marquee(point,rect);return actions;
+        }
         self.selected_clips.clear();
         if let Some(index)=self.hit_free(point,rect).filter(|_|!handle_hit) {
             let c=&self.clips[index];let id=c["id"].as_str().unwrap().to_owned();
@@ -1646,10 +1795,10 @@ impl Arrangement {
                 // body (within its current tape body) starts Cardinal range selection.
                 let local_y=point[1]-rect.top-RULER_HEIGHT-self.row_top(row);
                 if (CLIP_MARGIN..self.height(row)-CLIP_MARGIN).contains(&local_y){
-                    let raw=self.time_at(point[0],rect).clamp(0.,MAX_SECONDS);
+                    let raw=self.time_at(point[0],rect).clamp(-MAX_SECONDS,MAX_SECONDS);
                     let grid=range_grid(self.seconds_per_width);
-                    let snapped=((raw/grid).round()*grid).clamp(0.,MAX_SECONDS);
-                    let anchor=if input.command{self.playhead.unwrap_or(0.)}else{snapped};
+                    let snapped=(((raw-self.timeline_zero_seconds)/grid).round()*grid+self.timeline_zero_seconds).clamp(-MAX_SECONDS,MAX_SECONDS);
+                    let anchor=if input.command{self.playhead.unwrap_or(self.timeline_zero_seconds)}else{snapped};
                     self.range=Some(TimeRange{anchor,end:if input.command{raw}else{snapped},first:row,last:row,dragging:true});
 
                 }
@@ -1665,7 +1814,7 @@ impl Arrangement {
         json!({"ready":self.ready,"revision":self.revision,
             "selected_track":self.selected_track,"selected_clip":self.selected_clip,"selected_clips":self.selected_clips,"marquee":self.marquee.as_ref().map(|m|(m.origin,m.end)),"cc3d_editor":self.cc3d_editor,
             "gesture_active":self.is_interacting(),"pending_commit":self.pending.is_some() || self.pending_track.is_some(),
-            "start_seconds":self.start_seconds,"seconds_per_width":self.seconds_per_width,
+            "start_seconds":self.start_seconds,"timeline_zero_seconds":self.timeline_zero_seconds,"seconds_per_width":self.seconds_per_width,
             "timeline_bars":self.last_canvas.map(|canvas|self.bar_presentation(canvas)),
             "scroll_tracks":self.layout_scroll(),"hidden_clip_count":hidden,"notice":self.display_notice(hidden),
             "range":self.range.as_ref().map(|r|json!({"start_seconds":r.anchor.min(r.end),"end_seconds":r.anchor.max(r.end),"first_track":self.tracks[r.first]["id"],"last_track":self.tracks[r.last]["id"],"dragging":r.dragging}))})
@@ -1737,9 +1886,53 @@ impl Arrangement {
         let margin=if c["track"]==""{CLIP_MARGIN*self.vertical_zoom}else{CLIP_MARGIN};
         Some((body.left+(start-self.start_seconds)/self.seconds_per_width*body.width,top+margin,duration/self.seconds_per_width*body.width,height-2.*margin))
     }
-    pub(crate) fn warp_surface(&self,canvas:Rect)->Value{
+    pub(crate) fn warp_surface(&self,canvas:Rect,punch:&Value)->Value{
         if !self.ready||!valid_rect(canvas){return Value::Null;}
         let body=self.clip_body(canvas);let mut faces=Vec::new();let mut labels=Vec::new();
+        // The selected range and the armed recording range are independent.
+        // Use the timeline transform for both edges and clip at the viewport,
+        // without intercepting clicks or drawing a false edge while panning.
+        if let (Some(start),Some(end))=(punch[0].as_f64(),punch[1].as_f64()) {
+            let [a,b]=[start,end].map(|t|body.left+(t-self.start_seconds)*body.width/self.seconds_per_width);
+            let left=a.max(body.left);
+            let right=b.min(body.left+body.width);
+            if right>left {
+                faces.push(json!({"rect":[left,body.top,right-left,body.height],"color":[255,50,58],"alpha":0.065,"radius":0.}));
+                faces.push(json!({"rect":[left,body.top,right-left,2.],"color":[255,65,65],"alpha":0.98,"radius":0.}));
+            }
+            let mut previous_end=body.left;
+            for (x,name,label_x) in [(a,"IN",a-34.),(b,"OUT",b+2.)] {
+                if x<body.left || x>body.left+body.width {continue;}
+                faces.push(json!({"rect":[x-1.,body.top,2.,body.height],"color":[255,70,70],"alpha":0.95,"radius":0.}));
+                let label_x=label_x.min(body.left+body.width-32.).max(previous_end);
+                if body.height>=36. && label_x+32.<=body.left+body.width {
+                    faces.push(json!({"rect":[label_x,body.top+20.,32.,16.],"color":[164,18,32],"alpha":0.98,"radius":2.}));
+                    labels.push(json!({"text":name,"rect":[label_x,body.top+20.,32.,16.],"color":[255,255,255],"size":11.,"center":true}));
+                    previous_end=label_x+34.;
+                }
+            }
+            // Keep punch discoverable even after scrolling both ends out of
+            // view. No false in/out lines at the edges of the viewport.
+            if labels.is_empty() && body.width>=74. && body.height>=36. {
+                let (x,text)=if a>body.left+body.width {(body.left+body.width-72.,"PUNCH >")}
+                    else if b<body.left {(body.left+2.,"< PUNCH")}
+                    else {(body.left+2.,"PUNCH")};
+                let badge=[x,body.top+20.,70.,16.];
+                faces.push(json!({"rect":badge,"color":[164,18,32],"alpha":0.98,"radius":2.}));
+                labels.push(json!({"text":text,"rect":badge,"color":[255,255,255],"size":11.,"center":true}));
+            }
+        }
+        let mut next_label=body.left;
+        for (i,t) in self.markers.iter().enumerate(){
+            let x=body.left+(t-self.start_seconds)*body.width/self.seconds_per_width;
+            if x<body.left||x>=body.left+body.width{continue}
+            faces.push(json!({"rect":[x,body.top,1.,body.height],"color":[255,194,71],"alpha":0.62,"radius":0.}));
+            if labels.len()<256 && x>=next_label&&x+40.<body.left+body.width{
+                faces.push(json!({"rect":[x,body.top,38.,18.],"color":[255,194,71],"alpha":0.95,"radius":2.}));
+                labels.push(json!({"text":format!("M{}",i+1),"rect":[x,body.top,38.,18.],"color":[30,23,12],"size":11.,"center":true}));
+                next_label=x+41.;
+            }
+        }
         for index in self.visible_clip_indices(canvas).0 {
             let c=&self.clips[index];if c["kind"]!="audio"{continue;}
             let entry=self.warp_drag.as_ref().filter(|d|c["id"]==d.id).map_or(&c["warp"],|d|&d.entry);
@@ -1770,9 +1963,9 @@ impl Arrangement {
     pub(crate) fn lane_glass_surface(&self,canvas:Rect)->Value{
         if !self.ready||!valid_rect(canvas){return Value::Null;}
         let body=self.clip_body(canvas);let mut faces=Vec::new();
-        for row in 0..self.tracks.len(){
-            let top=(body.top+self.row_top(row)).max(body.top);
-            let bottom=(body.top+self.row_top(row)+self.height(row)).min(body.top+body.height);
+        for (y,height) in self.lane_geometry(&self.display_tracks()).into_iter().skip(self.layout_scroll()){
+            let top=(body.top+y).max(body.top);
+            let bottom=(body.top+y+height).min(body.top+body.height);
             if bottom<=top{continue;}
             faces.push(json!({"rect":[body.left,top,body.width,bottom-top],"color":[230.,247.,255.],"alpha":20./255.,"radius":0.}));
             faces.push(json!({"rect":[body.left,bottom-0.5,body.width,0.5],"color":[255.,255.,255.],"alpha":65./255.,"radius":0.}));
@@ -1782,12 +1975,16 @@ impl Arrangement {
 
     pub(crate) fn range_overlay(&self,canvas:Rect)->Value{
         let mut overlay=self.selection_overlay(canvas);
-        if !valid_rect(canvas)||!self.ready{return overlay;}
+        if self.clips.is_empty()||!valid_rect(canvas)||!self.ready{return overlay;}
         let body=self.clip_body(canvas);let mut fades=Vec::new();
+        let tracks=self.display_tracks();
+        let visible=self.visible_in(canvas,&tracks).0;
+        if visible.is_empty(){return overlay;}
+        let lanes=self.lane_geometry(&tracks);
         let fade_color=super::cardinal_theme::indicator_color(3).unwrap_or([1.,40./255.,48./255.,1.]);
-        for index in self.visible_clip_indices(canvas).0 {
+        for &index in &visible {
             let c=&self.clips[index];if c["read_only"]==true||c["kind"]!="audio"{continue;}
-            let bounds=if c["track"]=="" {self.free_bounds(c,canvas)}else{let Some(row)=self.tracks.iter().position(|t|t["id"]==c["track"])else{continue;};(body.top+self.row_top(row),self.height(row))};
+            let bounds=if c["track"]=="" {self.free_bounds(c,canvas)}else{let Some(row)=self.tracks.iter().position(|t|t["id"]==c["track"])else{continue;};(body.top+lanes[row].0,lanes[row].1)};
             let start=self.displayed_clip_start(c);let duration=c["duration_seconds"].as_f64().unwrap();
             let mut values=[c["fade_in_seconds"].as_f64().unwrap_or(0.),c["fade_out_seconds"].as_f64().unwrap_or(0.)];
             if let Some(d)=self.fade_drag.as_ref().filter(|d|c["id"]==d.id){values=d.values;}
@@ -1803,18 +2000,18 @@ impl Arrangement {
                 let mut times=(0..=32).map(|i|duration*i as f64/32.).collect::<Vec<_>>();
                 times.extend([values[0],duration-values[1]]);times.sort_by(f64::total_cmp);
                 for t in times {let a=if values[0]>0.{(t/values[0]).min(1.)}else{1.};let b=if values[1]>0.{((duration-t)/values[1]).min(1.)}else{1.};
-                    points.push(json!([x(start+t).clamp(-32768.,32768.),top+h*(1.-a*b)]));}
+                    points.push(json!([x(start+t).clamp(-32768.,32768.),top+h*(1.-super::clip_fades::shaped(a,b,c["clip_style"]["curve"].as_u64().unwrap_or(0) as u8,c["clip_style"]["out_curve"].as_u64().map(|v|v as u8))as f64)]));}
             }
             fades.push(json!({"color":[fade_color[0],fade_color[1],fade_color[2]],"line_width":1.,"clip":[left,top,right-left,h],"points":points,"handles":handles.into_iter().filter(|x|*x>=left&&*x<=right).map(|x|json!([x,top])).collect::<Vec<_>>()}));
         }
-        for index in self.visible_clip_indices(canvas).0 {
+        for &index in &visible {
             let original=&self.clips[index];if original["kind"]!="cc"{continue;}
             let c=self.cc_drag.as_ref().filter(|d|d.clip["id"]==original["id"]).map_or(original,|d|&d.clip);
             let Some(row)=self.tracks.iter().position(|t|t["id"]==c["track"])else{continue;};
             let start=self.displayed_clip_start(c);let duration=c["duration_seconds"].as_f64().unwrap();
             let x=|t:f64|body.left+(t-self.start_seconds)/self.seconds_per_width*body.width;
             let left=x(start).max(body.left);let right=x(start+duration).min(body.left+body.width);if right<=left{continue;}
-            let top=body.top+self.row_top(row)+CLIP_MARGIN+10.+c["cc_display_offset"].as_f64().unwrap_or(0.);let h=(self.height(row)-2.*CLIP_MARGIN-10.).max(1.);
+            let top=body.top+lanes[row].0+CLIP_MARGIN+10.+c["cc_display_offset"].as_f64().unwrap_or(0.);let h=(lanes[row].1-2.*CLIP_MARGIN-10.).max(1.);
             let mut values=c["points"].as_array().cloned().unwrap_or_default();values.sort_by(|a,b|a["offset_seconds"].as_f64().unwrap().total_cmp(&b["offset_seconds"].as_f64().unwrap()));
             let handles=values.iter().map(|p|json!([x(start+p["offset_seconds"].as_f64().unwrap()).clamp(-32768.,32768.),top+h*(1.-p["value"].as_f64().unwrap())])).collect::<Vec<_>>();
             let first=values.first().and_then(|p|p["value"].as_f64()).unwrap_or(0.5);
@@ -1830,7 +2027,7 @@ impl Arrangement {
                 fades.push(json!({"varispeed":self.tracks[row]["cc_target_lane"]["kind"]=="varispeed","kind":"cc","color":color,"line_width":if ribbon{1.5}else{c["cc_line_width"].as_f64().unwrap_or(10.5)},"clip":[left,top,right-left,h],"points":band_points,"curves":curves,"handles":if !ribbon||band==0{handles.clone()}else{vec![]}}));
             }
         }
-        for index in self.visible_clip_indices(canvas).0 {
+        for &index in &visible {
             let c=&self.clips[index];if c["kind"]!="cc3d"{continue;}
             let Some(row)=self.tracks.iter().position(|t|t["id"]==c["track"])else{continue;};
             let duration=c["duration_seconds"].as_f64().unwrap_or(4.);
@@ -1838,18 +2035,18 @@ impl Arrangement {
             let start=self.displayed_clip_start(c);
             let x=|t:f64|body.left+(t-self.start_seconds)/self.seconds_per_width*body.width;
             let left=x(start).max(body.left);let right=x(start+duration).min(body.left+body.width);if right<=left{continue;}
-            let top=body.top+self.row_top(row)+CLIP_MARGIN+6.;let h=(self.height(row)-2.*CLIP_MARGIN-6.).max(1.);
+            let top=body.top+lanes[row].0+CLIP_MARGIN+6.;let h=(lanes[row].1-2.*CLIP_MARGIN-6.).max(1.);
             let mesh=cc3d_mesh(&generator,duration,[x(start),top,x(start+duration)-x(start),h]);
             fades.push(json!({"kind":"cc3d","clip":[left,top,right-left,h],"mesh":mesh}));
         }
-        for index in self.visible_clip_indices(canvas).0 {
+        for &index in &visible {
             let c=&self.clips[index];if c["kind"]!="meter"{continue;}
             let Some(row)=self.tracks.iter().position(|t|t["id"]==c["track"])else{continue;};
             let mut start=self.displayed_clip_start(c);let mut duration=c["duration_seconds"].as_f64().unwrap();
             if let Some(d)=self.trim_drag.as_ref().filter(|d|c["id"]==d.id){let a=if d.edge==0{d.fraction}else{0.};let b=if d.edge==1{d.fraction}else{1.};start+=duration*a;duration*=b-a;}
             let x=|t:f64|body.left+(t-self.start_seconds)/self.seconds_per_width*body.width;
             let left=x(start).max(body.left);let right=x(start+duration).min(body.left+body.width);if right<=left{continue;}
-            let top=body.top+self.row_top(row)+CLIP_MARGIN+6.;let h=(self.height(row)-2.*CLIP_MARGIN-6.).max(1.);
+            let top=body.top+lanes[row].0+CLIP_MARGIN+6.;let h=(lanes[row].1-2.*CLIP_MARGIN-6.).max(1.);
             fades.push(super::meter_track::overlay(c,start,duration,[left,top,right-left,h],x(start),body.width/self.seconds_per_width));
         }
         if !fades.is_empty(){if overlay.is_null(){overlay=json!({});}overlay["fades"]=json!(fades);}
@@ -1893,7 +2090,7 @@ impl Arrangement {
         PresentationKey {document:self.presentation_document.clone(),state:json!({
             "canvas":[canvas.left,canvas.top,canvas.width,canvas.height],
             "revision":self.revision,"ready":self.ready,
-            "start_seconds":self.start_seconds,"seconds_per_width":self.seconds_per_width,
+            "start_seconds":self.start_seconds,"timeline_zero_seconds":self.timeline_zero_seconds,"seconds_per_width":self.seconds_per_width,
             "bar_body":[self.clip_body(canvas).left,self.clip_body(canvas).top,self.clip_body(canvas).width,self.clip_body(canvas).height],"timeline_bars":self.bar_presentation(canvas),
             "input_monitoring_visible":self.input_monitoring_visible,"lane_recording":self.lane_recording,"lane_time":if self.lane_recording{self.lane_time.rem_euclid(1.)<0.5}else{false},"lane_record_tracks":self.lane_record_tracks,"lane_controls":self.lane_controls,"lane_fader":self.lane_fader.as_ref().map(|d|(&d.0,d.1,self.previous.pointer)),"lane_layout":self.lane_layout,"free_tops":self.free_tops,"lane_heights":self.heights,"scroll_tracks":self.scroll_tracks,"selected_track":self.selected_track,
             "selected_clip":self.selected_clip,"selected_clips":self.selected_clips,"marquee":self.marquee.as_ref().map(|m|(m.origin,m.end)),"warp_preview":self.warp_drag.as_ref().map(|d|(&d.id,&d.entry)),"cc3d_editor":self.cc3d_editor,"notice":self.notice,"trim_preview":self.trim_drag.as_ref().map(|d|(&d.id,d.edge,d.fraction)),
@@ -1955,7 +2152,7 @@ impl Arrangement {
             }
         }}
         json!({"canvas":{"left":canvas.left,"top":canvas.top,"width":canvas.width,"height":canvas.height},
-            "revision":self.revision,"start_seconds":self.start_seconds,"seconds_per_width":self.seconds_per_width,
+            "revision":self.revision,"start_seconds":self.start_seconds,"timeline_zero_seconds":self.timeline_zero_seconds,"seconds_per_width":self.seconds_per_width,
             "bar_body":[self.clip_body(canvas).left,self.clip_body(canvas).top,self.clip_body(canvas).width,self.clip_body(canvas).height],"timeline_bars":self.bar_presentation(canvas),
             "input_monitoring_visible":self.input_monitoring_visible,"lane_recording":self.lane_recording,"lane_time":if self.lane_recording{self.lane_time.rem_euclid(1.)<0.5}else{false},"lane_record_tracks":self.lane_record_tracks,"lane_controls":self.lane_controls,"lane_fader":self.lane_fader.as_ref().map(|d|(&d.0,d.1,self.previous.pointer)),"lane_layout":self.lane_layout,"free_tops":self.free_tops,"lane_heights":self.heights,"scroll_tracks":self.layout_scroll(),"selected_track":self.selected_track,"selected_clip":self.selected_clip,"selected_clips":self.selected_clips,"marquee":self.marquee.as_ref().map(|m|(m.origin,m.end)),
             "tracks":tracks,"clips":clips,"playhead_seconds":playhead_seconds.filter(|t| t.is_finite() && *t >= 0.),
@@ -2132,7 +2329,7 @@ pub(crate) fn create_track(snapshot: &Value, kind: &str) -> Result<Action, Strin
         "cc3d" => "3D CC",
         "varispeed" => "Varispeed",
         "meter" => "Meter",
-        _ => return Err("Choose an audio, MIDI, CC or 3D CC track.".into()),
+        _ => return Err("Choose an audio, MIDI or CC track.".into()),
     };
     if tracks.len() >= 64 {
         return Err("The document already has 64 tracks.".into());
@@ -2158,8 +2355,8 @@ pub(crate) fn create_clip(snapshot: &Value, track: &str, start: f64) -> Result<A
         .iter()
         .find(|t| t["id"] == track)
         .ok_or("Select a track first.")?;
-    if clips.len() >= 512 {
-        return Err("The document already has 512 clips.".into());
+    if clips.len() >= super::limits::CLIPS {
+        return Err("The project clip limit has been reached.".into());
     }
     let mut request = json!({"document_revision":revision,"id":next_identity(&clips,"arrangement-clip"),
         "track":track,"kind":selected["kind"],"start_seconds":start});
@@ -2190,7 +2387,7 @@ pub(crate) fn create_clip(snapshot: &Value, track: &str, start: f64) -> Result<A
             );
         }
     };
-    if !start.is_finite() || start < 0. || start + duration > MAX_SECONDS {
+    if !start.is_finite() || start < -MAX_SECONDS || start + duration > MAX_SECONDS {
         return Err("The new clip must fit within the document's 24-hour duration.".into());
     }
     Ok(Action::Document {
@@ -2209,7 +2406,7 @@ pub(crate) fn create_midi_clip(
             .iter()
             .any(|t| t["id"] == track && t["kind"] == "midi")
     }) {
-        return Err("Select a MIDI track first.".into());
+        return Err("Select a MIDI lane first.".into());
     }
     create_clip(snapshot, track, start)
 }
@@ -2245,6 +2442,93 @@ mod tests {
         let mut state = Arrangement::default();
         state.sync(&snapshot()).unwrap();
         state
+    }
+    #[test]
+    fn before_zero_overview_range_drag_and_seek_share_one_ruler() {
+        let mut a = ready();
+        let r = rect();
+        let y = r.top + 10.;
+        // The overview starts completely filled. Drag it left by 4 s.
+        a.update(&input(538., y, true), r);
+        a.update(&input(338., y, true), r);
+        a.update(&input(338., y, false), r);
+        assert_eq!(a.start_seconds, -4.);
+        assert_eq!(a.seconds_per_width, 16.);
+        assert_eq!(a.bar_presentation(r)["overview_window"][2],640.);
+        let labels = a.overview_surface(r)["labels"].clone();
+        assert!(labels.as_array().unwrap().iter().any(|l|l["text"]=="-2s"));
+        assert_eq!(a.drum_pattern_drop(r,[238.,76.]).unwrap().1,-2.);
+        assert_eq!(a.audio_drop(r,[238.,r.top+r.height-2.]).unwrap().1,-2.);
+        a.update(&input(238.,76.,true),r);
+        a.update(&input(338.,76.,false),r);
+        let Action::Document{request,..}=a.range_action().unwrap() else {panic!()};
+        assert_eq!(request["start_seconds"],-2.);
+        assert_eq!(request["end_seconds"],0.);
+        let menu=a.time_choices(-2.,None);
+        assert!(menu.iter().any(|v|v["audio_punch"]==json!([-2.,0.])));
+        let actions=a.update(&Input{loop_range_pressed:true,..input(338.,76.,false)},r);
+        let [Action::Rebase{request,..}]=actions.as_slice() else {panic!("missing signed loop")};
+        assert_eq!(request.range.start-request.shift,-2.);
+        assert_eq!(request.range.end-request.shift,0.);
+        assert!(request.range.enabled);
+        let Action::Rebase{request,..}=a.seek_at(238.,r) else {panic!()};
+        let mut next = snapshot();
+        next["revision"]=json!(8);
+        next["timeline_zero_seconds"]=json!(request.shift);
+        next["clips"][0]["start_seconds"]=json!(2.+request.shift);
+        a.accept_rebase(&next,request).unwrap();
+        assert_eq!(a.overview_surface(r)["labels"],labels);
+        assert_eq!(a.playhead.unwrap()-a.timeline_zero(),-2.);
+        assert_eq!(a.audio_punch_range(),Some([request.shift-2.,request.shift]));
+        assert!(matches!(a.seek_at(238.,r),Action::Seek(t) if t==request.shift-2.));
+    }
+    #[test]
+    fn before_zero_horizontal_scroll_and_clip_release_keep_signed_time() {
+        let mut a=ready();
+        let r=rect();
+        a.update(&Input{wheel:[-5.,0.],..input(538.,r.top+42.,false)},r);
+        assert_eq!(a.start_seconds,-4.);
+        a.update(&input(448.,76.,true),r);
+        a.update(&input(248.,76.,true),r);
+        let actions=a.update(&input(248.,76.,false),r);
+        assert!(matches!(actions.as_slice(),[Action::Document{hook:"WorkstationDataSystem.MoveClip",request}] if request["start_seconds"]==-2.));
+        let mut next=snapshot();
+        next["revision"]=json!(8);
+        next["timeline_zero_seconds"]=json!(4.);
+        next["clips"][0]["start_seconds"]=json!(2.);
+        a.sync(&next).unwrap();
+        assert!(a.notice.is_none());
+        assert_eq!(a.bar_presentation(r)["view_start_seconds"],-4.);
+    }
+    #[test]
+    fn punch_flags_follow_visible_boundaries_and_disappear_when_disarmed() {
+        let mut a = ready();
+        let punch = json!([0.,6.]);
+        let layer = a.warp_surface(rect(),&punch);
+        assert!(crate::workstation::plugin_surface::valid(&json!({"groups":[layer]})));
+        assert_eq!(layer["labels"][0]["text"],"IN");
+        assert_eq!(layer["labels"][1]["text"],"OUT");
+        a.start_seconds=4.;
+        let layer = a.warp_surface(rect(),&punch);
+        assert_eq!(layer["labels"][0]["text"],"OUT");
+        assert_eq!(layer["labels"].as_array().unwrap().len(),1);
+        a.start_seconds=8.;
+        let layer=a.warp_surface(rect(),&punch);
+        assert_eq!(layer["labels"][0]["text"],"< PUNCH");
+        assert_eq!(layer["browser_faces"].as_array().unwrap().len(),1);
+        assert!(a.warp_surface(rect(),&Value::Null).is_null());
+    }
+    #[test]
+    fn punch_menu_uses_ordered_range_and_allows_disarming_without_selection() {
+        let mut a=ready();
+        let choices=|a:&Arrangement,armed|a.time_choices(1.,armed).into_iter()
+            .filter_map(|row|row.get("audio_punch").cloned()).collect::<Vec<_>>();
+        assert!(choices(&a,None).is_empty());
+        assert_eq!(choices(&a,Some([1.,3.])),[Value::Null]);
+        a.range=Some(TimeRange{anchor:4.,end:2.,first:0,last:0,dragging:false});
+        assert_eq!(choices(&a,None),[json!([2.,4.])]);
+        assert_eq!(choices(&a,Some([1.,3.])),[Value::Null,json!([2.,4.])]);
+        assert_eq!(choices(&a,Some([2.,4.])),[Value::Null]);
     }
     #[test]
     fn desktop_insert_badges_label_only_active_visible_lanes() {
@@ -2573,9 +2857,70 @@ mod tests {
     }
 
     #[test]
+    fn shift_overview_overlay_matches_lane_hit_testing(){
+        let mut a=ready();
+        for scale in [1.,0.6,0.8]{
+            a.set_overview_scale(scale);
+            a.vertical_offset=8.;
+            for layout in 0..3{
+                a.lane_layout=layout;
+                let tracks=a.display_tracks();
+                for (row,(top,height)) in a.lane_geometry(&tracks).into_iter().enumerate(){
+                    assert_eq!(top,a.row_top(row));
+                    assert_eq!(height,a.height(row));
+                }
+            }
+        }
+    }
+    #[test]
+    fn shift_overview_scales_time_lane_and_hit_test_together() {
+        let mut a=ready();let r=rect();let b=a.clip_body(r);
+        let old=a.seconds_per_width;let height=a.height(0);
+        let time=a.time_at(b.left+b.width*0.5,r);
+        for scale in [0.83,0.61,0.61,0.73,1.] {
+            a.set_overview_scale(scale);
+            assert!((a.height(0)-height*scale).abs()<1e-6);
+            assert!((a.time_at(b.left+b.width*0.5*scale,r)-time).abs()<1e-6);
+        }
+        assert!((old-a.seconds_per_width).abs()<1e-9);
+    }
+    #[test]
+    fn short_clip_overview_keeps_its_scale_after_release_and_a_second_drag() {
+        // The only clip covers 2..6s inside a 16s view. Previously the overview
+        // shrank to the visible interval as soon as the pointer was released.
+        let mut state = ready();
+        let canvas = rect();
+        let y = canvas.top + 12.;
+        let x = canvas.left + canvas.width / 2.;
+        let initial = state.bar_presentation(canvas);
+        assert_eq!(initial["overview_end_seconds"], 16.);
+        let drag = 120. * 2_f64.ln();
+        for (px, py, held) in [(x, y, true), (x, y + drag, true)] {
+            assert!(state.update(&input(px, py, held), canvas).is_empty());
+        }
+        let held = state.bar_presentation(canvas);
+        assert!((state.seconds_per_width - 8.).abs() < 1e-9);
+        assert!((state.start_seconds - 4.).abs() < 1e-9);
+        let miniature = state.overview_surface(canvas)["browser_faces"][1]["rect"].clone();
+        for _ in 0..3 {
+            assert!(state.update(&input(x, y + drag, false), canvas).is_empty());
+            let released = state.bar_presentation(canvas);
+            assert_eq!(released["overview_window"], held["overview_window"]);
+            assert_eq!(state.overview_surface(canvas)["browser_faces"][1]["rect"], miniature);
+        }
+        let right = x + canvas.width / 8.;
+        for (px, held) in [(x, true), (right, true), (right, false)] {
+            assert!(state.update(&input(px, y, held), canvas).is_empty());
+        }
+        assert!((state.start_seconds - 6.).abs() < 1e-9);
+        assert!((state.seconds_per_width - 8.).abs() < 1e-9);
+        assert_eq!(state.bar_presentation(canvas)["overview_end_seconds"], 16.);
+    }
+    #[test]
     fn zoom_bar_grab_does_not_seek_and_wheel_preserves_pointer_time() {
         let mut state = ready();
-        let y=rect().top+super::super::timeline_bars::ZOOM_HEIGHT*0.5;
+        let zoom=&state.bar_presentation(rect())["zoom"];
+        let y=zoom[1].as_f64().unwrap()+zoom[3].as_f64().unwrap()*0.5;
         let actions = state.update(&input(538., y, true), rect());
         assert!(actions.is_empty());
         assert_eq!(state.start_seconds,0.);assert_eq!(state.seconds_per_width,16.);
@@ -2656,6 +3001,7 @@ mod tests {
     #[test]
     fn vertical_handle_drag_reorders_mixed_tracks_with_clips_attached_and_revision_guard() {
         let mut state = ready();
+        state.lane_layout=0; // Packed rows. Free layout moves handles without reordering.
         state.update(&input(rect().left + crate::workstation::track_handles::LEFT_INSET + 6.5, 64., true), rect());
         assert!(state.is_interacting());
         assert!(state.update(&input(rect().left + crate::workstation::track_handles::LEFT_INSET + 6.5, 140., true), rect()).is_empty());
@@ -2709,6 +3055,7 @@ mod tests {
                 "id":format!("extra-{index}"),"name":format!("Extra {index}"),"kind":"cc","target":null}));
         }
         let mut state = Arrangement::default();
+        state.lane_layout=0; // Packed rows. Free layout moves handles without reordering.
         state.sync(&document).unwrap();
         state.select_track("extra-5");
         let short = Rect {
@@ -2770,6 +3117,22 @@ mod tests {
     }
 
     #[test]
+    fn reveal_free_lane_uses_its_position_without_moving_other_lanes() {
+        let mut state = ready();
+        state.lane_layout = 2;
+        state.free_tops.insert("cc".into(), 1200.);
+        state.select_track("cc");
+        state.reveal_selected(rect());
+        let body = state.clip_body(rect());
+        assert_eq!(state.row_top(1) + state.height(1), body.height);
+        assert_eq!(state.row_at([body.left+90.,body.top+body.height-8.],rect()),Some(1));
+        state.select_track("midi");
+        state.reveal_selected(rect());
+        assert_eq!(state.vertical_origin(), 0.);
+        assert_eq!(state.row_top(1), 1200.);
+    }
+
+    #[test]
     fn unusually_tall_viewports_keep_picking_and_reveal_within_scene_capacity() {
         let mut document = snapshot();
         for index in 0..62 {
@@ -2777,6 +3140,7 @@ mod tests {
                 "id":format!("extra-{index}"),"name":format!("Extra {index}"),"kind":"cc","target":null}));
         }
         let mut state = Arrangement::default();
+        state.lane_layout=0; // Packed rows. Free layout moves handles without reordering.
         state.sync(&document).unwrap();
         let tall = Rect {
             height: 5000.,
@@ -2885,13 +3249,14 @@ mod tests {
 
     #[test]
     fn browser_drop_slot_is_body_only_and_scroll_aware(){
-        let mut s=ready();let r=rect();let b=clip_body(r);let x=b.left+10.;
+        let mut s=ready();s.lane_layout=0;let r=rect();let b=clip_body(r);let x=b.left+10.;
         assert_eq!(s.browser_drop_slot(r,[x,b.top]),Some(0));
         assert_eq!(s.browser_drop_slot(r,[x,b.top+1.]),Some(0));
         assert_eq!(s.browser_drop_slot(r,[x,b.top+CLIP_MARGIN-0.1]),Some(0));
         assert_eq!(s.browser_drop_slot(r,[x,b.top+CLIP_MARGIN]),Some(1));
         assert_eq!(s.browser_drop_slot(r,[x,b.top+LANE_HEIGHT]),Some(2));
-        for p in [[r.left+5.,b.top+10.],[x,r.top+5.],[b.left+b.width+1.,b.top+10.],[x,b.top+b.height],[f64::NAN,b.top]]{assert_eq!(s.browser_drop_slot(r,p),None);}
+        assert_eq!(s.browser_drop_slot(r,[r.left+5.,b.top+10.]),Some(1)); // Full-width canvas.
+        for p in [[r.left-1.,b.top+10.],[x,r.top+5.],[b.left+b.width+1.,b.top+10.],[x,b.top+b.height],[f64::NAN,b.top]]{assert_eq!(s.browser_drop_slot(r,p),None);}
         s.scroll_tracks=1;assert_eq!(s.browser_drop_slot(r,[x,b.top]),Some(1));
         s.tracks.clear();s.scroll_tracks=0;assert_eq!(s.browser_drop_slot(r,[x,b.top+10.]),Some(0));
         let a=create_track_at(&snapshot(),"cc",1).unwrap();assert_eq!(document(&a).1["insert_index"],1);assert!(create_track_at(&snapshot(),"cc",99).is_err());
@@ -2924,7 +3289,7 @@ mod tests {
  fn rect()->Rect{Rect{left:128.,top:-(RULER_HEIGHT-32.),width:800.,height:288.+(RULER_HEIGHT-32.)}}
  fn input(x:f64,y:f64,left:bool)->Input{Input{pointer:Some([x,y]),left,..Default::default()}}
  fn ready()->Arrangement{let mut s=Arrangement::default();s.sync(&json!({"revision":1,"tracks":[{"id":"m","name":"M","kind":"midi","gain":1.,"mute":false,"solo":false},{"id":"c","name":"C","kind":"cc"}],"clips":[]})).unwrap();s}
- #[test]fn range_reverse_drag_normalizes_and_does_not_edit_document(){let mut s=ready();s.set_playhead(Some(0.));let a=s.update(&input(728.,128.,true),rect());assert!(matches!(a.first(),Some(Action::Seek(12.))));assert!(s.update(&input(228.,64.,true),rect()).is_empty());assert!(s.update(&input(228.,64.,false),rect()).is_empty());let Action::Document{request,..}=s.range_action().unwrap()else{panic!()};assert_eq!(request["start_seconds"],12.);assert_eq!(request["end_seconds"],2.);assert_eq!(request["first_track"],"c");assert_eq!(request["last_track"],"m");assert_eq!(s.status()["range"]["start_seconds"],2.);}
+ #[test]fn range_reverse_drag_normalizes_and_does_not_edit_document(){let mut s=ready();s.set_playhead(Some(0.));let a=s.update(&input(728.,128.,true),rect());assert!(a.is_empty());assert!(s.update(&input(228.,64.,true),rect()).is_empty());assert!(s.update(&input(228.,64.,false),rect()).is_empty());let Action::Document{request,..}=s.range_action().unwrap()else{panic!()};assert_eq!(request["start_seconds"],12.);assert_eq!(request["end_seconds"],2.);assert_eq!(request["first_track"],"c");assert_eq!(request["last_track"],"m");assert_eq!(s.status()["range"]["start_seconds"],2.);}
  #[test]fn range_command_anchor_and_grid_are_original_free_time_rules(){assert_eq!(range_grid(16.),2.);assert_eq!(range_grid(1.),0.1);let mut s=ready();s.set_playhead(Some(3.25));let mut i=input(300.,64.,true);i.command=true;assert!(s.update(&i,rect()).is_empty());i.left=false;s.update(&i,rect());let r=s.range.unwrap();assert_eq!(r.anchor,3.25);assert!((r.end-3.44).abs()<1e-12);}
  #[test]fn range_cancellation_release_and_outside_bounds_are_safe(){for cancel in 0..3{let mut s=ready();s.update(&input(228.,64.,true),rect());s.update(&input(328.,128.,true),rect());match cancel{0=>{let mut i=input(328.,128.,true);i.escape=true;s.update(&i,rect());},1=>{s.update(&Input{left:true,..Default::default()},rect());},_=>{let mut r=rect();r.width-=10.;s.update(&input(328.,128.,true),r);}}assert!(s.range_action().is_err());s.update(&input(328.,128.,false),rect());assert!(s.range_action().is_err());}
  let mut s=ready();s.update(&input(228.,64.,true),rect());s.update(&input(5000.,-100.,false),rect());assert_eq!(s.status()["range"]["end_seconds"],16.);assert!(!s.is_interacting());s.update(&Input::default(),rect());assert!(s.range_action().is_ok());}
@@ -2988,7 +3353,7 @@ mod tests {
  use super::*;
  fn ready(kind:&str)->Arrangement{let mut a=Arrangement::default();a.sync(&json!({"revision":1,"tracks":[{"id":"t","kind":kind,"name":"Track","gain":1.,"mute":false,"solo":false}],"clips":[{"id":"c","track":"t","kind":kind,"start_seconds":0.,"duration_seconds":8.,"source":"s"}]})).unwrap();a}
  #[test]fn original_track_handle_opens_track_menu_not_selected_clip_editor(){let rect=Rect{left:0.,top:0.,width:900.,height:300.};let mut a=ready("audio");a.select_clip("c");let input=Input{pointer:Some([crate::workstation::track_handles::LEFT_INSET+6.5,RULER_HEIGHT+32.]),right:true,..Default::default()};assert!(matches!(a.update(&input,rect).as_slice(),[Action::TrackMenu(id)]if id=="t"));assert!(a.update(&input,rect).is_empty());}
- #[test]fn audio_clip_right_press_selects_clip_and_requests_its_menu_once(){let mut a=ready("audio");let rect=Rect{left:0.,top:0.,width:900.,height:300.};let input=Input{pointer:Some([200.,RULER_HEIGHT+32.]),right:true,..Default::default()};assert!(matches!(a.update(&input,rect).as_slice(),[Action::ClipMenu(id)]if id=="c"));assert!(a.update(&input,rect).is_empty());let mut midi=ready("midi");assert!(midi.update(&input,rect).is_empty());}
+ #[test]fn option_right_press_requests_the_clip_menu_once(){let mut a=ready("audio");let rect=Rect{left:0.,top:0.,width:900.,height:300.};let input=Input{pointer:Some([200.,RULER_HEIGHT+32.]),right:true,alt:true,..Default::default()};assert!(matches!(a.update(&input,rect).as_slice(),[Action::ClipMenu(id)]if id=="c"));assert!(a.update(&input,rect).is_empty());let mut midi=ready("midi");assert!(matches!(midi.update(&input,rect).as_slice(),[Action::ClipMenu(id)]if id=="c"));}
 }
 
 #[cfg(test)]mod fade_tests{
@@ -3074,7 +3439,7 @@ mod tests {
  use super::*;
  fn setup()->(Arrangement,Rect){let mut a=Arrangement::default();a.sync(&json!({"revision":1,"tracks":[{"id":"a","name":"Audio","kind":"audio","gain":1.,"mute":false,"solo":false}],"clips":[{"id":"c","track":"a","kind":"audio","start_seconds":2.,"duration_seconds":8.}]})).unwrap();(a,Rect{left:0.,top:0.,width:882.,height:400.})}
  fn input(x:f64,y:f64,left:bool)->Input{Input{pointer:Some([x,y]),left,command:true,..Default::default()}}
- #[test]fn middle_selects_and_seeks_without_moving_audio(){let(mut a,r)=setup();let b=clip_body(r);let x=b.left+b.width*4./16.;let y=b.top+a.height(0)/2.;assert!(matches!(a.update(&input(x,y,true),r).as_slice(),[Action::Seek(t)]if *t==4.));assert_eq!(a.selected_clip(),Some("c"));assert!(a.drag.is_none());a.update(&input(x+50.,y,true),r);assert!(a.update(&input(x+50.,y,false),r).is_empty());assert_eq!(a.clips[0]["start_seconds"],2.);let actions=a.update(&Input{pointer:Some([x,y]),split_clip_pressed:true,..Default::default()},r);assert!(matches!(&actions[0],Action::Document{hook,request}if *hook=="WorkstationDataSystem.SplitClip"&&request["time_seconds"]==4.));}
+ #[test]fn middle_selects_and_right_click_seeks_without_moving_audio(){let(mut a,r)=setup();let b=clip_body(r);let x=b.left+b.width*4./16.;let y=b.top+a.height(0)/2.;assert!(a.update(&input(x,y,true),r).is_empty());assert_eq!(a.selected_clip(),Some("c"));assert!(a.drag.is_none());a.update(&input(x+50.,y,true),r);assert!(a.update(&input(x+50.,y,false),r).is_empty());assert_eq!(a.clips[0]["start_seconds"],2.);assert!(matches!(a.update(&Input{right:true,..input(x,y,false)},r).as_slice(),[Action::Seek(t)]if *t==4.));a.set_playhead(Some(4.));let actions=a.update(&Input{pointer:Some([x,y]),split_clip_pressed:true,..Default::default()},r);assert!(matches!(&actions[0],Action::Document{hook,request}if *hook=="WorkstationDataSystem.SplitClip"&&request["time_seconds"]==4.));}
  #[test]fn both_audio_lips_move_once_on_release(){for bottom in [false,true]{let(mut a,r)=setup();let b=clip_body(r);let x=b.left+b.width*4./16.;let y=b.top+if bottom{a.height(0)-CLIP_MARGIN-2.}else{CLIP_MARGIN+2.};a.update(&input(x,y,true),r);assert!(a.drag.is_some());assert!(a.update(&input(x+50.,y,true),r).is_empty());let actions=a.update(&input(x+50.,y,false),r);assert!(matches!(&actions[0],Action::Document{hook,..}if *hook=="WorkstationDataSystem.MoveClip"));assert!(a.update(&input(x+50.,y,false),r).is_empty());}}
 }
 #[cfg(test)]mod lane_control_tests{
@@ -3142,9 +3507,9 @@ mod tests {
   a.update_at(&input(p,true),r,1.15);
   assert!(a.update_at(&input(p,false),r,1.2).iter().any(|x|matches!(x,Action::OpenWaveform(id) if id=="free")));
  }
- #[test] fn empty_free_canvas_click_seeks_transport(){
+ #[test] fn empty_free_canvas_right_click_seeks_transport(){
   let mut a=setup();let r=rect();let b=a.clip_body(r);let p=[b.left+b.width*0.5,b.top+400.];
-  assert!(a.update(&input(p,true),r).iter().any(|x|matches!(x,Action::Seek(t) if (*t-8.).abs()<1e-9)));
+  assert!(a.update(&Input{right:true,..input(p,false)},r).iter().any(|x|matches!(x,Action::Seek(t) if (*t-8.).abs()<1e-9)));
  }
  #[test] fn vertical_bar_anchors_zoom_and_pans_free_positions_without_editing_document(){
   let mut a=setup();let r=rect();let rail=Rect{left:65.,top:80.,width:26.,height:420.};a.set_vertical_rail(rail);
@@ -3410,7 +3775,7 @@ mod cc3d_editor_tests {
         let preview=a.range_overlay(r);assert!(preview["fades"].as_array().unwrap().iter().any(|f|f["kind"]=="meter"&&f["reading"]=="120.000 BPM · 4/4"));
         let actions=a.update(&pointer(end,false),r);assert!(matches!(&actions[0],Action::Document{hook:"WorkstationDataSystem.TrimClip",request}if request["end_fraction"]==2.));
         let mut a=Arrangement::default();a.sync(&snapshot()).unwrap();let p=[b.left+2./16.*b.width,y];
-        let actions=a.update(&Input{pointer:Some(p),right:true,..Default::default()},r);assert!(matches!(actions.as_slice(),[Action::MeterClipMenu(id)] if id=="r"));
+        let actions=a.update(&Input{pointer:Some(p),right:true,alt:true,..Default::default()},r);assert!(matches!(actions.as_slice(),[Action::MeterClipMenu(id)] if id=="r"));
         let mut a=Arrangement::default();let mut empty=snapshot();empty["clips"]=json!([]);a.sync(&empty).unwrap();
         let click=|left|Input{pointer:Some([200.,b.top+30.]),left,..Default::default()};
         a.update_at(&click(true),r,0.);a.update_at(&click(false),r,0.05);a.update_at(&click(true),r,0.1);

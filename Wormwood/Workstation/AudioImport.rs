@@ -21,7 +21,8 @@ pub(crate) struct Importer {
     pub picker: super::file_picker::Picker,
     selection: Option<(Vec<PathBuf>, bool)>,
     kind: Kind,
-    worker: Option<mpsc::Receiver<(Kind, String)>>,
+    worker: Option<mpsc::Receiver<(Kind, String, Vec<serde_json::Value>)>>,
+    pub midi_lanes: Vec<serde_json::Value>,
     cancel: Arc<AtomicBool>,
     pub notice: Option<String>,
 }
@@ -50,7 +51,8 @@ impl Importer {
     pub fn poll(&mut self, root: &Path) -> Result<Option<Kind>, String> {
         if let Some(worker) = &self.worker {
             match worker.try_recv() {
-                Ok((kind, notice)) => {
+                Ok((kind, notice, midi)) => {
+                    self.midi_lanes = midi;
                     self.notice = Some(notice);
                     self.worker = None;
                     return Ok(Some(kind));
@@ -91,9 +93,27 @@ impl Importer {
                     let mut audio = 0;
                     let mut plugins = 0;
                     let mut errors = Vec::new();
+                    let mut midi=Vec::new();
+                    let mut notes=0;
                     for path in paths {
                         if cancel.load(Ordering::Relaxed) {
                             break;
+                        }
+                        if !folders && kind!=Kind::Plugins && path.extension().is_some_and(|x|
+                            x.eq_ignore_ascii_case("mid") || x.eq_ignore_ascii_case("midi")) {
+                            match super::midi_file::load(&path) {
+                                Ok(lanes) => {
+                                    notes+=lanes.iter().filter_map(|l|l["notes"].as_array()).map(Vec::len).sum::<usize>();
+                                    if notes>super::limits::DOCUMENT_NOTES || midi.len()+lanes.len()>64 {
+                                        midi.clear();
+                                        errors.push("MIDI selection exceeds the session limit".into());
+                                        break;
+                                    }
+                                    midi.extend(lanes);
+                                },
+                                Err(error)=>errors.push(format!("{}: {error}",path.display())),
+                            }
+                            continue;
                         }
                         match if folders {
                             import_folder(&path, &destination, &cancel)
@@ -122,11 +142,12 @@ impl Importer {
                     } else {
                         format!("Imported {imported} audio file(s) into User Samples")
                     };
+                    if !midi.is_empty() && imported==0 {notice.clear();}
                     if !errors.is_empty() {
                         notice = format!("Import failed: {}. {notice}", errors.join("; "));
                     }
-                    let completed = completed_kind(kind, audio, plugins);
-                    let _ = tx.send((completed, notice));
+                    let completed = completed_kind(kind, audio+usize::from(!midi.is_empty()), plugins);
+                    let _ = tx.send((completed, notice, midi));
                 });
         }
         let _ = root;
@@ -135,6 +156,7 @@ impl Importer {
     pub fn close(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
         self.picker.close();
+        self.midi_lanes.clear();
         self.selection = None;
         self.worker = None;
     }
@@ -344,7 +366,7 @@ mod tests {
             let mut importer=Importer::default();
             importer.kind=Kind::Mixed;
             importer.worker=Some(receive);
-            send.send((completed_kind(Kind::Mixed,audio,plugins),"Finished".into())).unwrap();
+            send.send((completed_kind(Kind::Mixed,audio,plugins),"Finished".into(),vec![])).unwrap();
             assert_eq!(importer.poll(Path::new("unused")).unwrap(),Some(expected));
             assert_eq!(importer.notice.as_deref(),Some("Finished"));
             assert!(importer.worker.is_none());
@@ -381,7 +403,7 @@ mod tests {
         let copied=import_file(&source,&library,&AtomicBool::new(false)).unwrap();
         assert_eq!(std::fs::read(&copied).unwrap(),bytes);
         let decoded=super::super::drum_sample::read_timeline(&copied).unwrap();
-        assert_eq!(&*decoded.samples,&[0.25,-0.25,0.,0.]);
+        assert_eq!(&decoded.samples[..],&[0.25,-0.25,0.,0.]);
         // scan directly to avoid the application's configured user-root override.
         let entries=super::super::audio_library::scan(&root).unwrap();
         assert!(entries.iter().any(|entry|entry["path"]==copied.to_string_lossy().as_ref()));

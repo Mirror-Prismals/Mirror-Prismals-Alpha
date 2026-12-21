@@ -157,7 +157,7 @@ pub(crate) fn dispatch(host:&mut Host,hook:&str,input:&Value)->Result<Value,Stri
                 else if was_focused&&edges[2]{if let Some(uv)=hit{phone.apply(Command::Tap(uv))?;}}
             }
             let focus_changed=was_focused!=phone.focused();
-            if focus_changed&&!blocked&&!cfg!(target_os="ios"){
+            if focus_changed&&!blocked&&!crate::platform_profile::CURRENT.touch(){
                 host.invoke("GraphicsConnectionSystem.InputMode",json!({"entity":input["entity"],"pointer":phone.focused()}))?;
             }
             // UIKit deduplicates this state. Publish on the first input frame

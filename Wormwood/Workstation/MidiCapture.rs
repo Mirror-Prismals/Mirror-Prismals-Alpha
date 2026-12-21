@@ -30,6 +30,7 @@ struct Session {
     range: Option<[u64; 2]>,
     held: BTreeMap<u8, (u64, f64, f64)>,
     notes: Vec<Captured>,
+    modulation: Vec<(u64,u8)>,
     enabled: bool,
 }
 #[derive(Clone, Default)]
@@ -40,12 +41,36 @@ struct Takes {
 #[derive(Clone, Default)]
 pub(super) struct State {
     voices: Vec<Voice>,
+    // Pedal down creates an entry. Released keys stay sounding until pedal up
+    // or a fresh attack on that pitch. The recorded length is the sounding gate.
+    sustained: BTreeMap<String, BTreeSet<u8>>,
+    modulation: BTreeMap<String, Vec<(u64,u8)>>,
     sessions: BTreeMap<String, Session>,
     takes: BTreeMap<String, Takes>,
     recording: bool,
     block: Option<(u64, usize, u32)>,
 }
 fn release_frames(rate: u32) -> u64 { (f64::from(rate) * 0.12).ceil() as u64 }
+
+/// Shared validation keeps GUI, external adapters and capture on one wire format.
+pub(crate) fn controller(event:&Value) -> Result<Option<(u8,u8)>, String> {
+    let Some(cc) = event.get("controller") else { return Ok(None); };
+    if event["source"].as_str().is_some_and(|s| s!="keyboard") {
+        return Err("Preview notes do not send MIDI controllers".into());
+    }
+    let cc = cc.as_u64().filter(|n|matches!(*n, 1 | 64)).ok_or("Expected CC1 (modulation) or CC64 (sustain)")?;
+    let value = event["value"].as_u64().filter(|v|*v<=127).ok_or("MIDI controller value must be 0..127")?;
+    Ok(Some((cc as u8,value as u8)))
+}
+
+fn clip_modulation(points:&[(u64,u8)], start:u64, end:u64, rate:u32) -> Vec<(f64,u8)> {
+    let first=points.partition_point(|p|p.0<start);
+    let mut out=Vec::new();
+    if first>0 && points[first-1].1!=0 { out.push((0.,points[first-1].1)); }
+    out.extend(points[first..].iter().take_while(|p|p.0<end)
+        .map(|&(frame,v)|((frame-start) as f64/rate as f64*2.,v)));
+    out
+}
 
 impl Voice {
     pub(super) fn sounds_in(&self, start: u64, end: u64, rate: u32) -> bool {
@@ -56,6 +81,9 @@ impl Voice {
 }
 
 impl State {
+    pub(super) fn wheel(&self, track:&str) -> &[(u64,u8)] {
+        self.modulation.get(track).map_or(&[],Vec::as_slice)
+    }
     pub fn enabled(&self) -> Vec<String> {
         self.sessions
             .iter()
@@ -63,6 +91,7 @@ impl State {
             .map(|(id, _)| id.clone())
             .collect()
     }
+    pub fn owns(&self,id:&str) -> bool {self.sessions.contains_key(id)}
     pub fn pending(&self) -> bool {
         !self.sessions.is_empty()
     }
@@ -79,6 +108,8 @@ impl State {
         self.sessions.remove(id);
         self.takes.remove(id);
         self.voices.retain(|v| v.track != id);
+        self.sustained.remove(id);
+        self.modulation.remove(id);
     }
     /// Only an explicitly matching capture block may supply live notes to a render.
     /// Offline rendering/export never sees the user's held keyboard state.
@@ -140,6 +171,8 @@ impl State {
                         range,
                         held: BTreeMap::new(),
                         notes: vec![],
+                        modulation: self.wheel(&track.id).last().filter(|p|p.1!=0)
+                            .map(|p|vec![(timeline,p.1)]).unwrap_or_default(),
                         enabled: true,
                     },
                 );
@@ -155,17 +188,52 @@ impl State {
         #[cfg(target_os = "wasi")]
         let history = history + super::BROWSER_DEEP_LOOKAHEAD_FRAMES as u64 + 1024;
         self.voices.retain(|v| v.browser_off.or(v.off).is_none_or(|off| off.saturating_add(history) > at));
+        // Preserve the value before this render window for late playback.
+        for points in self.modulation.values_mut() {
+            let remove=points.partition_point(|p|p.0 < at.saturating_sub(history)).saturating_sub(1);
+            points.drain(..remove);
+        }
         for e in input["midi_events"].as_array().into_iter().flatten() {
             let source = e["source"].as_str().unwrap_or("keyboard");
             if !matches!(source, "keyboard" | "preview") {
                 return Err("MIDI source must be keyboard or preview".into());
             }
             let id = e["track"].as_str().unwrap();
+            let when = e["capture_frame"].as_u64().unwrap();
+            if let Some((cc,value)) = controller(e)? {
+                if cc==1 {
+                    let wheel=self.modulation.entry(id.into()).or_default();
+                    if wheel.last().is_none_or(|p|p.1!=value) {
+                        wheel.push((when,value));
+                        if let Some(s)=self.sessions.get_mut(id).filter(|s|s.enabled) {
+                            if s.modulation.len()>=65535 { return Err("MIDI recording exceeds 65535 modulation events".into()); }
+                            s.modulation.push((s.start+s.frames+(when-at),value));
+                        }
+                    }
+                } else if value>=64 {
+                    self.sustained.entry(id.into()).or_default();
+                } else if let Some(released)=self.sustained.remove(id) {
+                    for pitch in released {
+                        for v in self.voices.iter_mut().filter(|v| v.track==id && !v.preview && v.pitch==pitch && v.off.is_none()) {
+                            v.off=Some(when);
+                        }
+                        if let Some(s)=self.sessions.get_mut(id).filter(|s|s.enabled) {
+                            finish_key(s,pitch,s.start+s.frames+(when-at));
+                        }
+                    }
+                }
+                continue;
+            }
             let pitch = e["pitch"].as_u64().unwrap() as u8;
             let tuning_cents=super::piano_tuning::cents(&e["tuning_cents"],pitch)?;
             let velocity = e["velocity"].as_f64().unwrap();
-            let when = e["capture_frame"].as_u64().unwrap();
             let preview = source == "preview";
+            if !preview {
+                if let Some(released)=self.sustained.get_mut(id) {
+                    if velocity==0. { released.insert(pitch); continue; }
+                    released.remove(&pitch);
+                }
+            }
             for v in self.voices.iter_mut().filter(|v| {
                 v.track == id && v.pitch == pitch && v.preview == preview
             }) {
@@ -194,16 +262,7 @@ impl State {
             }
             if let Some(s) = self.sessions.get_mut(id).filter(|s| s.enabled) {
                 let linear = s.start + s.frames + (when - at);
-                if let Some((on, vel, cents)) = s.held.remove(&pitch) {
-                    if linear > on {
-                        s.notes.push(Captured {
-                            on,
-                            off: linear,
-                            pitch,
-                            velocity: vel, tuning_cents:cents,
-                        });
-                    }
-                }
+                finish_key(s,pitch,linear);
                 if velocity > 0. {
                     s.held.insert(pitch, (linear, velocity.max(1. / 127.),tuning_cents));
                 }
@@ -219,7 +278,7 @@ impl State {
                     .checked_add(frames)
                     .ok_or("MIDI capture clock overflow")?;
             }
-            if s.notes.len() + s.held.len() > 8192 {
+            if s.notes.len() + s.held.len() > super::limits::DOCUMENT_NOTES {
                 return Err("MIDI pending-note capacity reached".into());
             }
         }
@@ -274,7 +333,7 @@ impl State {
                     .filter_map(|n| {
                         let on = n.on.max(raw);
                         let off = n.off.min(raw + count);
-                        (off > on).then(|| Note { bend:0.,
+                        (off > on).then(|| Note { muted:false, bend:0.,
                             id: format!("record-note-{}", n.on),
                             quarter: (on - raw) as f64 / rate as f64 * 2.,
                             length: (off - on) as f64 / rate as f64 * 2.,
@@ -288,14 +347,12 @@ impl State {
                         n
                     })
                     .collect::<Vec<_>>();
-                if notes.len() > 2048 {
-                    return Err("recorded MIDI segment exceeds piano-roll note capacity".into());
-                }
-                let clip = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
+                let clip = Clip { window:None, style:Default::default(), mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
                     id,
                     track: track.clone(),
                     start: logical as f64 / rate as f64,
                     content: Content::Midi { edo:12,scale:0,root:0,
+                        modulation:clip_modulation(&s.modulation,raw,raw+count,rate),
                         bpm: 120.,
                         quarters: count as f64 / rate as f64 * 2.,
                         numerator: 4,
@@ -337,13 +394,18 @@ impl State {
                 _ => 0,
             })
             .sum::<usize>();
-        if archive_clips > 512 || archive_notes > 8192 {
+        if archive_clips > super::limits::CLIPS || archive_notes > super::limits::DOCUMENT_NOTES {
             return Err(
                 "MIDI take archive exceeds document capacity; pending notes retained".into(),
             );
         }
         created.retain(|id| clips.contains_key(id));
         Ok(created)
+    }
+}
+fn finish_key(s:&mut Session, pitch:u8, off:u64) {
+    if let Some((on,velocity,tuning_cents))=s.held.remove(&pitch) {
+        if off>on { s.notes.push(Captured{on,off,pitch,velocity,tuning_cents}); }
     }
 }
 fn finish(s: &mut Session, end: u64) {
@@ -365,7 +427,7 @@ fn identity(prefix: &str, used: &BTreeSet<String>) -> String {
         .unwrap()
 }
 fn push_take(t: &mut Takes, clip: Clip) -> Result<(), String> {
-    if t.clips.len() >= 512 {
+    if t.clips.len() >= super::limits::CLIPS {
         return Err("MIDI take capacity reached; pending capture retained".into());
     }
     t.clips.push(clip);
@@ -373,8 +435,14 @@ fn push_take(t: &mut Takes, clip: Clip) -> Result<(), String> {
     Ok(())
 }
 fn portion(clip: &Clip, start: f64, end: f64, id: String) -> Clip {
+    if clip.window.is_some() || clip.loop_range.is_some() {
+        // Cropping the underlying note positions loses the loop phase.
+        let mut part = super::timeline_edits::slice_unwarped(clip,start,end).expect("MIDI was validated");
+        part.id=id;
+        return part;
+    }
     let Content::Midi {
-        edo,scale,root,
+        edo,scale,root,modulation,
         bpm,
         numerator,
         denominator,
@@ -389,7 +457,7 @@ fn portion(clip: &Clip, start: f64, end: f64, id: String) -> Clip {
         .filter_map(|n| {
             let a = (clip.start + n.quarter * 60. / bpm).max(start);
             let b = (clip.start + (n.quarter + n.length) * 60. / bpm).min(end);
-            (b > a).then(|| Note { bend:0.,
+            (b > a).then(|| Note { muted:n.muted, bend:n.bend,
                 id: n.id.clone(),
                 quarter: (a - start) * bpm / 60.,
                 length: (b - a) * bpm / 60.,
@@ -398,11 +466,20 @@ fn portion(clip: &Clip, start: f64, end: f64, id: String) -> Clip {
             })
         })
         .collect();
-    Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
+    Clip { window:None, style:clip.style, mida_source:clip.mida_source.clone(), loop_range:None, output:clip.output.clone(),lane:clip.lane,gain:clip.gain, fade_in:0., fade_out:0.,
         id,
         track: clip.track.clone(),
         start,
         content: Content::Midi { edo:*edo,scale:*scale,root:*root,
+            modulation:{
+                let from=(start-clip.start)*bpm/60.;
+                let until=(end-clip.start)*bpm/60.;
+                let first=modulation.partition_point(|p|p.0<from);
+                let mut out=Vec::new();
+                if first>0 && modulation[first-1].1!=0 { out.push((0.,modulation[first-1].1)); }
+                out.extend(modulation[first..].iter().take_while(|p|p.0<until).map(|&(q,v)|(q-from,v)));
+                out
+            },
             bpm: *bpm,
             quarters: (end - start) * bpm / 60.,
             numerator: *numerator,
@@ -457,12 +534,58 @@ fn insert(
             clips.insert(right.id.clone(), right);
         }
     }
-    order.push(clip.id.clone());
-    clips.insert(clip.id.clone(), clip);
+    for part in editable_parts(clip,clips)? {
+        order.push(part.id.clone());
+        clips.insert(part.id.clone(), part);
+    }
     validate_document(clips)
 }
+
+// A take remains one choice when cycling. Do the overwrite just once for the
+// whole take, then publish editable rolls. Sustained notes can ring over the
+// next roll's start without a second note-on or a destructive second punch.
+fn editable_parts(mut clip:Clip,existing:&BTreeMap<String,Clip>)->Result<Vec<Clip>,String> {
+    use super::limits::CLIP_NOTES;
+    if clip.note_count()<=CLIP_NOTES {return Ok(vec![clip]);}
+    if clip.window.is_some() || clip.loop_range.is_some() {return Err("Oversize windowed MIDI take".into());}
+    let Content::Midi{notes,modulation,quarters,bpm,..}=&mut clip.content else{unreachable!()};
+    let (mut notes,cc,length,tempo)=(std::mem::take(notes),std::mem::take(modulation),*quarters,*bpm);
+    notes.sort_by(|a,b|a.quarter.total_cmp(&b.quarter));
+    let mut parts=Vec::new();
+    let mut used=existing.keys().cloned().collect::<BTreeSet<_>>();
+    used.insert(clip.id.clone());
+    let mut from=0;
+    while from<notes.len() {
+        let mut to=(from+CLIP_NOTES).min(notes.len());
+        if to<notes.len(){
+            while to>from && notes[to-1].quarter==notes[to].quarter {to-=1;}
+            if to==from {return Err("Too many simultaneous notes for the piano roll".into());}
+        }
+        let base=if from==0 {0.}else{notes[from].quarter};
+        let mut end=notes.get(to).map_or(length,|n|n.quarter);
+        let mut part=clip.clone();
+        if from!=0 {
+            part.id=identity("midi-continuation",&used);
+            used.insert(part.id.clone());
+        }
+        part.start+=base*60./tempo;
+        let Content::Midi{notes:local,modulation,quarters,..}=&mut part.content else{unreachable!()};
+        local.extend_from_slice(&notes[from..to]);
+        for note in local {
+            end=end.max(note.quarter+note.length);
+            note.quarter-=base;
+        }
+        *quarters=end-base;
+        let first=cc.partition_point(|p|p.0<base);
+        if first>0 && cc.get(first).is_none_or(|p|p.0>base) {modulation.push((0.,cc[first-1].1));}
+        modulation.extend(cc[first..].iter().take_while(|p|p.0<=end).map(|p|(p.0-base,p.1)));
+        parts.push(part);
+        from=to;
+    }
+    Ok(parts)
+}
 fn validate_document(clips: &BTreeMap<String, Clip>) -> Result<(), String> {
-    if clips.len() > 512
+    if clips.len() > super::limits::CLIPS
         || clips
             .values()
             .map(|c| match &c.content {
@@ -470,7 +593,7 @@ fn validate_document(clips: &BTreeMap<String, Clip>) -> Result<(), String> {
                 _ => 0,
             })
             .sum::<usize>()
-            > 8192
+            > super::limits::DOCUMENT_NOTES
     {
         return Err("MIDI commit exceeds document clip/note capacity".into());
     }
@@ -551,6 +674,23 @@ mod tests {
         send(d, v)
     }
     #[test]
+    fn pedal_extends_only_released_keys_and_modulation_survives_stop_and_mute() {
+        let mut d=document(1);
+        let cc=|t:u64,c:u8,v:u8|json!({"capture_frame":t,"track":"m","controller":c,"value":v});
+        send(&mut d,block(0,0,8,json!([event(0,60,0.8),cc(1,64,127),event(2,60,0.),cc(4,1,71)])));
+        assert_eq!(d.recording.midi.voices(0,8,8000).unwrap()[0].off,None);
+        send(&mut d,block(8,8,8,json!([event(9,62,0.9),cc(11,64,0),cc(12,1,0)])));
+        stop(&mut d,16);
+        let c=d.clips.values_mut().next().unwrap();
+        let Content::Midi{notes,modulation,..}=&mut c.content else {panic!()};
+        assert_eq!(notes[0].length,11./4000.);
+        assert_eq!(notes[1].length,7./4000.);
+        assert_eq!(modulation,&vec![(4./4000.,71),(12./4000.,0)]);
+        notes[0].muted=true;
+        assert_eq!(c.snapshot()["notes"][0]["muted"],true);
+        assert_eq!(c.midi_events(0.,1.).unwrap().len(),1);
+    }
+    #[test]
     fn midi_records_timestamped_gate_and_closes_held_note_at_stop() {
         let mut d = document(1);
         let r = send(&mut d, block(0, 80, 8, json!([event(2, 60, 0.5)])));
@@ -571,6 +711,30 @@ mod tests {
         assert_eq!(notes[0].quarter, 2. / 8000. * 2.);
         assert_eq!(notes[0].length, 14. / 8000. * 2.);
         assert_eq!(d.recording.midi.takes["m"].clips.len(), 1);
+    }
+    #[test]
+    fn long_recording_stays_one_take_with_editable_rolls_and_no_retrigger() {
+        let mut state=State::default();
+        let mut notes:Vec<_>=(0..2050).map(|i|Captured{on:i*10,off:i*10+6,pitch:60,tuning_cents:0.,velocity:0.75}).collect();
+        notes[4].off=20499;
+        notes[2048].on=20470;
+        notes[2048].pitch=62;
+        notes.reverse();
+        state.sessions.insert("m".into(),Session{start:0,frames:20500,range:None,held:BTreeMap::new(),notes,
+            modulation:vec![(3000,45),(20480,50)],enabled:false});
+        let mut clips=BTreeMap::new();
+        let mut order=Vec::new();
+        state.commit(&mut clips,&mut order,8000).unwrap();
+        assert_eq!(state.takes["m"].clips.len(),1);
+        assert_eq!(order.len(),2);
+        let (a,b)=(&clips[&order[0]],&clips[&order[1]]);
+        assert_eq!((a.note_count(),b.note_count()),(2047,3));
+        assert!(a.start+a.duration()>b.start);
+        let Content::Midi{notes,modulation,..}=&b.content else{panic!()};
+        assert_eq!((notes[0].quarter,notes[1].quarter),(0.,0.));
+        assert_eq!(modulation[0],(0.,45));
+        assert_eq!(modulation[1].1,50);
+        assert_eq!(a.midi_events(0.,5.).unwrap().len()+b.midi_events(0.,5.).unwrap().len(),2050);
     }
     #[test]
     fn midi_tracking_keeps_live_voice_without_recorded_clip() {
@@ -614,16 +778,16 @@ mod tests {
     #[test]
     fn midi_overwrite_archives_overlap_and_keeps_clipped_outside_notes() {
         let mut d = document(1);
-        let old = Clip { window:None, mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
+        let old = Clip { window:None, style:Default::default(), mida_source:None, loop_range:None, output:String::new(),lane:0.,gain:1., fade_in:0., fade_out:0.,
             id: "old".into(),
             track: "m".into(),
             start: 0.,
-            content: Content::Midi { edo:12,scale:0,root:0,
+            content: Content::Midi { edo:12,scale:0,root:0,modulation:vec![],
                 bpm: 120.,
                 quarters: 8. / 8000. * 2.,
                 numerator: 4,
                 denominator: 4,
-                notes: vec![Note { bend:0.,tuning_cents:0.,
+                notes: vec![Note { muted:false, bend:0.,tuning_cents:0.,
                     id: "oldnote".into(),
                     quarter: 0.,
                     length: 8. / 8000. * 2.,

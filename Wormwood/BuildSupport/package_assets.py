@@ -44,13 +44,16 @@ def stage_runtime_assets(root: Path, assets: Path):
     expected_bytes = max(entry['offset'] * 16 + entry['bytes'] for entry in bank_manifest['entries'])
     if not (bank/'images.rgba32f').is_file() or (bank/'images.rgba32f').stat().st_size != expected_bytes:
         raise ValueError('Default DAW baked image bank is missing or incomplete; restore images.rgba32f before building')
-    shutil.copytree(bank,assets/'Art/AudioWorkstation/Baked')
+    # Private builds can run from an artist's checkout or from a clean source
+    # export. Blender's numbered backups never belong to either runtime bank.
+    skip_backups = shutil.ignore_patterns('*.blend[0-9]*')
+    shutil.copytree(bank,assets/'Art/AudioWorkstation/Baked',ignore=skip_backups)
     candy_bank = root/'Art/AudioWorkstation/CandyShell/Baked'
     candy_manifest = json.loads((candy_bank/'manifest.json').read_text())
     candy_bytes = max(entry['offset'] * 16 + entry['bytes'] for entry in candy_manifest['entries'])
     if not (candy_bank/'images.rgba32f').is_file() or (candy_bank/'images.rgba32f').stat().st_size != candy_bytes:
         raise ValueError('CandyShell baked image bank is missing or incomplete; restore its matching images.rgba32f before building')
-    shutil.copytree(candy_bank,assets/'Art/AudioWorkstation/CandyShell/Baked')
+    shutil.copytree(candy_bank,assets/'Art/AudioWorkstation/CandyShell/Baked',ignore=skip_backups)
     shutil.copytree(root/"Art/AudioWorkstation/VuMeter",assets/"Art/AudioWorkstation/VuMeter")
     stage_drum_pads(root, assets)
     studio=Path('Art/AudioWorkstation/StudioBackdrop')

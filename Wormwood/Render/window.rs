@@ -57,17 +57,17 @@ impl WorkstationKeys {
             return;
         }
 
-        self.safety.record(key,action,mods,cfg!(target_os="macos"));
+        self.safety.record(key,action,mods,crate::platform_profile::CURRENT.command_uses_super());
         if matches!(action,1|2) && !(action==2 && key==32 && mods&4!=0) && self.browser_keys.len()<128 {self.browser_keys.push([key,mods]);}
         if action==1 && self.shortcut_presses.len()<128 {self.shortcut_presses.push([key,mods]);}
         // Track the complete rising chord, including modifiers pressed after M.
         if key==77 {self.m_down=action!=0;}
-        let command_mask=if crate::platform_profile::CURRENT.command_uses_super(){0x0008}else{0x0002};
+        let command_mask=crate::platform_profile::CURRENT.command_mask();
         let chord=self.m_down && mods&1!=0 && mods&command_mask!=0;
         if chord && !self.range_chord_down && action==1 {self.range_create=true;}
         self.range_chord_down=chord;
         if key==76 {self.l_down=action!=0;}
-        let loop_command=if crate::platform_profile::CURRENT.command_uses_super(){0x0008}else{0x0002};
+        let loop_command=crate::platform_profile::CURRENT.command_mask();
         let loop_chord=self.l_down && mods&1==0 && mods&loop_command!=0;
         if loop_chord && !self.loop_chord_down && action==1 {self.loop_range=true;}
         self.loop_chord_down=loop_chord;
@@ -82,7 +82,7 @@ impl WorkstationKeys {
             self.transport_toggle=true;
             // Cardinal timeline excludes Alt and its platform edit modifier;
             // the ordinary piano roll accepts Space independently of those.
-            let timeline_command=if crate::platform_profile::CURRENT.command_uses_super(){0x0008}else{0x0002};
+            let timeline_command=crate::platform_profile::CURRENT.command_mask();
             self.transport_toggle_timeline|=mods&(timeline_command|0x0004)==0;
         }
         if let Some(i)=[265,264,263,262,256,81].iter().position(|k|*k==key) {
@@ -194,16 +194,20 @@ pub(super) struct Window {
     _glfw: GlfwLease, // drops before the library holding its function pointer
     lib: Library,
     destroy: unsafe extern "C" fn(P),
-    deferred_monitor: Cell<Option<(P,i32,i32)>>,
     set_monitor: unsafe extern "C" fn(P,P,c_int,c_int,c_int,c_int,c_int),
     poll: unsafe extern "C" fn(),
     should_close: unsafe extern "C" fn(P) -> c_int,
     show_window: unsafe extern "C" fn(P),
     captured: bool,
     virtual_drag: bool,
+    game_preferences: crate::pause_menu::preferences::Preferences,
+    windowed_rect: Option<[i32;4]>,
     pause_model: crate::pause_menu::Menu,
     overlay_frame:Option<crate::pause_menu::Frame>,
     overlay_key:String,
+    // WebGPU owns all composited pointer feedback, including Cocoa windows.
+    // The native fallback is only for legacy GL/Vulkan diagnostic sessions.
+    composited_pointer: bool,
     overlay_pointer:Option<crate::platform_pointer::EdgePointer>,
     pointer_mode: Option<bool>,
     cursor: [f64; 2],
@@ -231,12 +235,12 @@ impl Window {
         loader: VulkanLoader,
         workstation: bool,
     ) -> Result<Self, String> {
-        Self::with_options(opengl,title,loader,workstation,false)
+        Self::with_options(opengl,title,loader,workstation)
     }
     pub unsafe fn prewarm(title:&CStr)->Result<Self,String>{
-        Self::with_options(false,title,None,true,true)
+        Self::with_options(false,title,None,true)
     }
-    unsafe fn with_options(opengl:bool,title:&CStr,loader:VulkanLoader,workstation:bool,defer_fullscreen:bool)->Result<Self,String>{
+    unsafe fn with_options(opengl:bool,title:&CStr,loader:VulkanLoader,workstation:bool)->Result<Self,String>{
         let path = std::env::var("WORMWOOD_GLFW_LIBRARY").unwrap_or_else(|_| {
             if cfg!(target_os = "macos") {
                 "/opt/homebrew/lib/libglfw.dylib"
@@ -301,7 +305,7 @@ impl Window {
         let set_monitor=*lib.get::<unsafe extern "C" fn(P,P,c_int,c_int,c_int,c_int,c_int)>(b"glfwSetWindowMonitor\0").map_err(|e|e.to_string())?;
         hint(0x00020004, 0); // GLFW_VISIBLE
         hint(0x00020003, 1); // GLFW_RESIZABLE
-        hint(0x00020006, 1); // GLFW_AUTO_ICONIFY: allow normal app switching
+        hint(0x00020006, 0); // Parking a window must never minimize its replacement.
 
         // Keep the physical window and Origami point coordinates unchanged.
         // This optical scene renders one pixel per logical point; other scenes
@@ -341,7 +345,6 @@ impl Window {
             Ok("0") => false,
             _ => display_mode==2 && std::env::var_os("WORMWOOD_WORKSTATION_SIZE").is_none(),
         };
-        let mut monitor = ptr::null_mut();
         let (mut width, mut height) = if workstation {
             let [w,h]=crate::platform_profile::CURRENT.initial_workstation_size();(w,h)
         } else if game_window { (960, 600) } else { (640, 480) };
@@ -375,7 +378,7 @@ impl Window {
             let mode = *lib
                 .get::<unsafe extern "C" fn(P) -> *const VideoMode>(b"glfwGetVideoMode\0")
                 .map_err(|e| e.to_string())?;
-            monitor = primary();
+            let monitor = primary();
             if monitor.is_null() {
                 return Err("fullscreen monitor unavailable".into());
             }
@@ -386,19 +389,19 @@ impl Window {
             width = (*video).width;
             height = (*video).height;
         }
-        #[cfg(target_os="macos")]
-        { monitor=ptr::null_mut(); } // Cocoa Spaces, never exclusive display capture.
-        let deferred_monitor=if defer_fullscreen&&!monitor.is_null(){Some((monitor,width,height))}else{None};
-        let handle = create(width, height, title.as_ptr(), if defer_fullscreen{ptr::null_mut()}else{monitor}, ptr::null_mut());
+        // The world and the prewarmed workstation both retain their GPU surfaces.
+        // Neither may take exclusive ownership of a monitor while the other is
+        // parked. Cocoa owns Spaces. GLFW uses a monitor-sized desktop window.
+        let handle = create(width, height, title.as_ptr(), ptr::null_mut(), ptr::null_mut());
         if handle.is_null() {
             return Err("GLFW window/context creation failed".into());
         }
-        let result = Self {
+        let mut result = Self {
+            game_preferences:Default::default(),windowed_rect:None,
             handle,
             _glfw:glfw,
             lib,
             destroy,
-            deferred_monitor:Cell::new(deferred_monitor),
             set_monitor,
             poll,
             should_close,
@@ -406,6 +409,7 @@ impl Window {
             captured: false,
             virtual_drag: false,
             pause_model: crate::pause_menu::Menu::default(),
+            composited_pointer: !opengl && loader.is_none(),
             overlay_frame:None,overlay_key:String::new(),overlay_pointer:None,
             pointer_mode: None,
             cursor: [0., 0.],
@@ -450,6 +454,18 @@ impl Window {
             let current = result.symbol::<unsafe extern "C" fn(P)>(b"glfwMakeContextCurrent\0")?;
             current(handle);
             result.symbol::<unsafe extern "C" fn(c_int)>(b"glfwSwapInterval\0")?(1);
+        }
+        if !crate::platform_profile::CURRENT.appkit() {
+            match crate::pause_menu::preferences::Preferences::load(){
+                Ok(p)=>{
+                    let mode = Self::requested_display(p.mode);
+                    if mode != 0 { result.apply_display(mode)?; }
+                    if game_window || workstation {result.logical_backing=!p.native;}
+                    p.apply();
+                    result.game_preferences=p;
+                }
+                Err(e)=>eprintln!("Cannot read game settings: {e}"),
+            }
         }
         Ok(result)
     }
@@ -502,10 +518,24 @@ impl Window {
         self.shown.set(false);
         Ok(())
     }
-    pub unsafe fn show(&self) {
+    pub unsafe fn show(&mut self) {
         if !self.shown.replace(true) {
-            if let Some((monitor,width,height))=self.deferred_monitor.take(){
-                (self.set_monitor)(self.handle,monitor,0,0,width,height,-1);
+            // The other window can change the pause settings while this one is
+            // hidden. Synchronize once per handoff, before showing the first frame.
+            if !crate::platform_profile::CURRENT.appkit() {
+                match crate::pause_menu::preferences::Preferences::load() {
+                    Ok(p) => {
+                        let mode = Self::requested_display(p.mode);
+                        if mode != Self::requested_display(self.game_preferences.mode) {
+                            if let Err(err) = self.apply_display(mode) {
+                                eprintln!("Cannot restore display mode: {err}");
+                            }
+                        }
+                        self.logical_backing = !p.native;
+                        self.game_preferences = p;
+                    }
+                    Err(err) => eprintln!("Cannot restore game settings: {err}"),
+                }
             }
             (self.show_window)(self.handle);
             if let Ok(restore)=self.symbol::<unsafe extern "C" fn(P)>(b"glfwRestoreWindow\0"){restore(self.handle);}
@@ -586,7 +616,6 @@ impl Window {
             if let Ok(cocoa)=self.symbol::<unsafe extern "C" fn(P)->P>(b"glfwGetCocoaWindow\0") {
                 if permission {
                     (self.set_monitor)(self.handle,ptr::null_mut(),80,80,960,600,-1);
-                    self.deferred_monitor.set(None);
                 }
                 ww_apply_window_mode(cocoa(self.handle),mode);
             }
@@ -599,6 +628,7 @@ impl Window {
         closed
     }
     pub unsafe fn input_mode(&mut self, pointer: bool) -> Result<(), String> {
+        if self.overlay_pointer.take().is_some() {self.refresh.set(true);}
         self.pointer_mode = Some(pointer);
         self.captured = false;
         self.virtual_drag = false;
@@ -616,6 +646,62 @@ impl Window {
         if n>bytes.len(){return Err("Pause service snapshot exceeds capacity".into());}
         serde_json::from_slice(&bytes[..n]).map_err(|e|e.to_string())
     }
+    fn requested_display(saved: usize) -> usize {
+        match std::env::var("WORMWOOD_FULLSCREEN").as_deref() {
+            Ok("0") => 0,
+            Ok("1") => 2,
+            _ if std::env::var_os("WORMWOOD_WORKSTATION_SIZE").is_some()
+                || std::env::var_os("WORMWOOD_SKY_CAPTURE_SIZE").is_some() => 0,
+            _ => saved,
+        }
+    }
+    unsafe fn apply_display(&mut self,mode:usize)->Result<(),String>{
+        let primary=self.symbol::<unsafe extern "C" fn()->P>(b"glfwGetPrimaryMonitor\0")?();
+        if primary.is_null(){return Err("No display available".into())}
+        let video=self.symbol::<unsafe extern "C" fn(P)->*const VideoMode>(b"glfwGetVideoMode\0")?(primary);
+        if video.is_null(){return Err("Cannot query display mode".into())}
+        let attrib=self.symbol::<unsafe extern "C" fn(P,i32,i32)>(b"glfwSetWindowAttrib\0")?;
+        let error=self.symbol::<unsafe extern "C" fn(*mut *const c_char)->i32>(b"glfwGetError\0")?;
+        error(ptr::null_mut());
+        if self.windowed_rect.is_none(){
+            let (mut x,mut y)=(0,0);
+            self.symbol::<unsafe extern "C" fn(P,*mut i32,*mut i32)>(b"glfwGetWindowPos\0")?(self.handle,&mut x,&mut y);
+            let (w,h)=self.logical_dimensions()?;
+            self.windowed_rect=Some([x,y,w as i32,h as i32]);
+        }
+        let [x,y,w,h] = if mode == 0 {
+            self.windowed_rect.unwrap()
+        } else {
+            let (mut x, mut y) = (0, 0);
+            self.symbol::<unsafe extern "C" fn(P,*mut i32,*mut i32)>(b"glfwGetMonitorPos\0")?(primary,&mut x,&mut y);
+            [x,y,(*video).width,(*video).height]
+        };
+        // Changing decorations after resizing can shrink the client area on
+        // Windows. Apply the style first, then size to the full monitor bounds.
+        attrib(self.handle,0x00020005,i32::from(mode==0));
+        (self.set_monitor)(self.handle,ptr::null_mut(),x,y,w,h,-1);
+        if error(ptr::null_mut())!=0{return Err("GLFW rejected display change".into())}
+        if mode==0{self.windowed_rect=None;}
+        Ok(())
+    }
+    unsafe fn apply_pause_action(&mut self,c:crate::pause_menu::ServiceAction)->Result<(),String>{
+        let next=self.game_preferences.changed(c)?;
+        if c.id==20{
+            if let Err(e)=self.apply_display(next.mode){
+                self.apply_display(self.game_preferences.mode)?;
+                return Err(e);
+            }
+        }
+        if let Err(e)=next.save(){
+            if c.id==20{self.apply_display(self.game_preferences.mode)?;}
+            return Err(e)
+        }
+        if c.id==22{self.logical_backing=!next.native;}
+        next.apply();
+        self.game_preferences=next;
+        self.refresh.set(true);
+        Ok(())
+    }
     pub unsafe fn pause_menu(&mut self, visible:bool, state:&serde_json::Value)->Result<(),String> {
         #[cfg(not(target_os="macos"))]
         {
@@ -625,7 +711,7 @@ impl Window {
             if !visible {self.overlay_frame=None;self.overlay_key.clear();self.refresh.set(true);}
             else {
                 let (w,h)=self.logical_dimensions()?;
-                let frame=self.pause_model.frame([w,h],&crate::pause_menu::Services{game_world:true,..Default::default()});
+                let frame=self.pause_model.frame([w,h],&self.game_preferences.services());
                 self.overlay_key=serde_json::to_string(&frame).map_err(|e|e.to_string())?;
                 self.overlay_frame=Some(frame);self.refresh.set(true);
             }
@@ -638,7 +724,7 @@ impl Window {
         if visible && !self.pause_model.visible {
             self.input_mode(true)?;
             unsafe extern "C" {fn ww_workstation_virtual_cursor(window:P,x:f64,y:f64,dx:f64,dy:f64,visible:bool);}
-            ww_workstation_virtual_cursor(cocoa,0.,0.,0.,0.,false);
+            if !self.composited_pointer {ww_workstation_virtual_cursor(cocoa,0.,0.,0.,0.,false);}
         }
         self.pause_model.show(visible,state);
         let (w,h)=self.logical_dimensions()?;
@@ -653,9 +739,15 @@ impl Window {
         #[cfg(not(target_os="macos"))]
         {
             let (w,h)=self.logical_dimensions()?;
-            let services=crate::pause_menu::Services{game_world:true,..Default::default()};
+            let mut services=self.game_preferences.services();
             let events:Vec<_>=self.workstation_keys.borrow_mut().pause_events.drain(..).collect();
-            for event in events{self.pause_model.input(event,[w,h],&services);}
+            for event in events{
+                self.pause_model.input(event,[w,h],&services);
+                for command in self.pause_model.take_services(){
+                    if let Err(e)=self.apply_pause_action(command){self.pause_model.set_notice(e);}
+                    services=self.game_preferences.services();
+                }
+            }
             let scroll=self.workstation_scroll.replace([0.;2]);
             if scroll[1]!=0.{self.pause_model.input(crate::pause_menu::Input::Scroll{delta:-scroll[1]*30.},[w,h],&services);}
             let frame=self.pause_model.frame([w,h],&services);
@@ -727,8 +819,13 @@ impl Window {
         let edge = crate::platform_pointer::edge_pointer([x,y],[width,height],
             pointer_ui,focused,self.pause_model.visible,self.virtual_drag);
         let virtual_next = edge.capture;
-        #[cfg(not(target_os="macos"))]
-        if self.overlay_pointer!=Some(edge){self.overlay_pointer=Some(edge);self.refresh.set(true);}
+        // Inside the window, ordinary pointer moves must not invalidate a
+        // retained frame. Invalidate once when the bubble disappears.
+        let next = (self.composited_pointer && edge.visible).then_some(edge);
+        if self.overlay_pointer != next {
+            self.overlay_pointer = next;
+            self.refresh.set(true);
+        }
         if virtual_next!=self.virtual_drag {
             self.symbol::<unsafe extern "C" fn(P,c_int,c_int)>(b"glfwSetInputMode\0")?(
                 self.handle,0x00033001,if virtual_next {0x00034003}else{0x00034001});
@@ -741,7 +838,7 @@ impl Window {
             self.virtual_drag=virtual_next;
         }
         #[cfg(target_os="macos")]
-        {
+        if !self.composited_pointer {
             unsafe extern "C" {fn ww_workstation_virtual_cursor(window:P,x:f64,y:f64,dx:f64,dy:f64,visible:bool);}
             let cocoa=self.symbol::<unsafe extern "C" fn(P)->P>(b"glfwGetCocoaWindow\0")?;
             ww_workstation_virtual_cursor(cocoa(self.handle),edge.anchor[0],edge.anchor[1],edge.overflow[0],edge.overflow[1],edge.visible);
@@ -773,7 +870,7 @@ impl Window {
         let tool_twist = if depth_drag { look[0] } else { 0. };
         let tool_reach = if depth_drag { -look[1] } else { 0. };
         let quit = native_actions & 16 != 0 || self.workstation_keys.borrow_mut().safety.take_quit() || focused
-            && cfg!(target_os = "macos")
+            && crate::platform_profile::CURRENT.command_uses_super()
             && key(self.handle, 81) == 1
             && (key(self.handle, 343) == 1 || key(self.handle, 347) == 1);
         let water_edit = if focused && key(self.handle, 70) == 1 {
@@ -798,7 +895,7 @@ impl Window {
         let pause_menu=if self.pointer_mode==Some(true) {self.pause_menu_input()?}else{serde_json::Value::Null};
         let panel_keys={let mut keys=self.workstation_keys.borrow_mut();if !focused {keys.clear();}
             for (i,code) in [265,264,263,262].into_iter().enumerate() {
-                if native_actions & (1<<i)!=0 {keys.safety.record(code,1,0,cfg!(target_os="macos"));}
+                if native_actions & (1<<i)!=0 {keys.safety.record(code,1,0,crate::platform_profile::CURRENT.command_uses_super());}
             }
             keys.safety.panels([265,264,263,262].map(|k|focused&&key(self.handle,k)==1))};
         let mut input =
@@ -976,7 +1073,7 @@ mod workstation_key_tests {
         assert_eq!(flags.borrow_mut().take(true),(false,None)); // Existing consumers do not erase safety events.
         unsafe {workstation_key(handle,81,0,1,8);workstation_key(handle,81,0,0,0);workstation_focus(handle,0);}
         assert_eq!(flags.borrow_mut().take(false),(false,None));
-        assert_eq!(flags.borrow_mut().safety.take_quit(),cfg!(target_os="macos"));
+        assert_eq!(flags.borrow_mut().safety.take_quit(),crate::platform_profile::CURRENT.command_uses_super());
         assert!(!flags.borrow_mut().safety.take_quit());
         WORKSTATION_KEYS.with(|map| {map.borrow_mut().remove(&4);});
     }
@@ -985,16 +1082,16 @@ mod workstation_key_tests {
 #[cfg(test)] mod cardinal_range_keys_tests {
  use super::*;
  #[test]fn chord_buffers_short_press_once_and_ignores_repeat_or_wrong_modifiers(){
-  let cmd=if cfg!(target_os="macos"){8}else{2};let mut k=WorkstationKeys::default();
+  let cmd=crate::platform_profile::CURRENT.command_mask();let mut k=WorkstationKeys::default();
   for mods in [0,1,cmd] {k.record(77,1,mods);k.record(77,0,mods);assert!(!k.range_create);}
   k.record(77,1,cmd|1);k.record(77,2,cmd|1);k.record(77,0,0);
   assert!(std::mem::take(&mut k.range_create));assert!(!k.range_create);
   k.record(78,1,0);assert!(k.piano.is_empty());
-  if cfg!(target_os="macos"){k.record(77,1,3);assert!(!k.range_create);}
+  if crate::platform_profile::CURRENT.command_uses_super(){k.record(77,1,3);assert!(!k.range_create);}
  }
  #[test]fn modifiers_last_focus_loss_and_overview_are_safe(){
-  let cmd=if cfg!(target_os="macos"){8}else{2};let mut k=WorkstationKeys::default();
-  k.record(77,1,0);k.record(340,1,1);k.record(if cfg!(target_os="macos"){343}else{341},1,cmd|1);
+  let cmd=crate::platform_profile::CURRENT.command_mask();let mut k=WorkstationKeys::default();
+  k.record(77,1,0);k.record(340,1,1);k.record(if crate::platform_profile::CURRENT.command_uses_super(){343}else{341},1,cmd|1);
   assert!(std::mem::take(&mut k.range_create));k.record(77,2,cmd|1);assert!(!k.range_create);
   k.clear();assert!(!k.m_down&&!k.range_chord_down&&!k.range_create);
   assert!(workstation_overview(true,false));assert!(!workstation_overview(true,true));
@@ -1025,7 +1122,7 @@ mod workstation_key_tests {
  #[test]fn callback_preserves_timeline_modifiers_and_piano_roll_space(){
   let handle=52usize as P;let flags=Rc::new(RefCell::new(WorkstationKeys::default()));
   WORKSTATION_KEYS.with(|m|{m.borrow_mut().insert(52,Rc::downgrade(&flags));});
-  let command=if cfg!(target_os="macos"){8}else{2};
+  let command=crate::platform_profile::CURRENT.command_mask();
   for (mods,allowed) in [(0,true),(1,true),(command,false),(4,false),(command|4,false)] {
    unsafe{workstation_key(handle,32,0,1,mods);workstation_key(handle,32,0,0,0);}
    let mut k=flags.borrow_mut();assert!(std::mem::take(&mut k.transport_toggle));
@@ -1041,11 +1138,11 @@ mod workstation_key_tests {
 #[cfg(test)]mod timeline_loop_key_tests {
  use super::*;
  #[test]fn loop_selection_chord_keeps_short_presses_and_rejects_shift_repeat(){
-  let cmd=if cfg!(target_os="macos"){8}else{2};let mut k=WorkstationKeys::default();
+  let cmd=crate::platform_profile::CURRENT.command_mask();let mut k=WorkstationKeys::default();
   for mods in [0,1,cmd|1] {k.record(76,1,mods);k.record(76,0,0);assert!(!k.loop_range);}
   k.record(76,1,cmd);k.record(76,2,cmd);k.record(76,0,0);
   assert!(std::mem::take(&mut k.loop_range));k.record(76,2,cmd);assert!(!k.loop_range);
-  k.clear();k.record(76,1,0);k.record(if cfg!(target_os="macos"){343}else{341},1,cmd);
+  k.clear();k.record(76,1,0);k.record(if crate::platform_profile::CURRENT.command_uses_super(){343}else{341},1,cmd);
   assert!(std::mem::take(&mut k.loop_range));k.record(32,1,0);k.clear();
   assert!(!k.loop_range&&!k.loop_chord_down&&!k.l_down&&!k.transport_toggle&&!k.transport_toggle_timeline);
  }
@@ -1053,7 +1150,7 @@ mod workstation_key_tests {
 
 #[cfg(test)]mod clip_split_shortcut_tests {
  use super::*;
- #[test]fn command_e_buffers_short_tap_ignores_repeat_and_clears_on_blur(){let mut keys=WorkstationKeys::default();let cmd=if cfg!(target_os="macos"){8}else{2};keys.record(69,1,0);assert!(!keys.split_clip);keys.record(69,0,0);keys.record(69,1,cmd);keys.record(69,0,0);assert!(std::mem::take(&mut keys.split_clip));keys.record(69,2,cmd);assert!(!keys.split_clip);keys.record(69,1,cmd);keys.clear();assert!(!keys.split_clip);}
+ #[test]fn command_e_buffers_short_tap_ignores_repeat_and_clears_on_blur(){let mut keys=WorkstationKeys::default();let cmd=crate::platform_profile::CURRENT.command_mask();keys.record(69,1,0);assert!(!keys.split_clip);keys.record(69,0,0);keys.record(69,1,cmd);keys.record(69,0,0);assert!(std::mem::take(&mut keys.split_clip));keys.record(69,2,cmd);assert!(!keys.split_clip);keys.record(69,1,cmd);keys.clear();assert!(!keys.split_clip);}
 }
 #[cfg(test)]mod track_freeze_key_tests{
  use super::WorkstationKeys;
@@ -1063,7 +1160,7 @@ mod workstation_key_tests {
 #[cfg(test)] mod deselect_shortcut_tests {
  use super::*;
  #[test] fn command_d_survives_short_tap_and_ignores_repeat(){
-  let mut keys=WorkstationKeys::default();let cmd=if cfg!(target_os="macos"){8}else{2};
+  let mut keys=WorkstationKeys::default();let cmd=crate::platform_profile::CURRENT.command_mask();
   keys.record(68,1,0);assert!(!keys.deselect);keys.record(68,0,0);
   keys.record(68,1,cmd);keys.record(68,0,0);assert!(std::mem::take(&mut keys.deselect));
   keys.record(68,2,cmd);assert!(!keys.deselect);keys.record(68,1,cmd);keys.clear();assert!(!keys.deselect);

@@ -494,8 +494,7 @@ mod tests {
             canvas_scale: 1.,
         };
         let mut motion = super::super::panel_motion::State::default();
-        // Independently calculated from the preserved C++ defaults. These
-        // absolute pixel references catch accidentally using a panel specimen.
+        // Fully closed panels leave the complete viewport available.
         let closed = preview_layout(view, &motion.snapshot(), Options::default()).unwrap();
         assert_eq!(closed.column_left, 1137.);
         assert_eq!(closed.first_center_y, 118.);
@@ -503,10 +502,15 @@ mod tests {
         motion.set_all_open(true);
         motion.advance(1.);
         let open = preview_layout(view, &motion.snapshot(), Options::default()).unwrap();
-        assert!((open.column_left - 881.).abs() < 1e-6);
-        assert!((open.first_center_y - 352.).abs() < 1e-6);
-        assert!((open.clip_top - 307.).abs() < 1e-6);
-        assert!((open.clip_bottom - 464.).abs() < 1e-6);
+        // At native zoom the assembly centers the 18 px inset. This puts
+        // the open panel rims at x=1015, y=225 and y=495. The diagnostic
+        // traffic lights keep their original offsets from those rims.
+        let column = 1015. - 143.;
+        let first_y = 225. + 118.;
+        assert!((open.column_left - column).abs() < 1e-6);
+        assert!((open.first_center_y - first_y).abs() < 1e-6);
+        assert!((open.clip_top - (225. + 73.)).abs() < 1e-6);
+        assert!((open.clip_bottom - (495. - 40.)).abs() < 1e-6);
         assert!((signal_scale(60.) - 56. / 358.).abs() < 1e-12);
         assert!((signal_scale(180.) - 0.3).abs() < 1e-12);
 
@@ -521,8 +525,8 @@ mod tests {
             let pose = rows[POSE_BASE + 2 * i];
             let screen_x = pose[0] as f64 / mpp + view.width * 0.5;
             let screen_y = view.height * 0.5 - pose[1] as f64 / mpp;
-            assert!((screen_x - (881. + 28.5 + 10. * 56. / 358.)).abs() < 0.0001);
-            assert!((screen_y - (352. + i as f64 * 63. + 4. * 56. / 358.)).abs() < 0.0001);
+            assert!((screen_x - (column + 28.5 + 10. * 56. / 358.)).abs() < 0.0001);
+            assert!((screen_y - (first_y + i as f64 * 63. + 4. * 56. / 358.)).abs() < 0.0001);
         }
         // Third specimen crosses the bottom content clip. Its pose stays in
         // its row; clipping, rather than compressing the rows, hides the rest.

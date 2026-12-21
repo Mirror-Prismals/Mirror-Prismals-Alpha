@@ -38,4 +38,4 @@ extern "C" bool ww_plugins_process_bent_timeline_compensated(void*, const char*,
 extern "C" bool ww_plugins_process_chain_timeline_mapped(void*, const char*, float*, float*, int,
     double, int64_t, double, double, int, int, const float*, const char*, int, uint64_t, const double*, int);
 extern "C" bool ww_plugins_process_bent_timeline_mapped(void*, const char*, float*, float*, int,
-    double, int64_t, double, double, int, int, const float*, int, const double*, int, double, uint64_t, const double*, int);
+    double, int64_t, double, double, int, int, const float*, int, const double*, int, double, uint64_t, const double*, int, int);

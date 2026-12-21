@@ -47,6 +47,9 @@
     "ReorderTracks": {
       "calls": []
     },
+    "ImportMidi": {
+      "calls": []
+    },
     "ImportAudio": {
       "calls": []
     },
@@ -245,6 +248,7 @@
     "SetTrackMix",
     "SetCcTarget",
     "ReorderTracks",
+    "ImportMidi",
     "ImportAudio",
     "PutSource",
     "SnapClip",
@@ -410,7 +414,7 @@
       },
       {
         "id": "master_rhythm_observation",
-        "description": "Observe rhythm only in submitted post-mix master bus PCM. Reveal bounded regions of locally regular attacks behind the canvas. These observations do not change audio, MIDI tempo or clip placement. The analysis never writes the separate Cardinal musical map. The selected future model listens to the stereo master after L/S/FF/R summing. Four-stem export taps the buses before that listening stage; stereo export taps the processed monitor mix. The existing spectral-flux experiment is retained separately and is not the requested AI model.",
+        "description": "Observe rhythm only in submitted stereo monitor PCM. Reveal bounded regions of locally regular attacks behind the canvas. These observations do not change audio, MIDI tempo or clip placement. The analysis never writes the separate Cardinal musical map. The selected future model listens to the stereo master after L/S/FF/R summing. Four-stem export taps the buses before that listening stage; stereo export taps the processed monitor mix. The existing spectral-flux experiment is retained separately and is not the requested AI model.",
         "retention": "experimental",
         "selection": "Explicit control/worker-side operations. BeginMasterAnalysis selects a generation; AnalyzeMaster accumulates contiguous master PCM into bounded 8 kHz analysis windows. No live master tap is wired yet. Requests carry document_revision, capture_epoch, analysis_generation and observed_at_seconds. Deferred luxury feature: neither rendering nor snapping invokes the analyzer.",
         "implements": [
@@ -507,7 +511,7 @@
       },
       {
         "id": "sample_addressed_lsffr_render",
-        "description": "Render bounded requested audio-frame ranges from decoded mono/stereo sources. Preserve clip source offsets and later-clip precedence within each track. Schedule piano-roll notes using each clip BPM, with note-off before note-on at a shared frame. Route audio through L/S/FF/R with same-bus channel summation and no normalization. Export data is always four buses before the stereo master; Each Mix Bus starts with L+0.5*(S+FF), R+0.5*(S+FF), processes its own effects and gain, then adds to monitor output. Matrix buses feed the array before these monitor chains. Playback may supply a monotonic generation/sequence and wrapped loop range; sample addressing happens inside a bounded output block, preserving native effect/instrument history through natural wraps.",
+        "description": "Render bounded requested audio-frame ranges from decoded mono/stereo sources. Preserve clip source offsets and later-clip precedence within each track. Schedule piano-roll notes using each clip BPM, with note-off before note-on at a shared frame. Route audio through L/S/FF/R with same-bus channel summation and no normalization. Four-stem export reads the original stem sums. Matrix gain and mute precede a single destination per matrix. Direct Out feeds the array. Headphones and stereo export combine the direct stereo fold with optional listening returns. L and R stay on their respective sides, S and FF each contribute half to both. Playback may supply a monotonic generation/sequence and wrapped loop range; sample addressing happens inside a bounded output block, preserving native effect/instrument history through natural wraps.",
         "retention": "experimental",
         "selection": "Explicit control/worker-side PutSource and revision-checked RenderRange. Without native plugins rendering remains pure unless publication is requested. User-authorized desktop plugin integration retires the disconnected-instrument-only expectation: native inserts retain DSP history between contiguous ranges and reset on seeks. The existing producer publishes observations from the same processing pass. No JSON, loading or editor work runs in the device callback. Stock EQ playback chains on unfrozen tracks and channel buses export through isolated instances. Third-party effects at that tap still require freezing; unsupported chains reject explicitly. Partial exports prepare preceding timeline history in bounded steps. The existing four-stem pre-mix tap remains unchanged. The render operation itself never opens a device.",
         "implements": [
@@ -576,7 +580,7 @@
       },
       {
         "id": "four_bus_file_export",
-        "description": "Export an immutable revision of the document to four mono 32-bit IEEE-float WAV files, L/S/FF/R, always before stereo listening gain. Seconds map to nearest audio frames and the end is exclusive. Preserve Cardinal stem naming and raw headroom without normalization. Stereo mode additionally writes one interleaved float32 mix.wav using post-Mix-Bus PCM and an isolated host for supported native plugin state; original four-stem mode keeps its existing tap and restrictions.",
+        "description": "Export an immutable document revision as L/S/FF/R mono WAV files before stereo listening gain, a post-Mix-Bus stereo mix.wav or one post-fader stereo WAV per audio or MIDI lane. Lane stems share the playback graph and timeline order, retaining mute, solo, automation and compensation. Seconds map to nearest audio frames and the end is exclusive. Float32 preserves headroom. Integer PCM16 and PCM24 saturate at full scale with optional TPDF dither.",
         "retention": "supported",
         "selection": "Explicit revision-checked ExportBegin; bounded ExportStep advances at most 4096 frames and writes checked staged files. ExportCancel cleans owned partial files. A new destination folder prevents overwrite. No device, environment mix, or AI input is used. MIDI explicitly selects cardinal_sine, the same built-in as native transport. Stock EQ playback chains at the stem tap use independent frozen instances and source data. Third-party chains at that tap reject unless frozen first; post-stem mix/master processing remains excluded. Partial stock-EQ exports warm preceding timeline history incrementally before writing the requested range.",
         "implements": [
@@ -604,7 +608,7 @@
             "id": "stereo_mix_export",
             "kind": "behavior",
             "expectation": "Stereo WAV contains post-Mix-Bus interleaved samples and master gain; four-stem output remains unchanged.",
-            "procedure": "Run stereo_export and export regression tests; separately review native dialog and listen to third-party plugin exports."
+            "procedure": "Run stereo_export, export_lanes and export_integer_wav tests. Review the desktop controls and listen to third-party plugin exports separately."
           }
         ]
       },
@@ -756,7 +760,7 @@
       },
       {
         "id": "cardinal_armed_audio_capture",
-        "description": "Capture the selected physical mono, IN1+2 or VM1 input on the worker side. Record latches arm modes 1/2, mode3 tracks without recording, disarm stops capture, and stopped transport commits the complete take atomically. Recording replaces active-lane overlaps; loop passes punch into the same lane without adding a take stack.",
+        "description": "Capture the selected mono input, stereo channel pair or virtual source on the worker side. Record latches arm modes 1/2, mode3 tracks without recording, disarm stops capture, and stopped transport commits the complete take atomically. Recording replaces active-lane overlaps; loop passes punch into the same lane without adding a take stack.",
         "retention": "experimental",
         "selection": "Explicit revision-checked CaptureInput accepts at most4096 timestamped planar frames and a zero-frame transport transition. CaptureStatus and Snapshot.recording expose transient recording metadata. Input PCM, clip commits and JSON remain outside the native callback. The native capture owner is responsible for draining old-generation blocks before a transition. CaptureInput validates and forwards MIDI event metadata but does not claim MIDI take-stack recording.",
         "implements": [
@@ -767,14 +771,16 @@
         ],
         "sources": [
           "Workstation/Recording.rs",
+          "Workstation/Pcm.rs",
+          "Platform/PcmFile.rs",
           "Workstation/Document.rs"
         ],
         "checks": [
           {
             "id": "source_record_latch_and_punch",
             "kind": "behavior",
-            "expectation": "The original startRecording arm latch, selected-source capture, DawAudioPlaylists Trim replacement and DawClipSystem loop segment insertion are preserved. Missing input is reported and does not create a fabricated silent take. Capture clock discontinuity, invalid samples and memory/source/clip overflow reject before publishing any partial recorder or document state. Pending recorded PCM retains its 16,777,216-value limit independently of imported songs; total stored plus pending PCM uses the shared 67,108,864-value document limit. Monitoring and playback transitions accept legal full-song documents without applying the pending-take limit to imported sources.",
-            "procedure": "Run workstation::recording::tests in the full crate, including separate pending-take/document capacity boundaries and large-import monitoring/playback transitions. Run full_song_preview_drop_play_and_preview_again with WORMWOOD_TEST_IMPORTED_SONGS=1 to exercise the actual imported file through preview, CaptureInput, timeline PCM and preview again. Native hardware, capture preamp hosting, MIDI take recording and playlist selection remain integration obligations."
+            "expectation": "The original startRecording arm latch, selected-source capture, DawAudioPlaylists Trim replacement and DawClipSystem loop segment insertion are preserved. Missing input is reported and does not create a fabricated silent take. Capture clock discontinuity, invalid samples and memory/source/clip overflow reject before publishing any partial recorder or document state. Native recording uses a private disk spool per take and read-only mappings on commit, with punch selection applied before recording. Memory-only targets share one 67,108,864-value resident PCM budget across pending takes and imports. Monitoring and playback remain available for full-song documents.",
+            "procedure": "Run workstation::recording::tests in the full crate, including punch across loop boundaries, native disk-backed PCM and resident fallback capacity boundaries and large-import monitoring/playback transitions. Run full_song_preview_drop_play_and_preview_again with WORMWOOD_TEST_IMPORTED_SONGS=1 to exercise the actual imported file through preview, CaptureInput, timeline PCM and preview again. Native hardware, capture preamp hosting, MIDI take recording and playlist selection remain integration obligations."
           }
         ]
       },
@@ -823,6 +829,8 @@
         "sources": [
           "Workstation/AudioPlaylists.rs",
           "Workstation/Recording.rs",
+          "Workstation/Pcm.rs",
+          "Platform/PcmFile.rs",
           "Workstation/Document.rs",
           "BaseSystem/LayerOne/PluginConnectionSystem.rs",
           "Audio/Plugins/native/Bridge.mm"
@@ -1016,9 +1024,9 @@
       },
       {
         "id": "output_bus_components",
-        "description": "Matrix buses route stem sums to physical array feeds. Parallel mix buses process independent monitor FX chains and sum without normalization. Neither creates timeline lanes.",
+        "description": "Four mono matrix outputs feed Direct Out by default. Each matrix can instead feed one optional listening Mix Bus or be disconnected. Mix buses sum only their assigned matrix signals, process their own stereo inserts and gain, and feed the monitor. Neither creates editable timeline lanes.",
         "retention": "supported",
-        "selection": "Four matrix buses L/S/FF/R and one clean mix bus exist by default; timeline starts empty. Stem export remains pre-mix. Deleting a bus retains dormant insert ownership for content Undo; IDs owning retained inserts cannot be reused.",
+        "selection": "December 18 author correction retires the mandatory clean Mix Bus and implicit parallel copies. A new session has four matrices and no mix bus. Removing a mix restores its assigned direct channels. Stem export stays upstream. Deleting a bus retains dormant insert ownership for content Undo; IDs owning retained inserts cannot be reused.",
         "implements": [
           "Snapshot",
           "PutBus",
@@ -1028,6 +1036,9 @@
         ],
         "sources": [
           "Workstation/Buses.rs",
+          "Workstation/Project.rs",
+          "Workstation/Export.rs",
+          "Workstation/MixPreview.rs",
           "Workstation/Playback.rs",
           "Workstation/Undo.rs",
           "Audio/Transport.rs"
@@ -1036,14 +1047,14 @@
           {
             "id": "bus_signal_isolation",
             "kind": "behavior",
-            "expectation": "Mix FX and mix deletion cannot alter LSFFR stems or physical matrix feeds. Multiple unity mixes double monitor PCM.",
-            "procedure": "Run workstation::buses::tests and native workstation review including bus drag creation, meter selection/Delete, I/O cycling, mix FX, array playback and stem WAV export."
+            "expectation": "Without a Mix Bus all four matrix outputs are audible. An empty mix adds no signal or latency. Repatching one matrix removes its direct feed, preserving the others. Verify mute, delay compensation, Undo, project restore, preview, and stereo export. Mix FX do not reach the array or four-stem export.",
+            "procedure": "Run workstation::buses::tests, workstation_output_bus, matrix_routes_survive_save, export and mix_preview tests. Review native bus creation, routing, insert FX, theatre playback and WAV export separately."
           }
         ]
       },
       {
         "id": "isolated_master_preview",
-        "description": "Incrementally render the complete master monitor mix with separate plugin instances, existing clip DSP and bus processing. Cache 128 stereo peak columns and a bounded 8192-point stereo-power spectrum on the serialized preparation side. Revision or plugin-state changes replace pending/completed results; no audio callback analysis, document edits or undo entries. Rendering pauses while both display consumers are hidden and resumes from the retained valid cache. Native editor parameter observations remain on the control thread. Optional kind audio/midi/both and track identity select only the isolated analysis copy. A track source uses its post-fader stereo output before master buses; mix source retains bus processing. Unspecified selection preserves complete master analysis. Optional start_seconds/end_seconds restrict analysis to a visible section with FFT context. Stateless sources seek to that section; stateful inserts retain all preceding render history. The piano room coalesces replacement requests for 100 ms before cloning or rendering, and uses a single stereo JSON tap with reused FFT scratch buffers.",
+        "description": "Incrementally render the stereo monitor signal with separate plugin instances, existing clip DSP and bus processing. Cache 128 stereo peak columns and a bounded 8192-point stereo-power spectrum on the serialized preparation side. Revision or plugin-state changes replace pending/completed results; no audio callback analysis, document edits or undo entries. Rendering pauses while both display consumers are hidden and resumes from the retained valid cache. Native editor parameter observations remain on the control thread. Optional kind audio/midi/both and track identity select only the isolated analysis copy. A track source uses its post-fader stereo output before the matrices. The monitor source retains bus processing. Unspecified selection preserves complete master analysis. Optional start_seconds/end_seconds restrict analysis to a visible section with FFT context. Stateless sources seek to that section; stateful inserts retain all preceding render history. The piano room coalesces replacement requests for 100 ms before cloning or rendering, and uses a single stereo JSON tap with reused FFT scratch buffers.",
         "retention": "supported",
         "selection": "Explicit MixPreview polls from AudioWorkstationSystem.Step.",
         "implements": [

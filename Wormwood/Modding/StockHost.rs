@@ -19,7 +19,7 @@ pub(crate) fn catalog() -> Vec<Value> {
     DEVICES
         .iter()
         .filter(|(id, _, _)| {
-            if *id == "in-the-box-midi" && crate::platform_profile::CURRENT != crate::platform_profile::Target::MacOS { return false }
+            if *id == "in-the-box-midi" && !crate::platform_profile::CURRENT.native_stock_editor() { return false }
             crate::modding::active_package_root(id.strip_suffix("-midi").unwrap_or(id))
             .is_some()
         })
@@ -58,6 +58,31 @@ impl Device {
     }
     pub fn parameters(&self) -> Value {
         Value::Array(self.parameters.iter().map(|(p,default,_)|json!({"id":p.id,"name":p.name,"label":p.name,"writable":true,"value":p.value,"default":default,"text":format!("{:.1}%",p.value*100.)})).collect())
+    }
+    // A native mod's own editor writes directly to its processor. The cached
+    // authored values only see changes made through Mirror's inline controls.
+    fn read_editor_parameter(&mut self, id: u32) -> Result<f64, String> {
+        let value = match self.engine.control(mirror_stock_api::READ_PARAMETER, &id.to_le_bytes()) {
+            Ok(bytes) => f64::from_le_bytes(bytes.try_into().map_err(|_| "Invalid parameter reply")?),
+            // Older v1 modules only have a complete processor-side listing.
+            Err(_) => self.engine.parameters().into_iter().find(|p| p.id == id)
+                .ok_or("Unknown stock parameter")?.value,
+        };
+        if !(0.0..=1.0).contains(&value) {
+            return Err("Invalid editor parameter value".into());
+        }
+        // An editor move bypasses set(authored=true). Keep its base value
+        // for reset_automation and save, without promoting playback to an edit.
+        let index = id as usize;
+        let slot = if self.parameters.get(index).is_some_and(|(p,_,_)| p.id==id) {
+            self.parameters.get_mut(index)
+        } else {
+            self.parameters.iter_mut().find(|(p,_,_)| p.id==id)
+        };
+        if let Some((param,_,None)) = slot {
+            param.value = value;
+        }
+        Ok(value)
     }
     pub fn set(&mut self, id: u32, value: f64, authored: bool) -> Result<(), String> {
         let p = self
@@ -199,6 +224,11 @@ mod desktop {
                               u32::from_le_bytes(bytes[4..8].try_into().unwrap())]))
                 }
                 Some("parameters") => Ok(d.parameters()),
+                Some("read_editor_parameter") => {
+                    let id = q["id"].as_u64().and_then(|i| u32::try_from(i).ok())
+                        .ok_or("Invalid parameter ID")?;
+                    Ok(json!(d.read_editor_parameter(id)?))
+                }
                 Some("save") => Ok(json!(d.save()?)),
                 Some("restore") => {
                     let bytes: Vec<u8> =
