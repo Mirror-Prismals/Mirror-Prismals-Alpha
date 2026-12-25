@@ -304,9 +304,10 @@ public:
     }
     Steinberg::uint32 PLUGIN_API addRef() override{return ++refs;}
     Steinberg::uint32 PLUGIN_API release() override{auto n=--refs;if(!n)delete this;return n;}
-    Steinberg::tresult PLUGIN_API beginEdit(Steinberg::Vst::ParamID) override{return Steinberg::kResultOk;}
+    Steinberg::tresult PLUGIN_API beginEdit(Steinberg::Vst::ParamID id) override{plugin.editorTouch.store(uint64_t(id)+1);return Steinberg::kResultOk;}
     Steinberg::tresult PLUGIN_API endEdit(Steinberg::Vst::ParamID) override{return Steinberg::kResultOk;}
     Steinberg::tresult PLUGIN_API performEdit(Steinberg::Vst::ParamID id,double v) override{
+        plugin.editorTouch.store(uint64_t(id)+1);
         return plugin.pending.publish(id,v)?Steinberg::kResultOk:Steinberg::kResultFalse;
     }
     Steinberg::tresult PLUGIN_API restartComponent(Steinberg::int32 flags) override{

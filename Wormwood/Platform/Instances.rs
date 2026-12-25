@@ -59,6 +59,15 @@ pub fn directory() -> Result<PathBuf, String> {
 
 #[cfg(not(target_os = "ios"))]
 pub fn directory() -> Result<PathBuf, String> {
+    // The launcher and the game must see the same profiles and world
+    // sessions even when a removable library has a new mount point.
+    if let Some(root) = std::env::var_os("MIRROR_PORTABLE_ROOT") {
+        let root = PathBuf::from(root);
+        if !root.is_absolute() || !root.is_dir() {
+            return Err("Mirror portable storage is unavailable".into());
+        }
+        return Ok(root.join("Instances"));
+    }
     let home =
         PathBuf::from(std::env::var_os("HOME").ok_or("No home directory for Mirror instances")?);
     let base = if cfg!(target_os = "macos") {
@@ -107,7 +116,9 @@ pub fn get(id: &str) -> Result<Instance, String> {
             // Only a user's explicitly saved old selection is inherited. In
             // particular the old bundled Color Distortion default is ignored.
             let mut enabled = Vec::new();
-            if cfg!(target_os = "macos") {
+            // Only Standard's parent is Application Support. A portable
+            // library must never probe a sibling directory on the drive.
+            if cfg!(target_os = "macos") && std::env::var_os("MIRROR_PORTABLE_ROOT").is_none() {
                 let legacy = directory()?
                     .parent()
                     .unwrap()

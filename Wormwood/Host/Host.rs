@@ -470,7 +470,10 @@ fn check_payload(kind: &str, value: &Value) -> bool {
             let r=&value["range"];
             let point=|v:&Value|v.as_array().is_some_and(|a|a.len()==2&&a.iter().all(|n|n.as_f64().is_some_and(|n|n.is_finite()&&n.abs()<=32768.)));
             let selection=r.get("rect").is_none()||(rect(&r["rect"])&&r["holes"].as_array().is_some_and(|a|a.len()<=129&&a.iter().all(rect)));
-            let fades=r.get("fades").is_none()||r["fades"].as_array().is_some_and(|a|a.len()<=128&&a.iter().all(|f|{let cc=f["kind"]=="cc";if f["kind"]=="meter" {return rect(&f["clip"])&&f["reading"].as_str().is_some_and(|s|s.len()<=128&&!s.chars().any(char::is_control))&&f["ticks"].as_array().is_some_and(|a|a.len()<=512&&a.iter().all(|t|t["x"].as_f64().is_some_and(|v|v.is_finite()&&v.abs()<=32768.)&&t["bar"].is_boolean()&&t["label"].as_str().is_some_and(|s|s.len()<=32&&!s.chars().any(char::is_control))));}if f["kind"]=="cc3d" {return rect(&f["clip"])&&f["mesh"].as_array().is_some_and(|mesh|mesh.len()<=3584&&mesh.iter().all(|face|face["polygon"].as_array().is_some_and(|p|p.len()==4&&p.iter().all(point))&&face["color"].as_array().is_some_and(|c|c.len()==3&&c.iter().all(|v|v.as_f64().is_some_and(|v|v.is_finite()&&(0. ..=255.).contains(&v))))));}rect(&f["clip"])&&f["points"].as_array().is_some_and(|p|p.len()<=if cc{2050}else{35}&&p.iter().all(point))&&f["handles"].as_array().is_some_and(|p|p.len()<=if cc{2048}else{2}&&p.iter().all(point))}));
+            let bands_valid=|f:&Value|f.get("bands").is_none_or(|bands|f["kind"]=="cc" && bands.as_array().is_some_and(|a|
+                a.len()==7 && a.iter().all(|b|b["dy"].as_f64().is_some_and(|v|v.abs()<=12.)
+                && b["color"].as_array().is_some_and(|rgb|rgb.len()==3 && rgb.iter().all(|n|n.as_f64().is_some_and(|v|(0.0..=1.).contains(&v)))))));
+            let fades=r.get("fades").is_none()||r["fades"].as_array().is_some_and(|a|a.len()<=128&&a.iter().all(|f|{if !bands_valid(f){return false;}let cc=f["kind"]=="cc";if f["kind"]=="meter" {return rect(&f["clip"])&&f["reading"].as_str().is_some_and(|s|s.len()<=128&&!s.chars().any(char::is_control))&&f["ticks"].as_array().is_some_and(|a|a.len()<=512&&a.iter().all(|t|t["x"].as_f64().is_some_and(|v|v.is_finite()&&v.abs()<=32768.)&&t["bar"].is_boolean()&&t["label"].as_str().is_some_and(|s|s.len()<=32&&!s.chars().any(char::is_control))));}if f["kind"]=="cc3d" {return rect(&f["clip"])&&f["mesh"].as_array().is_some_and(|mesh|mesh.len()<=3584&&mesh.iter().all(|face|face["polygon"].as_array().is_some_and(|p|p.len()==4&&p.iter().all(point))&&face["color"].as_array().is_some_and(|c|c.len()==3&&c.iter().all(|v|v.as_f64().is_some_and(|v|v.is_finite()&&(0. ..=255.).contains(&v))))));}rect(&f["clip"])&&f["points"].as_array().is_some_and(|p|p.len()<=if cc{2050}else{35}&&p.iter().all(point))&&f["handles"].as_array().is_some_and(|p|p.len()<=if cc{2048}else{2}&&p.iter().all(point))}));
             check_payload("EntityRef",value)&&(r.is_null()||(r.is_object()&&selection&&fades&&(r.get("clip").is_none()||rect(&r["clip"]))&&(r.get("rect").is_some()||r.get("fades").is_some())))
         }
         "CursorLabelRequest" => {
@@ -671,6 +674,15 @@ fn check_payload(kind: &str, value: &Value) -> bool {
 }
 
 impl Host {
+    #[cfg(target_os="macos")]
+    pub(crate) fn check_stock_panel(root:&Path)->Result<(),String>{
+        let mut host=Self::load(root)?;
+        // Drive the diagnostic through the workstation's declared Step hooks.
+        host.stack.push((9001, "AudioWorkstationSystem.Step".into()));
+        let result=crate::workstation::plugin_inserts::rack::check_insert(&mut host);
+        host.stack.pop();
+        result
+    }
     pub(crate) fn load(root: &Path) -> Result<Self, String> {
         Self::load_paths(root, &root.join("output"))
     }
@@ -1317,13 +1329,25 @@ impl Host {
         result?;
         if verify && frames>=480 && procedure=="planet_surface" && self.system_enabled("EnvironmentAudioSystem") {
             let report:Value=serde_json::from_slice(&fs::read(self.output.join(format!("interactive-{backend}.json"))).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-            let audio=&report["environment_audio"];
-            if !audio["simulated_seconds"].as_f64().is_some_and(|seconds|seconds>=7.9)
-                || !audio["source_count_max"].as_u64().is_some_and(|count|(4..=17).contains(&count))
-                || !audio["native"]["stream_output_peak"].as_f64().is_some_and(|peak|peak>1e-6)
-                || audio["vm"]["render_errors"]!=0 || report["entities_remaining"]!=0 {
-                return Err(format!("enabled environment audio verification failed: {audio}"));
-            }
+            Self::verify_environment_audio(&report)?;
+        }
+        Ok(())
+    }
+    fn verify_environment_audio(report: &Value) -> Result<(), String> {
+        let audio = &report["environment_audio"];
+        // The 17 VM channels are not a population target. The environment
+        // checks its actual selected and routed emitters against local habitat.
+        let checks = [
+            ("simulation duration", audio["simulated_seconds"].as_f64().is_some_and(|s| s >= 7.9)),
+            ("habitat and listener routes", audio["source_check"]["passed"] == true),
+            ("native output", audio["native"]["stream_output_peak"].as_f64().is_some_and(|p| p > 1e-6)),
+            ("VM rendering", audio["vm"]["render_errors"] == 0),
+            ("entity cleanup", report["entities_remaining"] == 0),
+        ];
+        let failures: Vec<_> = checks.into_iter().filter_map(|(name, ok)| (!ok).then_some(name)).collect();
+        if !failures.is_empty() {
+            return Err(format!("enabled environment audio verification failed: {}. Remaining entities {}. {audio}",
+                               failures.join(", "), report["entities_remaining"]));
         }
         Ok(())
     }
@@ -1688,7 +1712,7 @@ impl Host {
         self.invoke_numeric_input("GraphicsConnectionSystem.SetView",input,|h|
             crate::base_system::layer_one::graphics_connection_system::set_view_numeric(h,input,&triangles,plants))
     }
-    pub(crate) fn set_scene_view_water(&mut self,input:&Value,triangles:&[[f32;24]],plants:Option<crate::vegetation::packet::Packet>,water:&[crate::water::presentation::Packet])->Result<Value,String>{
+    pub(crate) fn set_scene_view_water(&mut self,input:&Value,triangles:&[[f32;24]],plants:Option<crate::vegetation::packet::ValidatedPacket>,water:&[crate::water::presentation::Packet])->Result<Value,String>{
         self.invoke_numeric_input("GraphicsConnectionSystem.SetView",input,|h|crate::base_system::layer_one::graphics_connection_system::set_view_water_numeric(h,input,triangles,plants,water))
     }
     pub(crate) fn set_workstation_view(&mut self, entity:u64, triangles:&[[f32;24]], rows:&[[f32;4]], capture:bool)->Result<Value,String> {
@@ -1701,6 +1725,11 @@ impl Host {
     }
     pub(crate) fn material_vertices(&mut self,eye:[f64;3],forward:[f64;3],up:[f64;3],aspect:f64)->Result<Vec<[f64;6]>,String> {
         self.invoke_numeric("PhysicsSystem.GameFrame",|h|h.physics.game_vertices(eye,forward,up,aspect))
+    }
+    pub(crate) fn create_material_instance(&mut self, template: &'static crate::base_entity::MaterialTemplate)->Result<u64,String> {
+        self.invoke_numeric_input("EntitySystem.Create",&json!({"kind":"visual","shader":"material_surface"}),|h|{
+            crate::base_system::layer_two::entity_system::create_material(h,template)
+        })
     }
     pub(crate) fn entity_snapshot(&mut self,id:u64)->Result<crate::base_entity::Entity,String> {
         self.invoke_numeric_input("EntitySystem.Get",&json!({"entity":id}),|h|h.entities.snapshot(id))
@@ -2249,6 +2278,28 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_check_requires_signal_duration_rendering_and_cleanup() {
+        let dry = json!({"entities_remaining":0,"environment_audio":{
+            "simulated_seconds":8.,"source_count_max":2,"source_check":{"passed":true},
+            "native":{"stream_output_peak":0.01},"vm":{"render_errors":0}
+        }});
+        Host::verify_environment_audio(&dry).unwrap();
+        for (path, value) in [
+            ("/environment_audio/source_check", Value::Null),
+            ("/environment_audio/source_check/passed", json!(false)),
+            ("/environment_audio/simulated_seconds", json!(7.)),
+            ("/environment_audio/native/stream_output_peak", json!(0.)),
+            ("/environment_audio/vm/render_errors", json!(1)),
+            ("/entities_remaining", json!(1)),
+        ] {
+            let mut bad = dry.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert!(Host::verify_environment_audio(&bad).is_err(), "{path}");
+        }
+    }
+
     #[cfg(target_os="macos")]
     #[test]
     fn ambient_session_reuses_requests_and_releases_entities() {
@@ -4656,6 +4707,15 @@ mod glasses_tests;
 
 #[cfg(test)]mod stage_cc_overlay_tests {
  use super::*;
+ #[test]fn cc_shared_curve_checks_each_ribbon_style(){
+  let bands=vec![json!({"dy":1.5,"color":[1.,0.,0.]});7];
+  let mut v=json!({"entity":1,"range":{"fades":[{"kind":"cc","clip":[0.,0.,200.,100.],"points":[],"handles":[],"bands":bands}]}});
+  assert!(check_payload("SelectionRangeRequest",&v));
+  v["range"]["fades"][0]["bands"][2]["dy"]=json!(999.);
+  assert!(!check_payload("SelectionRangeRequest",&v));
+  v["range"]["fades"][0]["bands"]=json!([]);
+  assert!(!check_payload("SelectionRangeRequest",&v));
+ }
  #[test]fn cc_curve_overlay_accepts_document_point_capacity_without_relaxing_audio_fades(){
   let points=vec![json!([100.,100.]);2048];let mut v=json!({"entity":1,"range":{"fades":[{"kind":"cc","clip":[0.,0.,200.,100.],"points":points,"handles":points}]}});
   assert!(check_payload("SelectionRangeRequest",&v));

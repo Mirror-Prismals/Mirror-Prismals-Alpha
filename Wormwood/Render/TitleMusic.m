@@ -88,7 +88,7 @@ bool ww_title_music_playlist(const char *json) {
 // Onboarding is UI audio: it must remain audible before the DAW device is ready.
 // This adapter opens output only and never asks for microphone access.
 @interface MirrorOnboardingAudio:NSObject
-@property(nonatomic,strong) AVAudioPlayer *song;
+@property(atomic,strong) AVAudioPlayer *song;
 @property(nonatomic,strong) AVAudioEngine *engine;
 @property(nonatomic,strong) NSMutableArray<AVAudioPlayerNode *> *voices;
 @property(nonatomic) NSUInteger nextVoice;
@@ -122,4 +122,17 @@ bool ww_title_music_playlist(const char *json) {
  AVAudioPlayerNode *voice=self.voices[self.nextVoice++%self.voices.count];[voice stop];[voice scheduleBuffer:pcm completionHandler:nil];[voice play];return YES;
 }
 @end
-static bool ww_onboarding_audio_command(NSDictionary *command){static MirrorOnboardingAudio *audio;static dispatch_once_t once;dispatch_once(&once,^{audio=[MirrorOnboardingAudio new];});@try{return [audio command:command];}@catch(NSException *e){fprintf(stderr,"Onboarding audio: %s\n",e.reason.UTF8String);return false;}}
+static MirrorOnboardingAudio *onboardingPlayer(void) {
+ static MirrorOnboardingAudio *audio;
+ static dispatch_once_t once;
+ dispatch_once(&once,^{audio=[MirrorOnboardingAudio new];});
+ return audio;
+}
+// The renderer only observes the clock. Never queue behind cue playback.
+double ww_onboarding_seconds(void) {
+ AVAudioPlayer *song=onboardingPlayer().song;
+ return song.isPlaying ? song.currentTime : -1.0;
+}
+static bool ww_onboarding_audio_command(NSDictionary *command){
+ MirrorOnboardingAudio *audio=onboardingPlayer();
+ @try{return [audio command:command];}@catch(NSException *e){fprintf(stderr,"Onboarding audio: %s\n",e.reason.UTF8String);return false;}}

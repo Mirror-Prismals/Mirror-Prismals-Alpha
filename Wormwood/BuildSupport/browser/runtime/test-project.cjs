@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 async function documentIn(page){return page.evaluate(async()=>{const {openSaves}=await import(new URL('./Storage.mjs',document.baseURI));const file=(await(await openSaves()).load()).find(f=>f.path==='USER/Workstation/Current.wormwood');return file?JSON.parse(new TextDecoder().decode(file.bytes)):null;});}
-async function boot(page){await page.locator('#start button').click();await page.waitForFunction(()=>globalThis.mirrorStatus?.frame?.sprites>20,{},{timeout:120000});await page.waitForTimeout(2000);}
+async function boot(page){await page.locator('#start-button').click();await page.waitForFunction(()=>globalThis.mirrorStatus?.frame?.sprites>20,{},{timeout:120000});await page.waitForTimeout(2000);}
 (async()=>{
  const target=process.env.MIRROR_TEST_URL||'http://127.0.0.1:8770/';
  const standalone=new URL(target).searchParams.get('mode')!=='game';
@@ -13,11 +13,11 @@ async function boot(page){await page.locator('#start button').click();await page
   await page.goto(target);await boot(page);
   await page.mouse.move(145,251);await page.mouse.down();await page.waitForTimeout(250);await page.mouse.move(610,400,{steps:18});await page.waitForTimeout(250);await page.mouse.up();await page.waitForTimeout(2500);
   assert.equal(Object.keys((await documentIn(page)).tracks).length,1);
-  await page.mouse.move(380,350);await page.mouse.down();await page.waitForTimeout(300);await page.mouse.move(640,350,{steps:16});await page.waitForTimeout(300);await page.mouse.up();await page.waitForTimeout(500);
+  await page.mouse.move(485,386);await page.mouse.down();await page.waitForTimeout(300);await page.mouse.move(710,386,{steps:16});await page.waitForTimeout(300);await page.mouse.up();await page.waitForTimeout(500);
   await page.keyboard.press('Meta+Shift+KeyM');await page.waitForTimeout(3000);
   let doc=await documentIn(page);console.log('CREATED',JSON.stringify(doc));
   assert.equal(Object.keys(doc.clips).length,1,'Range shortcut creates a MIDI clip');
-  await page.mouse.click(450,350);await page.waitForTimeout(90);await page.mouse.click(450,350);await page.waitForTimeout(2000);
+  await page.mouse.click(550,386);await page.waitForTimeout(90);await page.mouse.click(550,386);await page.waitForTimeout(2000);
   console.log('EDITOR_TITLE',await page.title());
   assert.match(await page.title(),/Piano roll/);
   await page.screenshot({path:'output/browser-game/piano-running.png'});
@@ -35,7 +35,7 @@ async function boot(page){await page.locator('#start button').click();await page
   const restoredStandalone=new URL(process.env.MIRROR_TEST_RESTORE_URL||target).searchParams.get('mode')!=='game';
   if(restoredStandalone){
    assert.equal(await page.getByRole('button',{name:'Return to game'}).count(),0,'DAW-only pause menu must not promise an unavailable game transition');
-   await page.getByRole('button',{name:'Resume',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.pause-menu').hidden,{},{timeout:30000});assert.equal(await page.evaluate(()=>mirrorStatus.frame.workstation),true);
+   await page.getByRole('button',{name:/^(BACK TO WORKSTATION|Resume)$/i}).click();await page.waitForFunction(()=>!document.querySelector('[aria-label="Mirror pause menu"]:not([hidden]),.pause-menu:not([hidden])'),{},{timeout:30000});assert.equal(await page.evaluate(()=>mirrorStatus.frame.workstation),true);
   }else{await page.getByRole('button',{name:'Return to game'}).click();await page.waitForFunction(()=>mirrorStatus.frame.workstation===false,{},{timeout:30000});}
   await page.screenshot({path:'output/browser-game/game-running.png'});
   if(process.env.MIRROR_TEST_PUBLIC==='1'){assert.equal(await page.getByText('Session sync',{exact:true}).count(),0);assert.equal((await page.request.get(new URL('/host-bridge/session',target).href)).status(),404);assert.equal(await page.evaluate(()=>crossOriginIsolated),true);}

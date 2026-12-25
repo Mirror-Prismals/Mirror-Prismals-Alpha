@@ -45,9 +45,12 @@ impl AudioPreparationContext {
     }
 }
 impl AudioPreparationTransaction<'_> {
-    /// Typed projection of the registered Snapshot operation. Audio preparation
-    /// needs only its revision, not a cloned UI document and plugin catalog.
-    pub(crate) fn document_revision(&mut self) -> Result<u64, String> {
+    /// Same projection as control dispatch, under the existing transaction.
+    /// In particular a revision change never falls back to the UI snapshot.
+    pub(crate) fn transport_snapshot(
+        &mut self,
+        cached: Option<crate::workstation::TransportSnapshot>,
+    ) -> Result<crate::workstation::TransportSnapshot, String> {
         let target = "WorkstationDataSystem.Snapshot";
         let hook = self
             .context
@@ -60,18 +63,24 @@ impl AudioPreparationTransaction<'_> {
             self.context.identity, self.context.next
         );
         let start = std::time::Instant::now();
-        self.context.event(json!({"event":"started","thread":"audio_preparation","function":target,"invocation":invocation,"parent":self.context.parent,"audicle":self.context.audicle,"caller":"EnvironmentAudioSystem.Pump","input_type":hook.input,"projection":"document_revision"}));
-        let revision = self.document.document_revision();
-        self.context.event(json!({"event":"finished","thread":"audio_preparation","function":target,"invocation":invocation,"parent":self.context.parent,"audicle":self.context.audicle,"elapsed_us":start.elapsed().as_micros(),"output_type":hook.output,"projection":"document_revision"}));
-        Ok(revision)
+        self.context.event(json!({"event":"started","thread":"audio_preparation","function":target,"invocation":invocation,"parent":self.context.parent,"audicle":self.context.audicle,"caller":"EnvironmentAudioSystem.Pump","input_type":hook.input,"projection":"transport"}));
+        let snapshot = self.document.transport_snapshot(cached);
+        self.context.event(json!({"event":"finished","thread":"audio_preparation","function":target,"invocation":invocation,"parent":self.context.parent,"audicle":self.context.audicle,"elapsed_us":start.elapsed().as_micros(),"output_type":hook.output,"projection":"transport"}));
+        Ok(snapshot)
     }
     pub(crate) fn invoke(&mut self, target: &str, input: Value) -> Result<Value, String> {
+        self.invoke_borrowed(target, &input)
+    }
+
+    // Capture retains its accepted packet for observers. The serialized
+    // preparation dispatch reads that packet directly without a deep clone.
+    pub(crate) fn invoke_borrowed(&mut self, target:&str, input:&Value) -> Result<Value, String> {
         let hook = self
             .context
             .hooks
             .get(target)
             .ok_or("audio preparation hook is not authorized")?;
-        if !check_payload(&hook.input, &input) {
+        if !check_payload(&hook.input, input) {
             return Err(format!("invalid preparation input for {target}"));
         }
         self.context.next += 1;
@@ -82,7 +91,7 @@ impl AudioPreparationTransaction<'_> {
         let start = std::time::Instant::now();
         self.context.event(json!({"event":"started","thread":"audio_preparation","function":target,"invocation":invocation,"parent":self.context.parent,"audicle":self.context.audicle,"caller":"EnvironmentAudioSystem.Pump","input_type":hook.input}));
         let result =
-            crate::workstation::dispatch(self.document, target.rsplit('.').next().unwrap(), &input)
+            crate::workstation::dispatch(self.document, target.rsplit('.').next().unwrap(), input)
                 .and_then(|v| {
                     if check_payload(&hook.output, &v) {
                         Ok(v)
@@ -95,6 +104,21 @@ impl AudioPreparationTransaction<'_> {
     }
 }
 impl Host {
+    pub(crate) fn transport_snapshot(
+        &mut self,
+        cached: Option<crate::workstation::TransportSnapshot>,
+    ) -> Result<crate::workstation::TransportSnapshot, String> {
+        self.invoke_numeric("WorkstationDataSystem.Snapshot", |host| {
+            host.workstation.with(|doc| Ok(doc.transport_snapshot(cached)))
+        })
+    }
+
+    pub(crate) fn has_midi_track(&mut self, id: &str) -> Result<bool, String> {
+        self.invoke_numeric("WorkstationDataSystem.Snapshot", |host| {
+            host.workstation.with(|doc| Ok(doc.has_midi_track(id)))
+        })
+    }
+
     pub(crate) fn audio_preparation_context(&mut self) -> Result<AudioPreparationContext, String> {
         if self.halt {
             return Err("execution halted by circuit breaker".into());
@@ -174,6 +198,23 @@ mod audio_preparation_context_tests {
             crate::platform_runtime::process_id()
         ));
         Host::load_paths(Path::new(env!("CARGO_MANIFEST_DIR")), &output).unwrap()
+    }
+    #[test]
+    fn preparation_and_control_share_a_typed_snapshot_after_edits() {
+        let mut host = host("transport-projection");
+        let mut context = host.audio_preparation_context().unwrap();
+        let empty = host.transport_snapshot(None).unwrap();
+        host.invoke("WorkstationDataSystem.PutTrack", json!({
+            "document_revision": empty.revision, "id": "m", "name": "Keys", "kind": "midi"
+        })).unwrap();
+        assert!(host.has_midi_track("m").unwrap());
+        let updated = context.with_document(|doc| doc.transport_snapshot(Some(empty))).unwrap();
+        assert_ne!(updated.revision, empty.revision);
+        assert_eq!(updated, host.transport_snapshot(None).unwrap());
+        let output = host.output.clone();
+        drop(context);
+        drop(host);
+        let _ = fs::remove_dir_all(output);
     }
     #[test]
     fn preparation_context_rejects_control_hooks_and_preserves_named_observations() {

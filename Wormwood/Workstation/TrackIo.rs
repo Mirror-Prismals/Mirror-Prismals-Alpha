@@ -79,9 +79,10 @@ impl TrackIo {
         else {"VM1".into()}
     }
 }
-pub(crate) fn next_arm(current:u8)->u8 {if current==0 {3}else if current==3 {1}else{0}}
-pub(crate) fn crosswalk_palette(arm:u8, recording:bool, seconds:f64)->usize {
-    if arm==3 {1} else if matches!(arm,1|2) && (!recording || seconds.max(0.).rem_euclid(1.)<0.5) {2} else {0}
+pub(crate) fn next_arm(current:u8)->u8 {if matches!(current,1|2) {0}else{1}}
+pub(crate) fn crosswalk_palette(arm:u8, recording:bool)->usize {
+    // Legacy mode 3 was monitor-only. Never silently arm it.
+    if !matches!(arm,1|2) {0} else if recording {2} else {1}
 }
 fn next_destination(track:&Value,tracks:&[Value])->String{
  let current=track["output"].as_str().unwrap_or("");
@@ -140,6 +141,7 @@ fn io(track:&Value)->TrackIo {
 }
 #[derive(Default)]
 pub(crate) struct Ui {
+    pub active_record_tracks:Value,
     pub page:usize,
     pub lane_layout:usize,
     pub follow_playhead:bool,
@@ -160,6 +162,7 @@ pub(crate) struct Ui {
     theatre:Option<bool>,
     audio_rays:bool,
     pub noise_canceling_off:bool,
+    pub edge_hover:bool,
     panel_animations_off:bool,
     loop_enabled:bool,
     headset_view:Option<bool>,
@@ -191,12 +194,13 @@ impl Ui {
                 Control{rect:[0.;4],track:String::new(),key:"drum_rack",text:"DRUM RACK".into(),active:false,arm:0,crosswalk:false},
                 Control{rect:[0.;4],track:String::new(),key:"audio_rays",text:if self.audio_rays{"RAYS ON"}else{"RAYS OFF"}.into(),active:self.audio_rays,arm:0,crosswalk:false}];
             controls.push(Control{rect:[0.;4],track:String::new(),key:"noise_canceling",text:"NOISE CANCELING".into(),active:!self.noise_canceling_off,arm:0,crosswalk:false});
+            controls.push(Control{rect:[0.;4],track:String::new(),key:"edge_hover",text:"EDGE HOVER".into(),active:self.edge_hover,arm:0,crosswalk:false});
             controls.push(Control{rect:[0.;4],track:String::new(),key:"panel_animations",text:if self.panel_animations_off{"ANIMATE OFF"}else{"ANIMATE ON"}.into(),active:!self.panel_animations_off,arm:0,crosswalk:false});
             if let Some(enabled)=self.theatre {controls.push(Control{rect:[0.;4],track:String::new(),key:"theatre",text:if enabled{"SPEAKERS ON"}else{"SPEAKERS OFF"}.into(),active:enabled,arm:0,crosswalk:false});}
             if let Some(camera)=self.headset_view {controls.push(Control{rect:[0.;4],track:String::new(),key:"headset_view",text:if camera{"CAMERAS"}else{"PLAYER VIEW"}.into(),active:camera,arm:0,crosswalk:false});}
             controls.push(Control{rect:[0.;4],track:String::new(),key:"input_monitoring",text:if self.input_monitoring_visible{"INPUT ON"}else{"INPUT OFF"}.into(),active:self.input_monitoring_visible,arm:0,crosswalk:false});
             controls.push(Control{rect:[0.;4],track:String::new(),key:"follow",text:if self.follow_playhead{"FOLLOW ON"}else{"FOLLOW OFF"}.into(),active:self.follow_playhead,arm:0,crosswalk:false});
-            for (key,text) in [("load","LOAD"),("save","SAVE"),("origami","ORIGAMI")] {
+            for (key,text) in [("settings","SETTINGS"),("load","LOAD"),("save","SAVE"),("origami","ORIGAMI")] {
                 let mode=self.origami_mode;
                 let display=if key=="origami"{mode.map_or(text,|m|m.caption())}else{text};
                 controls.push(Control{rect:[0.;4],track:String::new(),key,text:display.into(),active:key=="origami"&&mode.is_some_and(|m|m!=super::origami_control::Mode::Off),arm:0,crosswalk:false});
@@ -293,6 +297,7 @@ impl Ui {
         if let Some((target,key))=activation.filter(|(_,key)|!super::routing_rack::is_port(key)) {
             if let Some(control)=controls.iter().find(|c|c.track==target&&c.key==key) {
                 if matches!(key,"load"|"save") {action=Some(json!({"project_save":key=="save"}));
+                } else if key=="settings" {action=Some(json!({"open_settings":true}));
                 } else if key=="origami" {action=Some(json!({"origami_cycle":true}));
                 } else if key=="lane_layout" {action=Some(json!({"lane_layout_cycle":true}));
                 } else if key=="import_audio" {action=Some(json!({"import_audio_files":true}));
@@ -301,6 +306,7 @@ impl Ui {
                 } else if key=="input_monitoring" {action=Some(json!({"input_monitoring_visible":!self.input_monitoring_visible}));
                 } else if key=="follow" {action=Some(json!({"follow_playhead":!self.follow_playhead}));
                 } else if key=="loop" {action=Some(json!({"loop_toggle":true}));
+                } else if key=="edge_hover" {action=Some(json!({"edge_hover":!self.edge_hover}));
                 } else if key=="panel_animations" {action=Some(json!({"panel_animations":self.panel_animations_off}));
                 } else if key=="noise_canceling" {action=Some(json!({"noise_canceling":self.noise_canceling_off}));
                 } else if key=="audio_rays" {action=Some(json!({"audio_rays":!self.audio_rays}));
@@ -353,7 +359,7 @@ impl Ui {
         self.present(snapshot,rect,&controls,recording,time);
         Ok(action)
     }
-    fn present(&mut self,snapshot:&Value,rect:[f64;4],controls:&[Control],recording:bool,time:f64) {
+    fn present(&mut self,snapshot:&Value,rect:[f64;4],controls:&[Control],recording:bool,_time:f64) {
         let tracks=snapshot["tracks"].as_array();
         let rack=if self.page==0 {self.rack.presentation(snapshot,rect,self.scroll,controls,self.matrix_colors)}else{Value::Null};
         let input_notice=(self.page==0&&!self.virtual_mic_available&&tracks.is_some_and(|tracks|tracks.iter().any(|t|t["kind"]=="audio"&&io(t).input_label(0)=="VM1")))
@@ -365,7 +371,7 @@ impl Ui {
             "source_available":if c.key=="input"{Some(if c.text=="Desktop Audio"{self.desktop_available}else{c.text!="VM1"||self.virtual_mic_available})}else{None},
             "unavailable_reason":if c.key=="input"&&c.text=="Desktop Audio"&&!self.desktop_available{Some(self.desktop_error.as_deref().unwrap_or("Desktop audio capture pending"))}else if c.key=="input"&&c.text=="VM1"&&!self.virtual_mic_available{Some("No virtual microphone input")}else{None},
             "pressed":self.pressed_control.as_ref().is_some_and(|(track,key)|track==&c.track&&*key==c.key),
-            "crosswalk_palette":crosswalk_palette(c.arm,recording&&snapshot["recording"]["record_enabled_tracks"].as_array().is_some_and(|ids|ids.iter().any(|id|id==&c.track)),time)
+            "crosswalk_palette":crosswalk_palette(c.arm,recording&&self.active_record_tracks.as_array().is_some_and(|ids|ids.iter().any(|id|id==&c.track)))
         })).collect::<Vec<_>>()});
     }
     // Refresh an accepted or rejected edit without sampling pointer edges twice
@@ -449,14 +455,13 @@ pub(crate) fn layout(tracks:&[Value],panel:[f64;4],scroll:f64,physical_inputs:us
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn original_states_and_blink_boundaries(){
-        assert_eq!((next_arm(0),next_arm(3),next_arm(1),next_arm(2)),(3,1,0,0));
+    #[test] fn binary_arm_and_active_capture(){
+        assert_eq!((next_arm(0),next_arm(3),next_arm(1),next_arm(2)),(1,1,0,0));
         for mode in 0..3 {for arm in 0..4 {let s=TrackIo{arm_mode:arm,input_monitor_mode:mode,..TrackIo::new("audio")};
             assert_eq!(s.monitors_input(),mode==2||(mode==1&&arm>0));assert_eq!(s.records(),arm==1||arm==2);}}
         assert_eq!(TrackIo::new("audio").input_monitor_mode,0);assert_eq!(TrackIo::new("midi").input_monitor_mode,2);
-        for time in [0.,0.499999,0.5,0.999999,1.] {assert_eq!(crosswalk_palette(3,true,time),1);assert_eq!(crosswalk_palette(0,true,time),0);}
-        assert_eq!([0.,0.499999,0.5,0.999999,1.].map(|t|crosswalk_palette(1,true,t)),[2,2,0,0,2]);
-        assert_eq!(crosswalk_palette(2,false,0.7),2);
+        assert_eq!([0,1,2,3].map(|arm|crosswalk_palette(arm,false)),[0,1,1,0]);
+        assert_eq!([0,1,2,3].map(|arm|crosswalk_palette(arm,true)),[0,2,2,0]);
     }
     #[test] fn physical_vm_stereo_cycle_and_bus_order(){
         let mut s=TrackIo::new("audio");let mut labels=Vec::new();for _ in 0..5{labels.push(s.input_label(2));s=s.cycle_input(2);}
@@ -497,18 +502,20 @@ mod tests {
         assert!(ui.presentation()["controls"].as_array().unwrap().is_empty());
     }
 
-    #[test] fn page_two_settings_is_not_a_track_action() {
+    #[test] fn gear_opens_settings_on_click() {
         let mut ui=Ui::default();ui.page=1;
         let mut motion=super::super::panel_motion::State::default();motion.set_all_open(true);motion.advance(1.);
         let view=Viewport{width:1600.,height:1000.,canvas_scale:1.};let options=Options::default();
         let doc=json!({"revision":0,"tracks":[]});
         ui.update(&doc,&Input::default(),view,&motion.snapshot(),options,0,false,false,0.).unwrap();
-        assert!(ui.presentation()["controls"].as_array().unwrap().iter().all(|c|c["key"]!="settings"));
-        // Ignore a delayed activation retained across an old layout or a
-        // document change rather than treating it as a track edit.
-        ui.pending_control=Some((String::new(),"settings"));
-        let input=Input{pointer:Some([0.,0.]),..Default::default()};
-        assert!(ui.update(&doc,&input,view,&motion.snapshot(),options,0,false,false,0.).unwrap().is_none());
+        let button=test_control(&ui,"settings");
+        let r:[f64;4]=serde_json::from_value(button["rect"].clone()).unwrap();
+        let mut input=Input{pointer:Some([r[0]+r[2]/2.,r[1]+r[3]/2.]),left:true,..Default::default()};
+        let mut click=|input:&Input| ui.update(&doc,input,view,&motion.snapshot(),options,0,false,false,0.).unwrap();
+        assert!(click(&input).is_none());
+        input.left=false;
+        assert!(click(&input).is_none());
+        assert_eq!(click(&input),Some(json!({"open_settings":true})));
     }
 
     #[test] fn release_on_same_button_activates_and_other_page_cancels(){
@@ -816,7 +823,7 @@ mod page_two_layout_tests {
                 let r=ui.options_grid().cell(panel,key).unwrap();
                 rects.push([r.x,r.y,r.width,r.height]);
             }
-            assert_eq!(rects.len(),17+theatre as usize+headset as usize);
+            assert_eq!(rects.len(),19+theatre as usize+headset as usize);
             for slot in 0..rects.len() {
                 let r=super::super::keyboard_toggle::option_rect(panel,slot);
                 assert!(rects.contains(&[r.x,r.y,r.width,r.height]),"empty slot {slot}");
@@ -835,11 +842,10 @@ mod page_two_layout_tests {
 
 #[cfg(test)] mod consolidated_settings_tests {
     use super::*;
-    #[test] fn second_page_keeps_project_and_origami_buttons_without_settings() {
+    #[test] fn second_page_has_one_settings_button() {
         let ui=Ui{page:1,..Default::default()};
         let controls=ui.controls(&[],[0.,0.,320.,900.],0, 1.0);
-        assert!(controls.iter().all(|c|c.key!="settings"));
-        for key in ["load","save","origami"] {
+        for key in ["settings","load","save","origami"] {
             assert_eq!(controls.iter().filter(|c|c.key==key).count(),1);
         }
         assert!(Ui::default().controls(&[],[0.,0.,320.,900.],0, 1.0).iter().all(|c|!matches!(c.key,"settings"|"load"|"save"|"origami")));
@@ -861,6 +867,31 @@ mod page_two_layout_tests {
 #[cfg(test)]
 mod panel_animation_option_tests {
     use super::*;
+    #[test]
+    fn edge_hover_option_reflects_preference_and_toggles_on_release() {
+        let mut ui = Ui::default();
+        assert!(ui.controls(&[], [0., 0., 300., 800.], 0, 1.).iter().all(|control| control.key != "edge_hover"));
+        ui.page = 1;
+        let mut motion = super::super::panel_motion::State::default();
+        motion.set_all_open(true);
+        motion.advance(1.);
+        let view = Viewport { width:1600., height:1000., canvas_scale:1. };
+        let options = Options::default();
+        let doc = json!({"revision":0,"tracks":[]});
+        ui.options_scroll=120.;
+        for enabled in [true, false] {
+            ui.edge_hover=enabled;
+            ui.refresh(&doc, view, &motion.snapshot(), options, 0, false, 0.).unwrap();
+            let control = test_control(&ui, "edge_hover");
+            assert_eq!(control["active"], enabled);
+            assert_eq!(control["text"], "EDGE HOVER");
+            let r:[f64;4] = serde_json::from_value(control["rect"].clone()).unwrap();
+            let point = [r[0]+r[2]*0.5, r[1]+r[3]*0.5];
+            let input = Input { pointer:Some(point), ..Default::default() };
+            assert!(ui.update_events(&doc, &input, view, &motion.snapshot(), options, 0, false, false, 0., &[(true,point),(false,point)]).unwrap().is_none());
+            assert_eq!(ui.update(&doc, &input, view, &motion.snapshot(), options, 0, false, false, 0.).unwrap(), Some(json!({"edge_hover":!enabled})));
+        }
+    }
     #[test]
     fn second_page_animation_option_reflects_preference_and_toggles_on_release() {
         let mut ui = Ui::default();

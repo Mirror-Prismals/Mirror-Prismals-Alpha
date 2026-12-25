@@ -136,6 +136,12 @@ def stage(workspace: Path, output: Path) -> dict:
     for folder in ("Wormwood", "Prismals"):
         records += copy_tree(workspace / folder, output, folder)
     records += copy_tree(workspace / "tools/mirror-release", output, "tools/mirror-release")
+    policy = workspace / "Wormwood/SECURITY.md"
+    if policy.is_symlink() or not policy.is_file():
+        raise ValueError("Missing regular Wormwood/SECURITY.md for the release")
+    dest = output / "SECURITY.md"
+    shutil.copyfile(policy, dest)
+    records.append({"path": "SECURITY.md", "bytes": dest.stat().st_size, "sha256": digest(dest)})
     workflow = workspace / "tools/mirror-release/source-release.yml"
     if workflow.exists():
         dest = output / ".github/workflows/source-release.yml"
@@ -214,6 +220,8 @@ def tracked_files(repository: Path, commit: str) -> tuple[str, dict[str, tuple[P
 def archive_members(product: str, tracked: dict) -> dict:
     prefix = "Wormwood" if product == "mirror" else "Prismals"
     result = {name: value for name, value in tracked.items() if name.startswith(prefix + "/")}
+    if "SECURITY.md" in tracked:
+        result[prefix + "/SECURITY.md"] = tracked["SECURITY.md"]
     for suffix in ("toml", "lock"):
         source = prefix + "/Cargo.standalone." + suffix
         if source not in result:

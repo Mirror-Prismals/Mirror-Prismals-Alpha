@@ -20,6 +20,8 @@ enum Core {
     Color(*mut color_distortion_ios_dsp::Kernel),
 }
 struct Effect {
+    #[cfg(feature="starried")]
+    peaks: [f32;2],
     core: Core,
     controls: Vec<Control>,
     held: [bool; 128],
@@ -165,6 +167,8 @@ impl Effect {
             _ => return None,
         };
         Some(Self {
+            #[cfg(feature="starried")]
+            peaks:[0.;2],
             core,
             controls,
             held: [false; 128],
@@ -249,10 +253,13 @@ impl Effect {
             }
             #[cfg(feature = "starried")]
             Core::Stars(p) => {
+                self.peaks=[0.;2];
                 let mut block = p.active_block();
                 for frame in frames {
+                    self.peaks[0]=self.peaks[0].max(frame[0].abs()).max(frame[1].abs());
                     let s = block.tick(frame[0] as f64, frame[1] as f64);
                     *frame = [s.l as f32, s.r as f32];
+                    self.peaks[1]=self.peaks[1].max(frame[0].abs()).max(frame[1].abs());
                 }
             }
             #[allow(unreachable_patterns)]
@@ -299,6 +306,26 @@ impl Effect {
     fn command(&mut self, op: u32, input: &[u8]) -> Result<Vec<u8>, String> {
         use mirror_stock_api::*;
         match op {
+            #[cfg(feature="starried")]
+            STARRIED_METERS => match &self.core {
+                Core::Stars(p) => {
+                    let mut values=Vec::with_capacity(187);
+                    values.extend(self.peaks);
+                    values.push(p.limiting_gain() as f32);
+                    for engine in 0..4 {
+                        let t=p.telemetry(engine).ok_or("Missing Starried engine")?;
+                        values.extend(t.activity);
+                        values.extend(t.real);
+                        values.extend(t.imag);
+                        values.extend(t.energy);
+                        values.extend(t.position);
+                        values.extend([t.heat_in,t.heat_out]);
+                    }
+                    Ok(values.into_iter().flat_map(f32::to_le_bytes).collect())
+                }
+                #[allow(unreachable_patterns)]
+                _=>Err("Not Starried".into()),
+            },
             PARAMETERS => serde_json::to_vec(
                 &self
                     .controls

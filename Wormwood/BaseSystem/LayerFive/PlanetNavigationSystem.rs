@@ -84,6 +84,14 @@ impl State {
         self.player.place_view(eye, [0., 0., 1.]);
         self.view = Value::Null;
     }
+    // Keep the saved standing pose on the rolling deck. Chair height changes
+    // affect the seated camera only. Use actual travel after collision checks.
+    fn roll_chair_exit(&mut self, before: V, after: V) {
+        if let Some((exit, _)) = &mut self.chair_seat {
+            exit[0] += after[0] - before[0];
+            exit[2] += after[2] - before[2];
+        }
+    }
     fn stand_from_chair(&mut self) -> bool {
         let Some((exit, height)) = self.chair_seat.take() else { return false };
         self.chair_claimed_f = true;
@@ -201,7 +209,7 @@ impl State {
     #[cfg(test)] pub(crate) fn place_portal_test_source(&mut self,p:V){self.player.place_spawn(p,[0.,0.,-1.]);self.portal_ready=true;}
     #[cfg(test)] pub(crate) fn set_camera_test_source(&mut self,view:Value){self.view=view;}
     fn snapshot(&self) -> Value {
-        json!({"chair_seated":self.chair_seat.is_some(),"position":self.player.position,"velocity":self.player.velocity,"right":self.player.right,"up":self.player.up,"forward":self.player.forward,"moving":self.event.is_some(),"medium":"planet","flying":self.player.flying,"cheats":self.player.cheats,"sound_speakers":self.show_sound_speakers,"night_vision":self.night_vision,"hide_clouds":self.hide_clouds,"noclip":self.player.noclip,"time_override_minutes":self.time_override_minutes,"grounded":self.player.grounded,"submerged":self.submerged,"realm":if crate::terrain::nightworld::active(self.player.position){"nightworld"}else{"overworld"},"portal_loading":self.portal_loading})
+        json!({"chair_seated":self.chair_seat.is_some(),"position":self.player.position,"velocity":self.player.velocity,"right":self.player.right,"up":self.player.up,"forward":self.player.forward,"moving":self.event.is_some(),"medium":"planet","flying":self.player.flying,"flight_step":self.player.flight_step,"cheats":self.player.cheats,"sound_speakers":self.show_sound_speakers,"night_vision":self.night_vision,"hide_clouds":self.hide_clouds,"noclip":self.player.noclip,"time_override_minutes":self.time_override_minutes,"grounded":self.player.grounded,"submerged":self.submerged,"swimming":self.player.swimming,"surfing":self.player.surfing,"realm":if crate::terrain::nightworld::active(self.player.position){"nightworld"}else{"overworld"},"portal_loading":self.portal_loading})
     }
 }
 fn chair_interaction(state:&mut State,host:&Host,input:&Value) {
@@ -211,6 +219,13 @@ fn chair_interaction(state:&mut State,host:&Host,input:&Value) {
             if input["reset"]==true {
                 if let Some((_,eye))=state.chair_seat.take(){state.player.settings.eye_height=eye;state.player.sitting=false;}
             } else if chair_press {
+                // Find a reachable spot beside the current chair. Sweep only
+                // on dismount, never on the navigation hot path.
+                if let (Some((exit,height)),Some(venue))=(&mut state.chair_seat,&host.theatre.venue) {
+                    if let Some(spot)=host.theatre.chair.standing_exit(host.theatre.local(*exit),*height,venue) {
+                        *exit=host.theatre.world(spot);
+                    }
+                }
                 if !state.stand_from_chair() && !state.player.flying && !state.player.noclip && host.theatre.venue.as_ref().is_some_and(|venue|
                     host.theatre.chair.targeted(host.theatre.local(state.player.position),state.player.forward,venue)) {
                     state.chair_claimed_f=true;
@@ -493,6 +508,11 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                         input["cheats"]["flight"] == true,
                         input["cheats"]["noclip"] == true,
                     )?;
+                    if state.player.cheats {
+                        if let Some(step) = input["cheats"]["flight_step"].as_u64() {
+                            state.player.flight_step = step.min(6) as u8;
+                        }
+                    }
                 }
                 for (key, pressed) in cheat_pressed.into_iter().enumerate() {
                     if pressed {
@@ -601,7 +621,8 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             }
             // Posture changes keep the feet planted; collision starts at the
             // adjusted eye instead of sweeping a standing capsule downward.
-            previous_position=std::array::from_fn(|i|previous_position[i]+state.player.up[i]*(state.player.settings.eye_height-old_eye));
+            let posture_up=normalized(previous_position);
+            previous_position=std::array::from_fn(|i|previous_position[i]+posture_up[i]*(state.player.settings.eye_height-old_eye));
             if input["reset"]==true && input["startup_seated"]!=true && host.system_enabled("TheatreSystem") {
                 if let Some(position)=host.theatre.spawn(state.player.settings.eye_height) {
                     state.player.place_spawn(position,[0.,0.,1.]);
@@ -672,7 +693,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 state.safe_position=Some(state.player.position);
             }
 
-            if state.player.sitting && !state.player.noclip && !state.player.flying && input["reset"]!=true {
+            if state.chair_seat.is_none() && state.player.sitting && !state.player.noclip && !state.player.flying && input["reset"]!=true {
                 if let Some(park)=host.theatre.venue.as_ref().and_then(|v|v.park.as_ref()) {
                     let local=crate::audio::sub(previous_position,host.theatre.origin);
                     let feet=crate::audio::add(local,[0.,-0.45,0.]);
@@ -687,17 +708,19 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                     let steering=crate::audio::mul(direction,3./crate::audio::length(direction).max(1.));
                     let mut velocity=surf_velocity;
                     if input["move"][4]==true && state.player.velocity[1]>velocity[1]+2. {velocity[1]=state.player.velocity[1];}
-                    if let Some((position,velocity,grounded))=park.surf(local,velocity,steering,input["dt"].as_f64().unwrap_or(0.).min(0.05),current,film||parcels) {
+                    if (film || parcels || park.ride_contact(local))
+                        && let Some((position,velocity,grounded))=park.surf_step(local,velocity,steering,input["dt"].as_f64().unwrap_or(0.).min(0.05),current,film||parcels,state.player.settings.gravity) {
                         surf_applied=true;
                         state.player.accept_surf(crate::audio::add(position,host.theatre.origin),velocity,grounded);
                         state.safe_position=Some(state.player.position);
                     }
                 }
             }
+            if !surf_applied {state.player.end_ride_on_land();}
             if crab["locked"]==true {state.player.position=previous_position;state.player.velocity=[0.;3];}
             let terrain=host.invoke("PlanetSurfaceSystem.Frame",Value::Null)?;
             let down=(-dot(state.player.forward,state.player.up)-0.20).max(0.)/0.65;
-            let wanted=if state.player.grounded && !state.player.flying {down.clamp(0.,1.)}else{0.};
+            let wanted=if state.player.grounded && !state.player.swimming && !state.player.flying {down.clamp(0.,1.)}else{0.};
             state.work_bend+=(wanted-state.work_bend)*(1.-(-10.*input["dt"].as_f64().unwrap_or(0.)).exp());
             let posture=json!({"bend_radians":if state.player.sitting{0.25}else{0.68*state.work_bend},"lowering_metres":if state.player.sitting{0.1}else{0.16*state.work_bend},"forward":state.player.forward});
             if !state.player.noclip {
@@ -716,12 +739,14 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                     let forward=crate::audio::unit([state.player.forward[0],0.,state.player.forward[2]]);
                     let right=crate::audio::unit([state.player.right[0],0.,state.player.right[2]]);
                     let direction=std::array::from_fn(|i|forward[i]*f+right[i]*side);
+                    let before=host.theatre.chair.position;
                     std::sync::Arc::make_mut(&mut host.theatre.chair).wheel(direction,input["dt"].as_f64().unwrap_or(0.),venue);
+                    state.roll_chair_exit(before,host.theatre.chair.position);
                 }
                 state.player.position=host.theatre.world(crate::audio::add(host.theatre.chair.position,[0.,host.theatre.chair.height+0.8,0.]));
                 state.player.velocity=[0.;3];state.player.grounded=true;state.player.sitting=true;
             }
-            let rig_input=json!({"position":state.player.position,"velocity":state.player.velocity,"forward":state.player.forward,"move":input["move"],"eye_height":state.player.settings.eye_height,"sitting":state.player.sitting,"grounded":state.player.grounded,"flying":state.player.flying,"dt":input["dt"],"reset":input["reset"],"tool_posture":posture});
+            let rig_input=json!({"position":state.player.position,"velocity":state.player.velocity,"forward":state.player.forward,"move":input["move"],"eye_height":state.player.settings.eye_height,"sitting":state.player.sitting,"grounded":state.player.grounded && !state.player.swimming,"flying":state.player.flying,"dt":input["dt"],"reset":input["reset"],"tool_posture":posture});
             let plan=if rig_active {host.invoke("PlayerRigSystem.Plan",rig_input.clone())?}
                 else {crate::base_system::layer_four::player_rig_system::observer_pose()};
             let planned_eye:V=std::array::from_fn(|i|state.player.position[i]+plan["view_offset"][i].as_f64().unwrap());
@@ -845,12 +870,10 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 let defer_mesh = crate::base_system::layer_four::appearance_system::will_skip_game_view(host, &state.view);
                 let water=host.invoke("WaterSystem.Step",json!({"position":state.player.position,"forward":state.player.forward,"view":water_view,"dt":input["dt"],"park_gate":input["park_gate"],"defer_mesh":defer_mesh}))?;
                 state.view["water_instances"] = water["instances"].clone();
-                let feet: V = std::array::from_fn(|i| {
-                    state.player.position[i]
-                        - state.player.up[i] * (state.player.settings.eye_height - 0.15)
-                });
+                let feet=state.player.water_probe();
                 let wet = host.invoke("WaterSystem.Sample", json!({"position":feet}))?;
                 state.submerged = wet["occupied"] == true;
+                state.player.observe_water(&wet);
                 if state.submerged && !state.player.flying {
                     if crab["locked"]!=true && !surf_applied && let Ok(current) = serde_json::from_value::<V>(wet["current"].clone()) {
                         state.player.advect(
@@ -868,6 +891,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             } else {
                 state.view["water_instances"] = json!([]);
                 state.submerged = false;
+                state.player.clear_water();
             }
 
             // Wildlife advances with the game scene even when audio is disabled.
@@ -972,6 +996,15 @@ mod tests {
     use super::*;
     fn input() -> Value {
         json!({"entity":1,"dt":0.05,"move":[false,false,false,false,false,false],"look":[0,0],"reset":false,"boost":false})
+    }
+    #[test]
+    fn rolling_chair_moves_the_exit_and_safe_pose() {
+        let mut state=State::default();
+        state.chair_seat=Some(([1.,7.7,-49.],1.7));
+        state.roll_chair_exit([0.,6.,-49.],[3.,6.,-47.]);
+        assert!(state.stand_from_chair());
+        assert_eq!(state.player.position,[4.,7.7,-47.]);
+        assert_eq!(state.safe_position,Some(state.player.position));
     }
     #[test]
     fn startup_reset_faces_the_monitor_and_keeps_the_standing_exit_pose() {

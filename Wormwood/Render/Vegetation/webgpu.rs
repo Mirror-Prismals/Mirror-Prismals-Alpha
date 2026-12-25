@@ -300,77 +300,120 @@ impl Client {
         self.count = packet.indices.len() as u32;
         Ok(())
     }
-    pub unsafe fn draw(
+    /// Prepare sunlight depth independently of the camera render target.
+    /// This pass must finish before any plant color draw samples its depth.
+    pub unsafe fn shadow_pass(
+        &self,
+        encoder: WGPUCommandEncoder,
+        timestamps: Option<&WGPURenderPassTimestampWrites>,
+    ) -> Result<(), String> {
+        let depth = WGPURenderPassDepthStencilAttachment {
+            view: self.depth_view,
+            depthLoadOp: WGPULoadOp_Clear,
+            depthStoreOp: WGPUStoreOp_Store,
+            depthClearValue: 1.,
+            ..Default::default()
+        };
+        let pass = (self.api.wgpuCommandEncoderBeginRenderPass)(
+            encoder,
+            &WGPURenderPassDescriptor {
+                depthStencilAttachment: &depth,
+                timestampWrites: timestamps.map_or(ptr::null(), |t| t),
+                ..Default::default()
+            },
+        );
+        if pass.is_null() {
+            return Err("vegetation shadow pass failed".into());
+        }
+        self.draw_indexed(pass, true);
+        (self.api.wgpuRenderPassEncoderEnd)(pass);
+        (self.api.wgpuRenderPassEncoderRelease)(pass);
+        Ok(())
+    }
+
+    /// Append to a compatible camera pass. The caller owns the attachments,
+    /// full viewport, pass end and lifetime. This draw changes pipeline state.
+    pub unsafe fn color_in_pass(&self, pass: WGPURenderPassEncoder) {
+        self.draw_indexed(pass, false);
+    }
+
+    unsafe fn draw_indexed(&self, pass: WGPURenderPassEncoder, shadow: bool) {
+        (self.api.wgpuRenderPassEncoderSetPipeline)(
+            pass,
+            if shadow { self.shadow } else { self.color },
+        );
+        (self.api.wgpuRenderPassEncoderSetBindGroup)(
+            pass,
+            0,
+            if shadow {
+                self.shadow_group
+            } else {
+                self.color_group
+            },
+            0,
+            ptr::null(),
+        );
+        (self.api.wgpuRenderPassEncoderSetVertexBuffer)(pass, 0, self.vertex, 0, crate::vegetation::packet::MAX_VERTICES as u64 * 64);
+        (self.api.wgpuRenderPassEncoderSetIndexBuffer)(
+            pass,
+            self.index,
+            WGPUIndexFormat_Uint32,
+            0,
+            crate::vegetation::packet::MAX_TRIANGLES as u64 * 12,
+        );
+        (self.api.wgpuRenderPassEncoderDrawIndexed)(pass, self.count, 1, 0, 0, 0);
+    }
+
+    /// Independent attachments for reflected views, embedded cameras and
+    /// the split-pass comparison. Measure both passes as one interval.
+    pub unsafe fn draw_timed(
         &self,
         encoder: WGPUCommandEncoder,
         output: WGPUTextureView,
         depth: WGPUTextureView,
+        span: Option<&WGPURenderPassTimestampWrites>,
     ) -> Result<(), String> {
-        self.draw_timed(encoder,output,depth,None)
-    }
-    pub unsafe fn draw_timed(&self,encoder:WGPUCommandEncoder,output:WGPUTextureView,depth:WGPUTextureView,frame_end:Option<&WGPURenderPassTimestampWrites>)->Result<(),String>{
-        for shadow in [true, false] {
-            let timestamps=frame_end.map(|t|WGPURenderPassTimestampWrites{querySet:t.querySet,
-                beginningOfPassWriteIndex:if shadow{t.beginningOfPassWriteIndex}else{u32::MAX},
-                endOfPassWriteIndex:if shadow{u32::MAX}else{t.endOfPassWriteIndex}});
-            let target = WGPURenderPassColorAttachment {
-                view: output,
-                depthSlice: u32::MAX,
-                loadOp: WGPULoadOp_Load,
-                storeOp: WGPUStoreOp_Store,
+        let start = span.map(|t| WGPURenderPassTimestampWrites {
+            querySet: t.querySet,
+            beginningOfPassWriteIndex: t.beginningOfPassWriteIndex,
+            endOfPassWriteIndex: u32::MAX,
+        });
+        let end = span.map(|t| WGPURenderPassTimestampWrites {
+            querySet: t.querySet,
+            beginningOfPassWriteIndex: u32::MAX,
+            endOfPassWriteIndex: t.endOfPassWriteIndex,
+        });
+        self.shadow_pass(encoder, start.as_ref())?;
+        let target = WGPURenderPassColorAttachment {
+            view: output,
+            depthSlice: u32::MAX,
+            loadOp: WGPULoadOp_Load,
+            storeOp: WGPUStoreOp_Store,
+            ..Default::default()
+        };
+        let ds = WGPURenderPassDepthStencilAttachment {
+            view: depth,
+            depthLoadOp: WGPULoadOp_Load,
+            depthStoreOp: WGPUStoreOp_Store,
+            depthClearValue: 1.,
+            ..Default::default()
+        };
+        let pass = (self.api.wgpuCommandEncoderBeginRenderPass)(
+            encoder,
+            &WGPURenderPassDescriptor {
+                colorAttachmentCount: 1,
+                colorAttachments: &target,
+                depthStencilAttachment: &ds,
+                timestampWrites: end.as_ref().map_or(ptr::null(), |t| t),
                 ..Default::default()
-            };
-            let ds = WGPURenderPassDepthStencilAttachment {
-                view: if shadow { self.depth_view } else { depth },
-                depthLoadOp: if shadow {
-                    WGPULoadOp_Clear
-                } else {
-                    WGPULoadOp_Load
-                },
-                depthStoreOp: WGPUStoreOp_Store,
-                depthClearValue: 1.,
-                ..Default::default()
-            };
-            let pass = (self.api.wgpuCommandEncoderBeginRenderPass)(
-                encoder,
-                &WGPURenderPassDescriptor {
-                    colorAttachmentCount: if shadow { 0 } else { 1 },
-                    colorAttachments: if shadow { ptr::null() } else { &target },
-                    depthStencilAttachment: &ds,
-                    timestampWrites:timestamps.as_ref().map_or(ptr::null(),|t|t),
-                    ..Default::default()
-                },
-            );
-            if pass.is_null() {
-                return Err("vegetation render pass failed".into());
-            }
-            (self.api.wgpuRenderPassEncoderSetPipeline)(
-                pass,
-                if shadow { self.shadow } else { self.color },
-            );
-            (self.api.wgpuRenderPassEncoderSetBindGroup)(
-                pass,
-                0,
-                if shadow {
-                    self.shadow_group
-                } else {
-                    self.color_group
-                },
-                0,
-                ptr::null(),
-            );
-            (self.api.wgpuRenderPassEncoderSetVertexBuffer)(pass, 0, self.vertex, 0, crate::vegetation::packet::MAX_VERTICES as u64 * 64);
-            (self.api.wgpuRenderPassEncoderSetIndexBuffer)(
-                pass,
-                self.index,
-                WGPUIndexFormat_Uint32,
-                0,
-                crate::vegetation::packet::MAX_TRIANGLES as u64 * 12,
-            );
-            (self.api.wgpuRenderPassEncoderDrawIndexed)(pass, self.count, 1, 0, 0, 0);
-            (self.api.wgpuRenderPassEncoderEnd)(pass);
-            (self.api.wgpuRenderPassEncoderRelease)(pass);
+            },
+        );
+        if pass.is_null() {
+            return Err("vegetation color pass failed".into());
         }
+        self.color_in_pass(pass);
+        (self.api.wgpuRenderPassEncoderEnd)(pass);
+        (self.api.wgpuRenderPassEncoderRelease)(pass);
         Ok(())
     }
 }

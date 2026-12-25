@@ -10,6 +10,19 @@ pub(crate) struct State {
     entities: BTreeMap<u64, Arc<Entity>>,
 }
 
+pub(crate) fn create_material(host: &mut Host, template: &'static crate::base_entity::MaterialTemplate) -> Result<u64,String> {
+    let id = host.entities.next + 1;
+    let entity = template.instance(id);
+    // Match numeric water creation. Logging a full appearance would serialize
+    // the same immutable vertex array on every spawn, including on audio frames.
+    host.emit(json!({"event":"entity_created","entity":id,"numeric_batch":true,
+        "vertices":entity.object_surfaces.as_ref().map(|s|s.len()),"shader":"material_surface"}))?;
+    host.entities.owners.insert(id,host.invoking_system().to_owned());
+    host.entities.next=id;
+    host.entities.entities.insert(id,Arc::new(entity));
+    Ok(id)
+}
+
 pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Value, String> {
     match hook {
         "Create" => {
@@ -70,7 +83,7 @@ impl State {
             || vertices.iter().flatten().any(|v|!v.is_finite()) {
             return Err("invalid numeric player skin or topology change".into());
         }
-        let replacement=Entity{id,appearance:crate::base_entity::Appearance::Visual{vertices,shader:shader.clone(),procedural:Value::Null},
+        let replacement=Entity{id,appearance:crate::base_entity::Appearance::Visual{vertices:vertices.into(),shader:shader.clone(),procedural:Value::Null},
             material_vertices:None,object_surfaces:None,shared_procedural:old.shared_procedural.clone(),water_packet:None};
         self.entities.insert(id,Arc::new(replacement));Ok(())
     }
@@ -104,11 +117,11 @@ impl State {
         crate::water_render_data::validate_numeric(&packet)?;
         let id=existing.unwrap_or(self.next+1);
         if let Some(id)=existing{if self.entities.get(&id).and_then(|e|e.shader())!=Some("water_surface"){return Err("updating water requires existing water Entity".into());}}
-        let vertices=packet.indices.iter().map(|&i|{
+        let vertices:Vec<_>=packet.indices.iter().map(|&i|{
             let p=packet.rows[i as usize][0];
             [p[0] as f32,p[1] as f32,p[2] as f32,1.,1.,1.]
         }).collect();
-        let entity=Entity{id,appearance:crate::base_entity::Appearance::Visual{vertices,shader:"water_surface".into(),procedural:Value::Null},material_vertices:None,object_surfaces:None,shared_procedural:None,water_packet:Some(packet)};
+        let entity=Entity{id,appearance:crate::base_entity::Appearance::Visual{vertices:vertices.into(),shader:"water_surface".into(),procedural:Value::Null},material_vertices:None,object_surfaces:None,shared_procedural:None,water_packet:Some(packet)};
         if existing.is_none(){self.next=id;self.owners.insert(id,owner);}
         self.entities.insert(id,Arc::new(entity));Ok(id)
     }

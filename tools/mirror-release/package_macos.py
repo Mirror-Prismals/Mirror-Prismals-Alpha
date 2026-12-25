@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import zipfile
 
 WORKSPACE = Path(__file__).resolve().parents[2]
@@ -86,6 +87,9 @@ def main() -> None:
         run("ditto", normal / name, package / name)
     mod = stage / "Prismals"
     run("ditto", normal / "Mirror Mod Packages/prismals", mod)
+    sys.path.insert(0, str(WORKSPACE / "Wormwood/BuildSupport/macOS"))
+    from mod_trust import check_prismals_source, record_release_prismals
+    check_prismals_source(package / "Mirror.app", mod)
     # The mod's matching complete source is a separate GitHub release asset.
     # Its runtime package retains notices but needs no duplicate authoring tree.
     if (mod / "Source").is_dir():
@@ -110,6 +114,15 @@ def main() -> None:
         if macho(binary) and "Resources" in binary.relative_to(app).parts:
             run("codesign", "--force", "--options", "runtime", "--timestamp",
                 "--sign", args.identity, binary)
+    for binary in sorted(mod.rglob("*")):
+        if macho(binary):
+            run("codesign", "--force", "--options", "runtime", "--timestamp",
+                "--sign", args.identity, binary)
+            run("codesign", "--verify", "--strict", binary)
+    write_json(mod / "release-provenance.json", {
+        "repository": REPOSITORY, "commit": args.commit, "tag": args.tag,
+        "source_path": "Prismals", "platform": "macos-aarch64"})
+    record_release_prismals(app, mod)
     run("python3", WORKSPACE / "Wormwood/BuildSupport/macOS/sign_release.py",
         app, "--identity", args.identity)
     for name in ("engine-entitlements.plist", "audio-entitlements.plist", "runtime-manifest.json"):
@@ -120,14 +133,6 @@ def main() -> None:
     for name in apps[1:]:
         run("codesign", "--force", "--options", "runtime", "--timestamp",
             "--sign", args.identity, package / name)
-    for binary in sorted(mod.rglob("*")):
-        if macho(binary):
-            run("codesign", "--force", "--options", "runtime", "--timestamp",
-                "--sign", args.identity, binary)
-            run("codesign", "--verify", "--strict", binary)
-    write_json(mod / "release-provenance.json", {
-        "repository": REPOSITORY, "commit": args.commit, "tag": args.tag,
-        "source_path": "Prismals", "platform": "macos-aarch64"})
     for name in apps:
         run("codesign", "--verify", "--deep", "--strict", package / name)
     print("Developer ID signatures verified; checking the separate mod.", flush=True)

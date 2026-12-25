@@ -56,6 +56,7 @@ pub(super) struct State {
     punch: Option<[f64;2]>,
     playing: bool,
     enabled: BTreeSet<String>,
+    captured_audio: BTreeSet<String>,
     destinations:BTreeMap<String,usize>,
     pending: Vec<Take>,
     serial: u64,
@@ -66,6 +67,7 @@ pub(super) struct State {
 impl State {
     pub fn status(&self) -> Value {
         json!({"punch_seconds":self.punch,"recording":self.recording,"playing":self.playing,"sample_rate":self.rate,
+            "active_record_tracks":self.captured_audio.iter().cloned().chain(self.midi.enabled()).chain(self.automation.enabled()).collect::<BTreeSet<_>>(),
             "next_capture_frame":self.next_capture,"record_enabled_tracks":self.enabled.iter().cloned().chain(self.midi.enabled()).chain(self.automation.enabled()).collect::<BTreeSet<_>>(),
             "pending_frames":self.pending.iter().map(|t|t.frames).sum::<usize>(),
             "pending_samples":self.pending.iter().map(|t|t.frames*t.channels).sum::<usize>(),
@@ -74,6 +76,9 @@ impl State {
     }
     pub(super) fn can_rebase(&self) -> bool {
         !self.recording && self.pending.is_empty() && !self.midi.pending()
+    }
+    pub(super) fn pending_commit(&self) -> bool {
+        !self.pending.is_empty() || self.midi.pending() || self.automation.pending()
     }
     pub(super) fn shift_punch(&mut self, delta: f64) {
         self.punch = self.punch.and_then(|[a, b]| {
@@ -87,7 +92,7 @@ impl State {
         self.enabled.contains(id)
     }
     pub fn disarm(&mut self, id: &str) {
-        self.enabled.remove(id);self.midi.disarm(id);self.automation.disarm(id);
+        self.captured_audio.remove(id);self.enabled.remove(id);self.midi.disarm(id);self.automation.disarm(id);
     }
 }
 impl Document {
@@ -454,6 +459,7 @@ pub(super) fn capture(document: &mut Document, input: &Value) -> Result<Value, S
     // Validate the entire block before advancing any stateful native preamp.
     next.midi.advance(&document.tracks,input,rate as u32)?;
     let next_serial=next.serial.checked_add(1).ok_or("capture sequence exhausted")?;
+    next.captured_audio.clear();
     let mut selected=Vec::new();
     let mut unavailable = vec![];
     if frames>0 && recording {
@@ -520,6 +526,7 @@ pub(super) fn capture(document: &mut Document, input: &Value) -> Result<Value, S
                         .copied().collect::<Vec<_>>();
                     joined.as_slice()
                 };
+                if kept > 0 { next.captured_audio.insert(id.clone()); }
                 let frames=kept;
                 let existing = next.pending.iter_mut().rev().find(|t| t.track == id);
                 let append = existing.filter(|take|take.continues(track.io,channels,timeline,loop_range));
@@ -604,7 +611,7 @@ fn insert(
     Ok(())
 }
 fn commit(document: &mut Document, next: &mut State) -> Result<Vec<String>, String> {
-    if next.pending.is_empty() && !next.midi.pending() && !next.automation.pending() {
+    if !next.pending_commit() {
         return Ok(vec![]);
     }
     if document.sources.len() + next.pending.len() > MAX_SOURCES {
@@ -749,7 +756,7 @@ fn commit(document: &mut Document, next: &mut State) -> Result<Vec<String>, Stri
     document.clip_order = order;
     document.recording_changed();
     next.pending.clear();
-    next.enabled.clear();
+    next.enabled.clear();next.captured_audio.clear();
     // Some earlier loop-pass clip IDs have been punched out by later passes.
     created.retain(|id| document.clips.contains_key(id)||document.audio_playlists.contains(id));
     Ok(created)
@@ -826,6 +833,17 @@ mod tests {
         let a = (*offset * s.sample_rate as f64).round() as usize * s.channels;
         let b = a + (*duration * s.sample_rate as f64).round() as usize * s.channels;
         s.samples[a..b].to_vec()
+    }
+    #[test]
+    fn tracking_follows_actual_punch_window_even_for_silence() {
+        let mut d=doc();
+        d.toggle_audio_punch(Some([2./8000.,4./8000.])).unwrap();
+        for (start,active) in [(0,json!([])),(2,json!(["a"])),(4,json!([]))] {
+            let result=capture(&mut d,&block(start,start,&[0.,0.])).unwrap();
+            assert_eq!(result["record_enabled_tracks"],json!(["a"]));
+            assert_eq!(result["active_record_tracks"],active);
+        }
+        stop(&mut d,6);
     }
     #[test]
     fn punch_crops_before_write_and_preserves_both_sides_of_existing_clip() {
@@ -987,6 +1005,7 @@ mod tests {
         let mut d = doc();
         let result = capture(&mut d, &block(0, 80, &[1., 2., 3.])).unwrap();
         assert_eq!(result["record_enabled_tracks"], json!(["a"]));
+        assert_eq!(result["active_record_tracks"], json!(["a"]));
         assert!(d.clips.is_empty());
         assert_eq!(d.revision, 0);
         d.tracks.get_mut("tracking").unwrap().io.arm_mode = 1;
@@ -999,6 +1018,7 @@ mod tests {
         assert_eq!(rendered_source(&d, clip), [1., 2., 3., 4.]);
         assert_eq!(d.revision, 1);
         assert!(d.recording.enabled.is_empty());
+        assert!(d.recording.captured_audio.is_empty());
     }
     #[test]
     fn offline_desktop_preamp_leaves_other_armed_tracks_recordable() {
@@ -1039,6 +1059,7 @@ mod tests {
         d.tracks.get_mut("a").unwrap().io.use_virtual_input = true;
         let r = capture(&mut d, &block(0, 0, &[1., 2.])).unwrap();
         assert_eq!(r["unavailable_inputs"], json!(["a"]));
+        assert_eq!(r["active_record_tracks"],json!([]));
         stop(&mut d, 2);
         assert!(d.clips.is_empty());
         let mut b = block(0, 0, &[1., 2.]);

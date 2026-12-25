@@ -92,3 +92,6 @@ pub(crate) mod mobile_stock_chain;
 
 #[path="Platform/NativeServices.rs"]
 pub(crate) mod native_services;
+
+#[path="Platform/StockPanel.rs"]
+pub(crate) mod stock_panel_service;

@@ -29,6 +29,7 @@ fn append_at(eye: V, view: Option<&View>) -> Mesh {
         MEAN,
         &ocean::State::default(),
         view,
+        true,
     );
     mesh
 }
@@ -210,5 +211,35 @@ fn high_inland_ocean_does_not_enter_the_whole_surface_static_cache() {
 
 #[test]
 fn cached_geography_preserves_exact_samples_and_live_wave_inputs() {
- for altitude in [2.,100.,2000.] {let eye=ocean_eye(altitude);for i in 0..16 {let p=unit(add(eye,[i as f64*137.,0.,i as f64*83.]));let expected=geographic_sample(p);let a=geography(p);let b=geography(p);assert_eq!(a.bed.to_bits(),expected.bed.to_bits());assert_eq!(a.shore.to_bits(),expected.shore.to_bits());assert_eq!(a.direction,expected.direction);assert_eq!(a.wet,expected.wet);assert_eq!(b.dry_distance.to_bits(),expected.dry_distance.to_bits());}}
+ for altitude in [2.,100.,2000.] {let eye=ocean_eye(altitude);for i in 0..16 {let p=unit(add(eye,[i as f64*137.,0.,i as f64*83.]));let expected=geographic_sample(p,None);let a=geography(p,None);let b=geography(p,None);assert_eq!(a.bed.to_bits(),expected.bed.to_bits());assert_eq!(a.shore.to_bits(),expected.shore.to_bits());assert_eq!(a.direction,expected.direction);assert_eq!(a.wet,expected.wet);assert_eq!(b.dry_distance.to_bits(),expected.dry_distance.to_bits());}}
+}
+
+#[test]
+fn dry_horizon_rejection_preserves_clipped_shores_and_live_waves() {
+    let town = focus([0., 1., 0.], 80.);
+    let coast = focus(crate::terrain::regions::southern_normal(0., 16_000.), 100.);
+    let mut totals = [0, 0];
+    let mut clipped = 0;
+    for (index, eye) in [town, coast, ocean_eye(500.)].into_iter().enumerate() {
+        let frame = frame_at(eye);
+        let mut wave = ocean::State::default();
+        wave.time = 3.25 * index as f64;
+        let run = |skip| {
+            let mut mesh = Mesh::default();
+            RING_SAMPLES.with(|n| n.set(0));
+            append(&mut mesh, frame, eye, MEAN, &wave, None, skip);
+            (mesh, RING_SAMPLES.with(|n| n.get()))
+        };
+        let (reference, before) = run(false);
+        let (optimized, after) = run(true);
+        surface_mesh::assert_mesh_bits(&reference, &optimized);
+        totals[0] += before;
+        totals[1] += after;
+        clipped += optimized.vertices.iter().filter(|v| v.depth == 0.).count();
+        if index == 0 {
+            assert!(after < before, "inland triangles must skip dry samples");
+        }
+    }
+    assert!(clipped > 0, "must compare mixed shoreline intersections");
+    eprintln!("Ocean ring samples, identical output: {} -> {}", totals[0], totals[1]);
 }

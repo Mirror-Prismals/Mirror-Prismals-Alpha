@@ -128,12 +128,9 @@ impl Controls {
         json!({"op":"stock_parameter","id":id,"parameter":parameter,"value":value})
     }
 }
-pub(crate) fn slope_command(id: u64, edge: usize, current: f64) -> Value {
-    let next = [6, 12, 18, 24, 30, 36, 48]
-        .into_iter()
-        .find(|n| *n as f64 > current)
-        .unwrap_or(6);
-    json!({"op":"stock_parameter","id":id,"parameter":if edge==0{"low_slope"}else{"high_slope"},"value":next})
+pub(crate) fn slope_drag(id:u64,edge:usize,current:f64,point:[f64;2],scale:f64)->Option<super::stock_sidechain::ValueDrag>{
+    super::stock_sidechain::ValueDrag::choices(id,if edge==0{"low_slope"}else{"high_slope"},point,scale,
+        json!(current),[6,12,18,24,30,36,48].into_iter().map(|v|json!(v)).collect())
 }
 pub(crate) fn presentation(insert: &Value, rect: [f64; 4], scale: f64) -> Value {
     let controls = Controls::new(rect, scale);

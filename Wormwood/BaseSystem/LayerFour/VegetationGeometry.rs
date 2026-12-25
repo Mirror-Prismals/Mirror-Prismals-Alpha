@@ -224,6 +224,9 @@ fn draw(
         let tree = &cached.tree;
         let mesh = &cached.mesh;
         let profile = vegetation::profiles::profile(site.profile);
+        // Species selection and the bark atlas lookup are constant for every
+        // vertex of this mesh, including its leaves.
+        let bark = (profile.bark_ridge_scale + 1000. * profile.bark_tile() as f64) as f32;
         let (e, n) = basis(tree.site.normal);
         let axes = tree.frame.unwrap_or([e, tree.site.normal, n]);
         let direction = |v: V| {
@@ -270,7 +273,7 @@ fn draw(
                 v.transmission,
                 v.roughness,
                 v.occlusion,
-                (profile.bark_ridge_scale + 1000. * profile.bark_tile() as f64) as f32,
+                bark,
             ]);
         }
         out.indices.extend(mesh.indices.iter().map(|i| i + offset));

@@ -68,6 +68,76 @@ pub(crate) fn set_enabled(value: bool) {
 pub(crate) fn enabled() -> bool {
     ENABLED.load(Relaxed)
 }
+// A Settings reader uses the live counters without starting a benchmark,
+// changing its epoch, writing reports or enabling render diagnostics.
+static READERS: AtomicU64 = AtomicU64::new(0);
+fn collecting() -> bool {
+    enabled() || READERS.load(Relaxed) != 0
+}
+
+pub(crate) struct LiveUsage {
+    previous: Snapshot,
+    started: Instant,
+    gpu_job: Option<std::thread::JoinHandle<Option<f64>>>,
+    pub percentages: [Option<f64>; 4],
+    pub ready: bool,
+}
+impl Drop for LiveUsage {
+    fn drop(&mut self) {
+        READERS.fetch_sub(1, Relaxed);
+    }
+}
+fn interval_percentages(old: &Snapshot, new: &Snapshot, wall_ns: f64) -> [Option<f64>; 3] {
+    let cpu = |category: Category| {
+        let i = category as usize;
+        if wall_ns <= 0. || new.failures[i] != old.failures[i] || new.stack_failures != old.stack_failures {
+            return None;
+        }
+        Some(100. * new.cpu[i].checked_sub(old.cpu[i])? as f64 / wall_ns)
+    };
+    let budget = new.audio_budget.saturating_sub(old.audio_budget);
+    let dsp = (budget > 0).then(|| 100. * new.audio_ns.saturating_sub(old.audio_ns) as f64 / budget as f64);
+    [cpu(Category::DawGraphics), dsp, cpu(Category::GameGraphics)]
+}
+impl LiveUsage {
+    pub fn start() -> Self {
+        READERS.fetch_add(1, Relaxed);
+        Self {
+            previous: snapshot(), started: Instant::now(),
+            gpu_job: crate::native_services::sample_gpu_usage(),
+            percentages: [None; 4], ready: false,
+        }
+    }
+    pub fn refresh(&mut self) {
+        let now = Instant::now();
+        let duration = now.duration_since(self.started);
+        if duration.as_millis() < 1000 { return; }
+        let current = snapshot();
+        let mut values = interval_percentages(&self.previous, &current, duration.as_nanos() as f64);
+        if cpu_now().is_none() { values[0]=None; values[2]=None; }
+        self.percentages[..3].copy_from_slice(&values);
+        self.percentages[3]=None;
+        if self.gpu_job.as_ref().is_some_and(|job|job.is_finished()) {
+            self.percentages[3]=self.gpu_job.take().and_then(|job|job.join().ok().flatten());
+            self.gpu_job=crate::native_services::sample_gpu_usage();
+        }
+        self.ready=true;
+        self.previous=current;
+        self.started=now;
+    }
+}
+#[cfg(test)]
+#[test]
+fn live_usage_reports_percent_of_core_and_deadline_without_clipping_overruns() {
+    let old=Snapshot::default();
+    let mut next=Snapshot::default();
+    next.cpu[Category::DawGraphics as usize]=250;
+    next.cpu[Category::GameGraphics as usize]=120;
+    next.audio_ns=550;
+    next.audio_budget=500;
+    assert_eq!(interval_percentages(&old,&next,1000.),[Some(25.),Some(110.),Some(12.)]);
+    assert_eq!(interval_percentages(&next,&next,1000.),[Some(0.),None,Some(0.)]);
+}
 pub(crate) fn generation() -> u64 {
     GENERATION.load(Relaxed)
 }
@@ -199,7 +269,7 @@ impl Scope {
             category,
             marker: PhantomData,
         };
-        if !enabled() {
+        if !collecting() {
             return scope;
         }
         let Some(start) = cpu_now() else {
@@ -246,7 +316,7 @@ impl Drop for Scope {
                     return;
                 }
             };
-            if accepts_generation(enabled(), epoch, generation()) {
+            if accepts_generation(collecting(), epoch, generation()) {
                 CPU_NS[self.category as usize].fetch_add(exclusive, Relaxed);
                 CPU_SCOPES[self.category as usize].fetch_add(1, Relaxed);
             }
@@ -356,7 +426,7 @@ pub(crate) struct AudioScope {
 }
 impl AudioScope {
     pub(crate) fn new(frames: u32, sample_rate: f64) -> Self {
-        let active = enabled();
+        let active = collecting();
         let budget = if active && sample_rate.is_finite() && sample_rate > 0. {
             (frames as f64 * 1e9 / sample_rate).min(u64::MAX as f64) as u64
         } else {
@@ -375,7 +445,7 @@ impl Drop for AudioScope {
         let Some(start) = self.start else {
             return;
         };
-        if !accepts_generation(enabled(), self.epoch, generation()) {
+        if !accepts_generation(collecting(), self.epoch, generation()) {
             return;
         }
         let elapsed = start.elapsed().as_nanos().min(u64::MAX as u128) as u64;
@@ -514,7 +584,7 @@ impl Telemetry {
         self.last_report.set(Some(Instant::now()));
     }
     pub(crate) fn scope(&self, target: &str) -> Scope {
-        if !enabled() {
+        if !collecting() {
             return Scope::new(Category::GameLogic);
         }
         let daw_context = self.daw_only

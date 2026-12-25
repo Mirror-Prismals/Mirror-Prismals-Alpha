@@ -680,7 +680,7 @@ fn read_snapshot_observation(snapshot: &Value, observation:Option<&Value>) -> Re
         .collect();
     let any_solo = tracks
         .iter()
-        .any(|t| t["kind"] != "cc" && t["kind"] != "cc3d" && t["solo"] == true);
+        .any(|t| (t["kind"] == "audio" || t["kind"] == "midi") && t["solo"] == true);
     let mut metadata = Vec::new();
     for track in tracks {
         let id = identity(track, "id")?;
@@ -690,7 +690,7 @@ fn read_snapshot_observation(snapshot: &Value, observation:Option<&Value>) -> Re
         let kind = track["kind"]
             .as_str()
             .ok_or("source spheres: missing track kind")?;
-        if kind == "cc" || kind == "cc3d" {
+        if matches!(kind, "cc" | "cc3d" | "meter") {
             continue;
         }
         if kind != "audio" && kind != "midi" {
@@ -841,6 +841,14 @@ mod tests {
                 "rms_pre_gain":pre,"rms_post_gain":pre*gain,"stereo_balance":balance,
                 "stereo_width":width,"spectral_centroid_hz":hz,"effective_gain":gain,
                 "manual_gain":gain,"automated":false}]}})
+    }
+    #[test]
+    fn meter_lanes_are_excluded_from_audio_source_metadata() {
+        let mut snapshot=fixture(0.5,1.,0.,1.,500.);
+        snapshot["tracks"].as_array_mut().unwrap().push(json!({"id":"meter","kind":"meter","name":"Meter"}));
+        let (_,sources,_)=read_snapshot_observation(&snapshot,None).unwrap();
+        assert_eq!(sources.len(),1);
+        assert_eq!(sources[0].id,"source-a");
     }
     #[test]
     fn borrowed_live_visualization_matches_materialized_snapshot_and_null_clear() {

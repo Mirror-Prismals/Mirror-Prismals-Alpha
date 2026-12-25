@@ -12,7 +12,7 @@ pub(crate) struct Editor {
     pub notice: String,
 }
 #[derive(Clone, Copy)]
-pub(crate) enum Button { Faceplate, Previous, Next, Save, Load, Reset, PageBack, PageNext, Deck(usize) }
+pub(crate) enum Button { Configure, NativeEditor, Faceplate, Previous, Next, Save, Load, Reset, PageBack, PageNext, Deck(usize) }
 #[derive(Clone)]
 pub(crate) struct Control {
     pub id: u32,
@@ -30,7 +30,7 @@ pub(crate) struct Layout {
     pub buttons: Vec<(Button, [f64;4], &'static str)>,
 }
 pub(crate) fn is_inline(insert: &Value) -> bool {
-    insert["inline"] == "color-distortion" || insert["inline"] == "mirror-stock"
+    insert["inline"] == "color-distortion" || matches!(insert["inline"].as_str(),Some("mirror-stock"|"external"))
 }
 fn inside(r: [f64; 4], p: [f64; 2]) -> bool {
     p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
@@ -83,7 +83,7 @@ pub(crate) fn page_count(insert: &Value) -> usize {
     insert["inline_parameters"].as_array().map_or(1, |p| p.len().div_ceil(STOCK_PAGE).max(1))
 }
 pub(crate) fn current_layout(insert: &Value, rect: [f64;4], full: bool, scale: f64, editor: &Editor) -> Layout {
-    if insert["inline"] != "mirror-stock" { return layout_editor(insert,rect,full,scale,editor.open); }
+    if !matches!(insert["inline"].as_str(),Some("mirror-stock"|"external")) { return layout_editor(insert,rect,full,scale,editor.open); }
     let [x,y,w,h] = rect;
     let scale = scale.min(w/210.).min(h/104.).max(0.001);
     let pad = 6.*scale;
@@ -108,6 +108,10 @@ pub(crate) fn current_layout(insert: &Value, rect: [f64;4], full: bool, scale: f
         buttons.push((Button::PageBack,[x+pad,footer_y,bw,footer-4.*scale],"<"));
         buttons.push((Button::PageNext,[x+pad+bw+pad,footer_y,bw,footer-4.*scale],">"));
     }
+    if insert["inline"]=="external" {
+        buttons.push((Button::NativeEditor,[x+w-145.*scale,footer_y,52.*scale,footer-4.*scale],"EDITOR"));
+        buttons.push((Button::Configure,[x+w-88.*scale,footer_y,82.*scale,footer-4.*scale],if insert["configuring"]==true {"DONE"} else {"CONFIGURE"}));
+    }
     if vinyl {
         for (i,title) in ["LOAD A","LOAD B"].into_iter().enumerate() {
             buttons.push((Button::Deck(i),[x+w-(2-i) as f64*(47.*scale+pad),footer_y,47.*scale,footer-4.*scale],title));
@@ -116,13 +120,65 @@ pub(crate) fn current_layout(insert: &Value, rect: [f64;4], full: bool, scale: f
     Layout{controls,buttons,rect,bypass:[x+w-2.*(bw+pad),y+2.*scale,bw,header-4.*scale],
         remove:[x+w-bw-pad,y+2.*scale,bw,header-4.*scale]}
 }
+// Use the exact same rectangles as pointer hit testing and automation menus.
+pub(crate) fn hologram(insert:&Value,rect:[f64;4],full:bool,scale:f64,editor:&Editor,clip:&Value,pointer:Option<[f64;2]>)->Value {
+    let l=current_layout(insert,rect,full,scale,editor);
+    let scale=scale.min(rect[2]/210.).min(rect[3]/104.).max(0.001);
+    let tint=super::cardinal_theme::indicator_color(2)
+        .map(|c|[c[0] as f64,c[1] as f64,c[2] as f64]).unwrap_or([0.9,0.06,0.06]);
+    let frame=|r:[f64;4],lit:bool|json!({"rect":r,"color":tint,"hologram":true,
+        "hovered":lit||pointer.is_some_and(|p|inside(r,p))});
+    let mut shapes=vec![];
+    let mut labels=vec![];
+    let mut label=|text:&str,r:[f64;4],size:f64|{
+        let mut text=text.to_uppercase().replace('×',"X").replace('−',"-").replace('∞',"INF")
+            .chars().map(|c|if c.is_ascii_graphic()||c==' '{c}else{'?'}).collect::<String>();
+        let font=(size*scale).min(r[3]*0.89);
+        if font<=0. {return;}
+        let limit=((r[2]-6.*scale)/(font*0.55)).max(0.) as usize;
+        if text.len()>limit {text.truncate(limit.saturating_sub(2));text.push_str("..");}
+        labels.push(json!({"text":text,"size":font,"point":[r[0]+(r[2]-text.len() as f64*font*0.55)*0.5,r[1]+(r[3]-font)*0.5]}));
+    };
+    let pages=page_count(insert);
+    let mut title=insert["name"].as_str().unwrap_or("Plugin").to_owned();
+    if pages>1 { title=format!("{}/{}  {}",editor.page.min(pages-1)+1,pages,title); }
+    if insert["configuring"]==true {title="TOUCH CONTROLS IN EDITOR".into();}
+    label(&title,[rect[0],rect[1],l.bypass[0]-rect[0],25.*scale],13.);
+    for (button,r,text) in &l.buttons {
+        shapes.push(frame(*r,matches!(button,Button::Configure)&&insert["configuring"]==true));
+        label(text,*r,11.);
+    }
+    let on=insert["bypassed"]!=true;
+    shapes.push(frame(l.bypass,on));shapes.push(frame(l.remove,false));
+    label(if on{"ON"}else{"OFF"},l.bypass,10.);
+    label("X",l.remove,12.);
+    for c in &l.controls {
+        let [x,y,w,h]=c.rect;
+        shapes.push(frame(c.rect,false));
+        let line_y=y+h-4.*scale;
+        if c.value>0. {
+            let start=x+4.*scale;
+            let length=(w-8.*scale).max(0.)*c.value;
+            shapes.push(json!({"rect":[start-1.,line_y-1.,length+2.,2.],"color":tint,
+                "line":[start,line_y,start+length,line_y]}));
+        }
+        label(&c.name,[x,y+2.*scale,w,(h-7.*scale)*0.5],11.);
+        label(&c.text,[x,y+(h-3.*scale)*0.5,w,(h-7.*scale)*0.5],12.);
+    }
+    if l.controls.is_empty() || !editor.notice.is_empty(){
+        label(if editor.notice.is_empty(){"CONFIGURE TO ADD PARAMETERS"}else{&editor.notice},
+            [rect[0],rect[1]+25.*scale,rect[2],rect[3]-51.*scale],11.);
+    }
+    json!({"panel":clip,"shapes":shapes,"labels":labels})
+}
+
 fn stock_surface(insert: &Value, rect:[f64;4], full:bool, scale:f64, editor:&Editor) -> Value {
     let l=current_layout(insert,rect,full,scale,editor);
     let scale = scale.min(rect[2]/210.).min(rect[3]/104.).max(0.001);
     let mut faces=vec![json!({"rect":rect,"radius":6.*scale,"color":[34,40,44],"alpha":0.98})];
     let mut labels=vec![];
     let label=|text:&str,r:[f64;4]|json!({"text":super::plugin_surface::label_text(text,256),"rect":r,"size":12.*scale,"fit":true,"center":true,"color":[234,237,231]});
-    let heading=format!("{}  {}/{}",insert["name"].as_str().unwrap_or("Stock"),editor.page.min(page_count(insert)-1)+1,page_count(insert));
+    let heading=if insert["configuring"]==true {"Touch controls in editor".into()}else{format!("{}  {}/{}",insert["name"].as_str().unwrap_or("Stock"),editor.page.min(page_count(insert)-1)+1,page_count(insert))};
     labels.push(label(&heading,[rect[0]+3.*scale,rect[1],(l.bypass[0]-rect[0]-6.*scale).max(0.),25.*scale]));
     for (r,text) in l.buttons.iter().map(|(_,r,t)|(*r,*t)).chain([(l.bypass,if insert["bypassed"]==true{"OFF"}else{"ON"}),(l.remove,"×")]) {
         faces.push(json!({"rect":r,"radius":3.*scale,"color":[63,76,74],"alpha":1.}));
@@ -281,7 +337,7 @@ pub(crate) fn presentation(insert: &Value, rect: [f64; 4], full: bool, scale: f6
     presentation_editor(insert,rect,full,scale,&Editor::default())
 }
 pub(crate) fn presentation_editor(insert:&Value,rect:[f64;4],full:bool,scale:f64,editor:&Editor)->Value {
-    if insert["inline"] == "mirror-stock" { return stock_surface(insert,rect,full,scale,editor); }
+    if matches!(insert["inline"].as_str(),Some("mirror-stock"|"external")) { return stock_surface(insert,rect,full,scale,editor); }
     let l = layout_editor(insert, rect, full, scale,editor.open);
     let mut faces = vec![json!({"rect":l.rect,"radius":7.*scale,"color":if editor.open{[18,40,32]}else{[28,35,39]},"alpha":0.97})];
     let mut labels = Vec::new();
@@ -422,29 +478,59 @@ fn preset_directory(root:&Path,insert:&Value)->Result<PathBuf,String> {
 pub(crate) fn refresh_presets(root:&Path,insert:&Value,editor:&mut Editor)->Result<(),String> {
     let dir=preset_directory(root,insert)?;
     editor.names=if dir.is_dir(){std::fs::read_dir(dir).map_err(|e|e.to_string())?.filter_map(Result::ok)
-        .filter_map(|e|e.path().file_name()?.to_str().filter(|s|s.starts_with("Patch ")&&s.ends_with(".json")).map(|s|s.trim_end_matches(".json").to_owned())).collect()}else{Vec::new()};
+        .filter(|e|e.file_type().is_ok_and(|t|t.is_file()))
+        .filter_map(|e|e.file_name().to_str()?.strip_suffix(".json").filter(|s|s.starts_with("Patch ")).map(str::to_owned)).collect()}else{Vec::new()};
     editor.names.sort();editor.preset=editor.preset.min(editor.names.len().saturating_sub(1));Ok(())
 }
+const MAX_PRESET_BYTES:usize=64*1024*1024;
+const MAX_STATE_BYTES:usize=16*1024*1024;
 pub(crate) fn save_preset(root:&Path,insert:&Value,state:Value,editor:&mut Editor)->Result<(),String> {
     use std::io::Write;
+    if state.as_array().is_none_or(|a|a.len()>MAX_STATE_BYTES || a.iter().any(|v|v.as_u64().is_none_or(|n|n>255))) {
+        return Err("Invalid Color Distortion state".into());
+    }
     let dir=preset_directory(root,insert)?;std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
     for number in 1..=9999 {
         let name=format!("Patch {number:04}");let path=dir.join(format!("{name}.json"));
-        let mut file=match std::fs::OpenOptions::new().write(true).create_new(true).open(&path){Ok(f)=>f,Err(e)if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,Err(e)=>return Err(e.to_string())};
+        if path.exists(){continue;}
         let preset=json!({"format":"mirror-color-distortion-preset","version":1,"name":name,"plugin_id":insert["plugin_id"],"state":state});
         let bytes=serde_json::to_vec(&preset).map_err(|e|e.to_string())?;
+        if bytes.len()>MAX_PRESET_BYTES{return Err("Preset is too large".into());}
+        let mut file=match std::fs::OpenOptions::new().write(true).create_new(true).open(&path){Ok(f)=>f,Err(e)if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,Err(e)=>return Err(e.to_string())};
         if let Err(e)=file.write_all(&bytes).and_then(|_|file.sync_all()){let _=std::fs::remove_file(path);return Err(e.to_string());}
         refresh_presets(root,insert,editor)?;editor.preset=editor.names.iter().position(|n|*n==name).unwrap_or(0);editor.notice=format!("Saved {name}");return Ok(());
     }
     Err("Preset library is full".into())
 }
+#[derive(serde::Deserialize)]
+struct ColorPreset {
+    format:String,
+    version:u32,
+    plugin_id:String,
+    state:Vec<u8>,
+}
+
+fn read_preset(path:&Path,insert:&Value)->Result<Vec<u8>,String>{
+    use std::io::Read;
+    const LIMIT:u64=MAX_PRESET_BYTES as u64;
+    let meta=std::fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+    if !meta.is_file() || meta.len()>LIMIT {return Err("Expected a regular preset file up to 64 MiB".into());}
+    let file=std::fs::File::open(path).map_err(|e|e.to_string())?;
+    let mut bytes=Vec::new();
+    file.take(LIMIT+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len() as u64>LIMIT{return Err("Preset is too large".into());}
+    let p:ColorPreset=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+    if p.format!="mirror-color-distortion-preset" || p.version!=1 ||
+        insert["plugin_id"].as_str()!=Some(p.plugin_id.as_str()) || p.state.len()>MAX_STATE_BYTES {
+        return Err("Invalid Color Distortion preset".into());
+    }
+    Ok(p.state)
+}
 pub(crate) fn load_preset(root:&Path,insert:&Value,editor:&mut Editor,id:u64)->Result<Value,String> {
     let name=editor.names.get(editor.preset).ok_or("Save a preset first")?;
     let path=preset_directory(root,insert)?.join(format!("{name}.json"));
-    if std::fs::metadata(&path).map_err(|e|e.to_string())?.len()>64*1024*1024{return Err("Preset is too large".into());}
-    let p:Value=serde_json::from_slice(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-    if p["format"]!="mirror-color-distortion-preset"||p["version"]!=1||p["plugin_id"]!=insert["plugin_id"]||!p["state"].is_array(){return Err("Invalid Color Distortion preset".into());}
-    editor.notice=format!("Preset: {name}");Ok(json!({"op":"restore","id":id,"state":p["state"]}))
+    let state=read_preset(&path,insert)?;
+    editor.notice=format!("Preset: {name}");Ok(json!({"op":"restore","id":id,"state":state}))
 }
 #[cfg(test)]
 mod tests {
@@ -503,6 +589,31 @@ mod tests {
         assert_eq!(load_preset(&root,&insert,&mut e,5).unwrap(),json!({"op":"restore","id":5,"state":[0,1,2,255]}));
         let other=json!({"plugin_id":"4D697261436F6C6F724D696469303031"});
         assert!(load_preset(&root,&other,&mut e,5).is_err());
+        let path=preset_directory(&root,&insert).unwrap().join("Patch 0001.json");
+        let mut patch:Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for state in [json!([256]),json!([-1]),json!([1.5]),json!(["1"]),json!([null])] {
+            patch["state"]=state;
+            std::fs::write(&path,serde_json::to_vec(&patch).unwrap()).unwrap();
+            assert!(load_preset(&root,&insert,&mut e,5).is_err());
+        }
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn external_hologram_uses_interactive_rects_and_matrix_ink(){
+    let insert=json!({"inline":"external","name":"Example","inline_parameters":[{"id":5,"name":"Drive","value":0.5}]});
+    let editor=Editor::default();
+    let rect=[10.,20.,300.,132.];
+    let layout=current_layout(&insert,rect,false,1.,&editor);
+    let cell=layout.controls[0].rect;
+    let packet=hologram(&insert,rect,false,1.,&editor,&json!(rect),Some([cell[0]+4.,cell[1]+4.]));
+    assert!(packet["browser_faces"].is_null());
+    let shapes=packet["shapes"].as_array().unwrap();
+    assert!(shapes.iter().any(|s|s["rect"]==json!(cell)&&s["hovered"]==true&&s["hologram"]==true));
+    assert!(shapes.iter().any(|s|s["line"].is_array()));
+    for text in ["DRIVE","CONFIGURE","EDITOR","50%"] {
+        assert!(packet["labels"].as_array().unwrap().iter().any(|l|l["text"]==text));
     }
 }

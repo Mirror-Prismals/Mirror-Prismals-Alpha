@@ -111,16 +111,40 @@ impl Park {
         let p=sub(position,self.offset);
         ((-134. ..=-76.).contains(&p[0]) || (63. ..=127.).contains(&p[0])) && (-60. ..=35.).contains(&p[2]) && (0. ..=30.).contains(&p[1])
     }
-    pub fn surf(&self,position:V,mut velocity:V,steering:V,dt:f64,water:V,wet:bool)->Option<(V,V,bool)> {
+    // The broad park bounds include plain paths and empty air. Only a
+    // sloping support close to the rider or pool buoyancy warrants dry
+    // contact solving. Flowing water is handled separately by the caller.
+    pub(crate) fn ride_contact(&self, position:V)->bool {
+        let tube=self.tube_region(position);
+        let foot=position[1]-0.60;
+        if tube && self.pools.iter().any(|(a,b)|position[0]>a[0]&&position[0]<b[0]
+            && position[2]>a[2]&&position[2]<b[2]&&foot<b[1]+0.2&&foot>a[1]-0.5) {
+            return true;
+        }
+        let radius=if tube {0.87}else{0.29};
+        let center=[position[0],foot+radius,position[2]];
+        let reach=radius+0.06;
+        self.nearby(center.map(|x|x-reach),center.map(|x|x+reach)).iter().any(|face|{
+            let [a,b,c]=face.points;
+            let normal=unit(cross(sub(b,a),sub(c,a)));
+            if !(0.15..0.97).contains(&normal[1].abs()) {return false;}
+            let delta=sub(center,crate::water::hydrology::closest(center,face.points));
+            delta[1]>0. && length(delta)<=reach
+        })
+    }
+    pub fn surf_step(&self,position:V,mut velocity:V,steering:V,dt:f64,water:V,wet:bool,gravity:f64)->Option<(V,V,bool)> {
         let local=sub(position,self.offset);
         if !(-134. ..=127.).contains(&local[0]) || !(-95. ..=60.).contains(&local[1]) || !(-82. ..=45.).contains(&local[2]) || !dt.is_finite() || !(0. ..=0.1).contains(&dt){return None;}
         let tube=self.tube_region(position);let radius=if tube{0.87}else{0.29};let eye=0.60;let mut center=add(position,[0.,-eye+radius,0.]);
+        // Retain the calibrated water and tube forces. Dry slopes use
+        // the same base gravity as the controller outside the park.
+        let gravity=if wet || tube {9.81}else{gravity};
         let reach=length(velocity)*dt+1.5;
         let candidates:Vec<_>=self.nearby(center.map(|x|x-reach),center.map(|x|x+reach));
         let count=((length(velocity)*dt/0.07).ceil() as usize).max((dt*240.).ceil() as usize).clamp(1,128);
         let h=dt/count as f64;let mut grounded=false;
         for _ in 0..count {
-            velocity=add(velocity,mul(add([0.,-9.81,0.],steering),h));
+            velocity=add(velocity,mul(add([0.,-gravity,0.],steering),h));
             if tube {
                 for (a,b) in &self.pools {
                     let foot=center[1]-radius;
@@ -242,6 +266,14 @@ mod tests {
         v.add_approach(-1.).unwrap();v.add_waterpark(root,[0.,14.,-235.],-1.,[0.,crate::terrain::RADIUS+crate::terrain::height([0.,1.,0.])+0.5,0.]).unwrap();v
     }
     #[test]
+    fn waterpark_ride_contact_requires_a_ramp_or_pool() {
+        let flat=Park::collision_mesh(vec![[[-2.,0.,-2.],[2.,0.,-2.],[0.,0.,2.]]]);
+        let ramp=Park::collision_mesh(vec![[[-2.,-1.,-2.],[2.,1.,-2.],[0.,0.,2.]]]);
+        assert!(!flat.ride_contact([0.,0.6,0.]));
+        assert!(ramp.ride_contact([0.,0.6,0.]));
+        assert!(!ramp.ride_contact([0.,4.,0.]));
+    }
+    #[test]
     fn waterpark_funnel_tube_and_lazy_river() {
         let v=venue();let park=v.park.as_ref().unwrap();let mut flow=Flow::default();
         flow.step(park,1./60.);assert_eq!(flow.gate_open.len(),3);assert_eq!(park.river.len(),4);assert_eq!(park.pools.len(),8);
@@ -250,11 +282,11 @@ mod tests {
             assert!(wet&&length(current)>0.5);
         }
         let basin=park.river[0];let mut p=add(mul(add(basin.0,basin.1),0.5),[0.,0.6,0.]);let mut velocity=[0.;3];
-        for _ in 0..1200 {let (_,current)=park.film_sample(&flow,add(p,[0.,-0.45,0.]));let next=park.surf(p,velocity,[0.;3],1./120.,current,true).unwrap();p=next.0;velocity=next.1;}
+        for _ in 0..1200 {let (_,current)=park.film_sample(&flow,add(p,[0.,-0.45,0.]));let next=park.surf_step(p,velocity,[0.;3],1./120.,current,true,23.5).unwrap();p=next.0;velocity=next.1;}
         assert!(p[1]>basin.1[1]+0.25&&p[1]<basin.1[1]+0.7,"tube does not float {p:?}");
         let course=&park.rides[2];assert!(course[0][1]-course.last().unwrap()[1]>20.);
         let mut p=add(course[0],[0.,-0.9,0.]);let mut velocity=mul(unit(sub(course[1],course[0])),2.);let mut lowest=p[1];let mut arrived=false;let basin=*park.pools.last().unwrap();
-        for _ in 0..24000 {let (wet,current)=park.film_sample(&flow,add(p,[0.,-0.45,0.]));let next=park.surf(p,velocity,[0.;3],1./120.,current,wet).unwrap();p=next.0;velocity=next.1;lowest=lowest.min(p[1]);if p[0]>basin.0[0]&&p[0]<basin.1[0]&&p[2]>basin.0[2]&&p[2]<basin.1[2]&&p[1]<basin.1[1]+1.{arrived=true;break;}}
+        for _ in 0..24000 {let (wet,current)=park.film_sample(&flow,add(p,[0.,-0.45,0.]));let next=park.surf_step(p,velocity,[0.;3],1./120.,current,wet,23.5).unwrap();p=next.0;velocity=next.1;lowest=lowest.min(p[1]);if p[0]>basin.0[0]&&p[0]<basin.1[0]&&p[2]>basin.0[2]&&p[2]<basin.1[2]&&p[1]<basin.1[1]+1.{arrived=true;break;}}
         println!("funnel descent lowest {} local, end {:?}",lowest-park.offset[1],sub(p,park.offset));
         assert!(arrived,"funnel did not reach its receiving basin: {p:?}");
     }
@@ -267,8 +299,8 @@ mod tests {
         for _ in 0..6000{flow.step(p,1./60.);}
         assert!(flow.cells[0].iter().map(|c|c.depth).sum::<f64>()<before*0.2);
         let start=add(p.offset,[0.,55.,35.]);
-        let (a,va,_)=p.surf(start,[3.,0.,0.],[0.;3],0.05,[0.;3],false).unwrap();
-        let (b,_,_)=p.surf(start,[-3.,0.,0.],[0.;3],0.05,[0.;3],false).unwrap();
+        let (a,va,_)=p.surf_step(start,[3.,0.,0.],[0.;3],0.05,[0.;3],false,23.5).unwrap();
+        let (b,_,_)=p.surf_step(start,[-3.,0.,0.],[0.;3],0.05,[0.;3],false,23.5).unwrap();
         assert!(a[0]>b[0]+0.29 && va[1]<0.); // No snapping, imposed forward travel, or speed floor.
         for path in p.rides.iter().take(2) {assert!(path[0][1]-path.last().unwrap()[1]>130.);}
     }
@@ -281,7 +313,7 @@ mod tests {
             let mut arrived=false;
             for frame in 0..18000 {
                 let (wet,current)=park.film_sample(&flow,add(pos,[0.,-0.45,0.]));
-                let (next,v,_)=park.surf(pos,vel,[0.;3],1./120.,current,wet).unwrap();pos=next;vel=v;
+                let (next,v,_)=park.surf_step(pos,vel,[0.;3],1./120.,current,wet,23.5).unwrap();pos=next;vel=v;
                 if pos[1]<park.offset[1]-87. && park.pools.iter().take(2).any(|(a,b)|pos[0]>a[0]&&pos[0]<b[0]&&pos[2]>a[2]&&pos[2]<b[2]) {arrived=true;break;}
                 if frame%2400==0{eprintln!("slide {k} frame {frame}: {:?}, speed {}",sub(pos,park.offset),length(vel));}
                 assert!(pos[1]>park.offset[1]-94.,"escaped course {k}: {:?}",sub(pos,park.offset));

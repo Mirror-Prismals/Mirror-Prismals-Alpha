@@ -1,7 +1,9 @@
 //! Blender-skinned deer clips, interpolated on the presentation thread.
 //! Topology and materials are shared; no asset I/O or rig work reaches audio.
 use crate::audio::{add, cross, dot, length, mul, sub, unit, vector};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use std::sync::OnceLock;
 struct Model {
     faces: Vec<([usize; 3], [f32; 3])>,
@@ -244,7 +246,7 @@ fn retarget(points: &mut [[f64; 3]], frame: &PoseFrame, pose: &Value) -> Result<
     }
     Ok(())
 }
-pub(crate) fn spec() -> Value {
+fn rest_mesh() -> (Vec<[f32; 6]>, Vec<[f32; 3]>) {
     let m = model();
     let vertices: Vec<[f32; 6]> = m
         .faces
@@ -257,6 +259,21 @@ pub(crate) fn spec() -> Value {
         })
         .collect();
     let surfaces=super::object_surface::animal_surfaces(&vertices,false);
+    (vertices,surfaces)
+}
+
+// The embedded rig cannot change during a session. Only the pose is per animal.
+pub(crate) fn template() -> Result<&'static crate::base_entity::MaterialTemplate, String> {
+    static TEMPLATE: OnceLock<Result<crate::base_entity::MaterialTemplate, String>> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let (vertices,surfaces) = rest_mesh();
+        crate::base_entity::MaterialTemplate::new(vertices,surfaces)
+    }).as_ref().map_err(Clone::clone)
+}
+
+#[cfg(test)]
+pub(crate) fn spec() -> Value {
+    let (vertices,surfaces) = rest_mesh();
     json!({"kind":"visual","shader":"material_surface","vertices":vertices,"procedural":{"object_surfaces":surfaces}})
 }
 fn sample(

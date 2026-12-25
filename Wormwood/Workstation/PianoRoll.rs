@@ -50,10 +50,12 @@ impl Rect {
 /// preserves ordered short Enter taps separately from the physical held state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Input {
-    // One-frame actions set by the piano toolbar, consumed by the same
-    // proposal/acknowledgement path as a pointer edit.
+    // One-frame toolbar and keyboard actions share the pointer edit history.
     pub quantize_selection: bool,
     pub mute_selection: bool,
+    pub copy_notes: bool,
+    pub paste_notes: bool,
+    pub select_all: bool,
     pub pointer: Option<[f64; 2]>,
     pub left: bool,
     pub right: bool,
@@ -145,10 +147,10 @@ impl Viewport {
     fn constrain(&mut self, length: f64) {
         self.quarters_per_width = self
             .quarters_per_width
-            .clamp((1. / 64f64).min(length), length);
+            .clamp((1. / 64f64).min(length), length.max(65536.));
         self.first_quarter = self
             .first_quarter
-            .clamp(0., (length - self.quarters_per_width).max(0.));
+            .clamp((length - self.quarters_per_width).min(0.), (length - self.quarters_per_width).max(0.));
         self.pitches_per_height = self.pitches_per_height.clamp(6., 84.);
         self.lowest_pitch = self.lowest_pitch.clamp(0., 128. - self.pitches_per_height);
     }
@@ -347,9 +349,12 @@ enum Mode {
     Draw,
     Paint,
     Arp,
+    Select,
+    Slice,
 }
 #[derive(Clone)]
 enum GestureKind {
+    Marquee { origin:[f64;2], current:[f64;2], additive:BTreeSet<String> },
     Bend { id: String, start_y: f64, initial: f64 },
     Move {
         id: String,
@@ -405,9 +410,10 @@ pub(crate) struct Editor {
     draft: Vec<Note>,
     view: Viewport,
     selected: Option<String>,
-    // Shift-click extends the selection for batch timing and mute edits.
+    // Marquee and Shift-click share the selection for batch note edits.
     // The existing focus remains the target of single-note gestures.
     selection: BTreeSet<String>,
+    clipboard: Vec<Note>,
     pub(crate) quantize_percent: u8,
     cursor_quarter: f64,
     cursor_pitch: u8,
@@ -439,6 +445,7 @@ impl Default for Editor {
             view: Viewport::default(),
             selected: None,
             selection: BTreeSet::new(),
+            clipboard: Vec::new(),
             quantize_percent: 100,
             cursor_quarter: 0.,
             cursor_pitch: 60,
@@ -463,7 +470,7 @@ impl Default for Editor {
 impl Editor {
     pub(crate) fn open(&mut self, snapshot: &Value, clip_id: &str) -> Result<(), String> {
         let (revision, clip, other_notes) = read_snapshot(snapshot, clip_id)?;
-        *self = Self::default();
+        *self = Self { clipboard:std::mem::take(&mut self.clipboard), ..Self::default() };
         self.revision = revision;
         self.other_notes = other_notes;
         self.view.quarters_per_width = clip.length;
@@ -513,7 +520,7 @@ impl Editor {
         self.clip.is_some()
     }
     pub(crate) fn close(&mut self) {
-        *self = Self::default();
+        *self = Self { clipboard:std::mem::take(&mut self.clipboard), ..Self::default() };
     }
     pub(crate) fn set_workspace_time(&mut self,first:f64,span:f64){
         if first.is_finite()&&span.is_finite()&&span>0.{self.view.first_quarter=first;self.view.quarters_per_width=span;}
@@ -544,13 +551,14 @@ impl Editor {
         // to the ruler beneath the cursor at the end of a slow frame.
         edge.time_ruler=false;edge.pitch_ruler=false;edge.velocity_lane=false;
         edge.wheel=[0.;2];edge.key_events=true;edge.enter_pressed=false;
-        edge.quantize_selection=false;edge.mute_selection=false;
+        edge.quantize_selection=false;edge.mute_selection=false;edge.copy_notes=false;edge.paste_notes=false;edge.select_all=false;
         edge.split_clip_pressed=false;edge.create_range_pressed=false;edge.loop_range_pressed=false;edge
     }
     pub(crate) fn prime_input(&mut self, input: &Input) {
         self.previous = input.clone();
         self.previous.enter_pressed = false;
     }
+    pub(crate) fn remembered_snap_quarters(&self) -> f64 { self.remembered_snap }
     pub(crate) fn set_snap_quarters(&mut self, snap: Option<f64>) -> Result<(), String> {
         if self.gesture.is_some() || self.pending.is_some() {
             return Err("finish the note gesture before changing snap".into());
@@ -575,7 +583,7 @@ impl Editor {
             GestureKind::Move{id,..}|GestureKind::Resize{id}|GestureKind::Velocity{id}=>{
                 let note=self.draft.iter().find(|n|n.id==*id && !n.muted)?;(note.pitch,note.velocity)
             },
-            GestureKind::Stamp => return None,
+            GestureKind::Stamp | GestureKind::Marquee{..} => return None,
             GestureKind::Paint{..}=>{
                 let point=input.pointer?;
                 if rect.width<=1.||rect.height<=1.||point[0]<rect.left||point[0]>=rect.left+rect.width||point[1]<rect.top||point[1]>=rect.top+rect.height{return None;}
@@ -593,6 +601,7 @@ impl Editor {
             .map_or(f64::from(note.pitch)/127.,|n|n.velocity);
         Some((note.pitch,value))
     }
+    pub(crate) fn automation_duration(&self)->Option<f64>{self.clip.as_ref()?.cc_duration}
     pub(crate) fn automation_points(&self)->Vec<[f64;2]>{
         let Some(clip)=&self.clip else{return Vec::new();};
         self.draft.iter().map(|n|{
@@ -617,13 +626,14 @@ impl Editor {
             .collect()
     }
     pub(crate) fn cursor_texture(&self,rect:Rect)->Option<&'static str>{
-        if !self.is_open(){return None;}
+        if !self.is_open() || self.mode==Mode::Select{return None;}
         if let Some(g)=&self.gesture {return Some(match &g.kind {
             GestureKind::Resize{..}=>"resize_a_horizontal",GestureKind::Move{..}=>"hand_closed",
             GestureKind::Velocity{..}|GestureKind::Bend{..}=>"resize_a_vertical",
             GestureKind::Paint{..}=>"drawing_brush",GestureKind::Erase=>"cursor_disabled",
             _=>"drawing_pencil"});}
         let p=self.previous.pointer?;if !rect.contains(p){return None;}
+        if self.mode==Mode::Slice{return Some("resize_a_cross");}
         if let Some(i)=self.hit(p,rect,false){let note=&self.draft[i];
             let start=self.view.project(note.quarter,note.pitch as f64,rect)[0];
             let width=(note.length/self.view.quarters_per_width*rect.width).max(if self.is_cc(){10.}else{2.});
@@ -634,7 +644,7 @@ impl Editor {
 
     pub(crate) fn status(&self) -> Value {
         json!({"open":self.is_open(),"cc_editor":self.is_cc(),"clip_id":self.clip.as_ref().map(|c| &c.id),"revision":self.revision,
-            "edo":self.clip.as_ref().map_or(12,|c|c.edo),"scale":self.clip.as_ref().map_or(0,|c|c.scale),"root":self.clip.as_ref().map_or(0,|c|c.root),"arp_count":self.arp_count,"arp_direction":self.arp_direction,"arp_extension":self.arp_extension,"arp_chord":self.arp_chord,"selected_note":self.selected,"mode":if self.mode==Mode::Draw {"draw"}else if self.mode==Mode::Paint {"paint"}else{"arp"},
+            "edo":self.clip.as_ref().map_or(12,|c|c.edo),"scale":self.clip.as_ref().map_or(0,|c|c.scale),"root":self.clip.as_ref().map_or(0,|c|c.root),"arp_count":self.arp_count,"arp_direction":self.arp_direction,"arp_extension":self.arp_extension,"arp_chord":self.arp_chord,"selected_note":self.selected,"mode":match self.mode {Mode::Draw=>"draw",Mode::Paint=>"paint",Mode::Select=>"select",Mode::Slice=>"slice",Mode::Arp=>"arp"},
             "snap_quarters":self.snap,"grid_visible":false,"audition_connected":false,
             "undo_available":!self.undo.is_empty(),"redo_available":!self.redo.is_empty(),
             "undo_scope":"accepted_edits_in_this_editor_session","pending_commit":self.pending.is_some(),
@@ -753,11 +763,78 @@ impl Editor {
     fn note_selected(&self, n:&Note) -> bool {
         self.selected.as_ref()==Some(&n.id) || self.selection.contains(&n.id)
     }
-    pub(crate) fn selection_label(&self) -> String {
-        let mut selected = self.draft.iter().filter(|n| self.note_selected(n)).peekable();
-        if selected.peek().is_none() { return "SELECT".into(); }
-        if selected.all(|n|n.muted) { "UNMUTE".into() } else { "MUTE".into() }
+    pub(crate) fn select_tool(&mut self, slice:bool) {
+        self.mode=if slice { Mode::Slice } else { Mode::Select };
     }
+
+    pub(crate) fn selected_range(&self)->Option<(f64,f64)> {
+        self.draft.iter().filter(|n|self.note_selected(n))
+            .map(|n|(n.quarter,n.quarter+n.length))
+            .reduce(|a,b|(a.0.min(b.0),a.1.max(b.1)))
+    }
+
+    pub(crate) fn marquee(&self,rect:Rect)->Option<[f64;4]> {
+        let GestureKind::Marquee{origin,current,..}=&self.gesture.as_ref()?.kind else{return None};
+        let x=origin[0].min(current[0]).max(rect.left);
+        let y=origin[1].min(current[1]).max(rect.top);
+        let w=origin[0].max(current[0]).min(rect.left+rect.width)-x;
+        let h=origin[1].max(current[1]).min(rect.top+rect.height)-y;
+        (w>=1. && h>=1.).then_some([x,y,w,h])
+    }
+
+    fn copy_notes(&mut self) {
+        let Some((start,_))=self.selected_range() else{return};
+        self.clipboard=self.draft.iter().filter(|n|self.note_selected(n)).cloned().collect();
+        for note in &mut self.clipboard {note.quarter-=start;}
+    }
+
+    fn paste_notes(&mut self)->Result<Option<Value>,String> {
+        if self.clipboard.is_empty(){return Ok(None);}
+        let start=self.selected_range().map_or(self.cursor_quarter,|(_,end)|end);
+        let length=self.clip.as_ref().unwrap().length;
+        let before=self.draft.clone();
+        let mut inserted=BTreeSet::new();
+        for mut note in self.clipboard.clone() {
+            note.quarter+=start;
+            if !self.can_add() || note.quarter+note.length>length+EPSILON || overlaps(&self.draft,&note,None) {
+                self.draft=before;
+                self.notice=Some("Choose an empty space inside the clip for the copied notes.".into());
+                return Ok(None);
+            }
+            note.id=match self.next_id(){
+                Ok(id)=>id,
+                Err(error)=>{self.draft=before;return Err(error);}
+            };
+            inserted.insert(note.id.clone());
+            self.draft.push(note);
+        }
+        self.selected=self.draft.last().map(|n|n.id.clone());
+        self.selection=inserted;
+        self.notice=None;
+        self.cursor_quarter=start;
+        self.refresh_ages();
+        self.proposal(before,HistoryAction::New)
+    }
+
+    fn slice_note(&mut self, index:usize, quarter:f64, free:bool)->Result<Option<Value>,String> {
+        let mut right=self.draft[index].clone();
+        let cut=if free {quarter} else {snap_nearest(quarter,self.snap)};
+        let left_length=cut-right.quarter;
+        let right_length=right.length-left_length;
+        if left_length<MIN_LENGTH || right_length<MIN_LENGTH || !self.can_add(){return Ok(None);}
+        let before=self.draft.clone();
+        right.id=self.next_id()?;
+        right.quarter=cut;
+        right.length=right_length;
+        self.draft[index].length=left_length;
+        self.selection.clear();
+        self.selected=Some(right.id.clone());
+        self.cursor_quarter=cut;
+        self.draft.push(right);
+        self.refresh_ages();
+        self.proposal(before,HistoryAction::New)
+    }
+
     fn edit_selection(&mut self, mute:bool) -> Result<Option<Value>,String> {
         let before=self.draft.clone();
         let end = self.clip.as_ref().unwrap().length;
@@ -907,6 +984,15 @@ impl Editor {
                     Some(self.remembered_snap)
                 };
             }
+            if !self.is_cc() {
+                if input.select_all && !previous.select_all {
+                    self.selection=self.draft.iter().map(|n|n.id.clone()).collect();
+                    self.selected=self.draft.last().map(|n|n.id.clone());
+                    return Ok(None);
+                }
+                if input.copy_notes {self.copy_notes();return Ok(None);}
+                if input.paste_notes {return self.paste_notes();}
+            }
             if !self.is_cc() && (input.mute_selection || input.quantize_selection) {
                 return self.edit_selection(input.mute_selection);
             }
@@ -943,6 +1029,25 @@ impl Editor {
                     if let Some(primary) = self.selected.take() { self.selection.insert(primary); }
                     if !self.selection.remove(&id) { self.selection.insert(id.clone()); self.selected=Some(id); }
                     else { self.selected=self.selection.iter().next_back().cloned(); }
+                    return Ok(None);
+                }
+            }
+            if !self.is_cc() && !input.time_ruler && !input.pitch_ruler && !input.velocity_lane {
+                if self.mode==Mode::Slice {
+                    if let Some(i)=self.hit(p,rect,false){return self.slice_note(i,quarter,input.command);}
+                    return Ok(None);
+                }
+                if self.mode==Mode::Select {
+                    let mut additive=BTreeSet::new();
+                    if input.shift {
+                        additive=self.selection.clone();
+                        additive.extend(self.selected.iter().cloned());
+                    }
+                    self.cursor_quarter=quarter.clamp(0.,self.clip.as_ref().unwrap().length);
+                    if !input.command {self.cursor_quarter=snap_floor(self.cursor_quarter,self.snap);}
+                    self.gesture=Some(Gesture{before,base:Vec::new(),kind:GestureKind::Marquee{origin:p,current:p,additive}});
+                    self.selected=None;
+                    self.selection.clear();
                     return Ok(None);
                 }
             }
@@ -1025,6 +1130,7 @@ impl Editor {
                 return Ok(None);
             }
             self.refresh_ages();
+            if matches!(gesture.kind,GestureKind::Marquee{..}) {return Ok(None);}
             return self.proposal(gesture.before, HistoryAction::New);
         }
         if !input.left && !input.right {
@@ -1195,6 +1301,23 @@ impl Editor {
         let clip_length = self.clip.as_ref().unwrap().length;
         let (quarter, pitch) = self.view.locate(p, rect);
         match &mut gesture.kind {
+            GestureKind::Marquee{origin,current,additive}=>{
+                *current=p;
+                self.selection=additive.clone();
+                if (p[0]-origin[0]).abs()<2. && (p[1]-origin[1]).abs()<2. {
+                    if let Some(i)=self.hit(*origin,rect,false){self.selection.insert(self.draft[i].id.clone());}
+                } else {
+                    let (x0,x1)=(origin[0].min(p[0]),origin[0].max(p[0]));
+                    let (y0,y1)=(origin[1].min(p[1]),origin[1].max(p[1]));
+                    for n in &self.draft {
+                        let [x,y]=self.view.project(n.quarter,n.pitch as f64,rect);
+                        let w=(n.length/self.view.quarters_per_width*rect.width).max(2.);
+                        let h=self.view.note_height(n.pitch,rect)*0.5;
+                        if x<=x1 && x+w>=x0 && y-h<=y1 && y+h>=y0 {self.selection.insert(n.id.clone());}
+                    }
+                }
+                self.selected=self.draft.iter().find(|n|self.selection.contains(&n.id)).map(|n|n.id.clone());
+            }
             GestureKind::Stamp => {},
             GestureKind::Bend { id, start_y, initial } => {
                 if let Some(note) = self.draft.iter_mut().find(|n| &n.id == id) {
@@ -1410,6 +1533,14 @@ impl Editor {
         let vertical = i32::from(up) - i32::from(down);
         let before = self.draft.clone();
         let clip_length = self.clip.as_ref().unwrap().length;
+        if !self.is_cc() && self.selection.len()>1 && input.delete && !previous.delete && !input.alt && !input.shift {
+            let selected=&self.selection;
+            self.draft.retain(|n|!selected.contains(&n.id));
+            self.selection.clear();
+            self.selected=None;
+            self.refresh_ages();
+            return self.proposal(before,HistoryAction::New);
+        }
         if let Some(index) = self
             .draft
             .iter()
@@ -1678,6 +1809,42 @@ mod tests {
     }
 
     #[test]
+    fn zoom_out_survives_snapshot_refresh() {
+        let mut e=editor(json!([]));
+        e.set_workspace_time(-3.,16.);
+        e.sync(&snapshot(4,json!([]))).unwrap();
+        assert_eq!(e.viewport().first_quarter,-3.);
+        assert_eq!(e.viewport().quarters_per_width,16.);
+    }
+
+    #[test]
+    fn select_copy_paste_and_slice_keep_relative_note_timing() {
+        let mut e=editor(json!([note("a",1.,1.,60),note("b",2.,0.5,62)]));
+        e.select_tool(false);
+        let start=point(&e,0.5,63);
+        let end=point(&e,3.,59);
+        for (p,left) in [(start,true),(end,true),(end,false)] {
+            assert!(e.update(&Input{pointer:Some(p),left,..Default::default()},rect(),0.).unwrap().is_none());
+        }
+        assert_eq!(e.selected_range(),Some((1.,2.5)));
+        e.update(&Input{copy_notes:true,..Default::default()},rect(),0.).unwrap();
+        let dest=point(&e,4.,60);
+        for left in [true,false] {
+            e.update(&Input{pointer:Some(dest),left,..Default::default()},rect(),0.).unwrap();
+        }
+        let paste=e.update(&Input{paste_notes:true,..Default::default()},rect(),0.).unwrap().unwrap();
+        ack(&mut e,&paste);
+        assert_eq!(e.selected_range(),Some((4.,5.5)));
+        e.select_tool(true);
+        let cut=point(&e,4.5,60);
+        let sliced=e.update(&Input{pointer:Some(cut),left:true,..Default::default()},rect(),0.).unwrap().unwrap();
+        ack(&mut e,&sliced);
+        assert_eq!(e.draft.len(),5);
+        assert_eq!(e.draft[2].length,0.5);
+        assert_eq!(e.draft[3].quarter,4.5);
+    }
+
+    #[test]
     fn multi_select_quantize_mute_and_undo_preserve_note_expression() {
         let mut e = editor(json!([note("a",0.2,0.25,60),note("b",0.6,0.125,62),note("c",2.4,0.5,64)]));
         for (q,pitch) in [(0.25,60),(0.65,62)] {
@@ -1694,12 +1861,31 @@ mod tests {
         assert_eq!(e.draft[2].quarter,2.4);
         let request=e.update(&Input{mute_selection:true,..Input::default()},rect(),0.).unwrap().unwrap();
         ack(&mut e,&request);
-        assert_eq!(e.selection_label(),"UNMUTE");
+        assert!(e.draft.iter().filter(|n|e.note_selected(n)).all(|n|n.muted));
         assert!(!e.draft[2].muted);
         assert_eq!(e.draft[1].velocity,0.75);
         let request=e.update(&Input{undo:true,..Input::default()},rect(),0.).unwrap().unwrap();
         ack(&mut e,&request);
         assert!(e.draft.iter().all(|n|!n.muted));
+    }
+
+    #[test]
+    fn triplet_grid_snaps_draw_and_quantize_to_exact_local_divisions() {
+        let step=1./3.; // Eighth-note triplet.
+        let mut e=editor(json!([]));
+        e.set_snap_quarters(Some(step)).unwrap();
+        let p=point(&e,0.8,60);
+        e.update(&Input{pointer:Some(p),left:true,..Default::default()},rect(),0.).unwrap();
+        let request=e.update(&Input{pointer:Some(p),..Default::default()},rect(),0.).unwrap().unwrap();
+        assert!((request["notes"][0]["quarter"].as_f64().unwrap()-2./3.).abs()<1e-9);
+        let mut e=editor(json!([note("a",0.8,0.25,60),note("b",1.2,0.125,62)]));
+        e.set_snap_quarters(Some(step)).unwrap();
+        assert!(e.update(&Input{select_all:true,..Default::default()},rect(),0.).unwrap().is_none());
+        let request=e.update(&Input{quantize_selection:true,..Default::default()},rect(),0.).unwrap().unwrap();
+        assert!((request["notes"][0]["quarter"].as_f64().unwrap()-2./3.).abs()<1e-9);
+        assert!((request["notes"][1]["quarter"].as_f64().unwrap()-4./3.).abs()<1e-9);
+        assert_eq!(request["notes"][0]["length_quarters"],0.25);
+        assert_eq!(request["notes"][1]["length_quarters"],0.125);
     }
 
     #[test]

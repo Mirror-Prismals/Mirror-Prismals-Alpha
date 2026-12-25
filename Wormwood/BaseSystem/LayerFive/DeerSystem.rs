@@ -185,12 +185,9 @@ impl State {
         });
         activate(host, &event);
         let result = (|| {
-            let id = host.invoke(
-                "EntitySystem.Create",
-                crate::base_system::layer_four::deer_rig::spec(),
-            )?["entity"]
-                .as_u64()
-                .ok_or("deer Entity required")?;
+            let id = host.create_material_instance(
+                crate::base_system::layer_four::deer_rig::template()?,
+            )?;
             self.live[slot].as_mut().unwrap().entity = Some(id);
             go(host, &event)
         })();

@@ -5,7 +5,7 @@ use serde_json::{Value,json};
 // The picker and the render path must agree on slot order. Yield references
 // in two stable passes so render-side lookup neither sorts nor duplicates a
 // plug-in's full parameter list. Slot zero is reserved for the lane fader.
-fn playback_devices<'a>(id: &'a str, catalog: &'a Value) -> impl Iterator<Item=&'a Value> {
+pub(super) fn playback_devices<'a>(id: &'a str, catalog: &'a Value) -> impl Iterator<Item=&'a Value> {
     let rows = catalog["devices"].as_array().into_iter().flatten().filter(move |d| {
         d["track"] == id && d["chain"].as_str().unwrap_or("playback") == "playback"
     });

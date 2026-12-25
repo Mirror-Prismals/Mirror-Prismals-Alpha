@@ -17,7 +17,7 @@ OUTPUT = ROOT / "Baked/WorkflowIcons/panel-controls.rgba8"
 SOURCE = ROOT / "WorkflowIcons/Source/panel-controls.blend"
 TILE = 192
 STEP = 2.4
-NAMES = ["Fit panels", "Animation", "Track top", "Track bottom", "Track free"]
+NAMES = ["Fit panels", "Animation", "Track top", "Track bottom", "Track free", "Edge hover"]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.engine = 'CYCLES'
@@ -115,6 +115,27 @@ for index,active in enumerate([1,-1,0],start=2):
         for k,d in enumerate((.12,.18,.25,.125,.22,.28,.16,.12)):
             box("Signal",-.42+.156*k,y,.275,.077,d,.046,slate if selected else ivory,.02)
 
+# A mint edge slides open under an ivory mouse pointer.
+index = 5
+box("Chassis",0,0,0,1.98,1.67,.22,brass,.10)
+box("Screen",0,0,.12,1.87,1.56,.16,slate,.08)
+box("Rail",-.51,0,.23,.69,1.38,.13,mint,.055)
+for y in (.43,.1,-.23):
+    box("Row",-.53,y,.30,.40,.115,.07,blue,.03)
+box("Pull",-.13,0,.33,.13,.48,.13,amber,.05)
+outline=[(-.31,.36),(.10,-.60),(.25,-.31),(.56,-.68),(.77,-.49),(.45,-.15),(.80,-.055)]
+for name,z,scale,mat in [("Cursor rim",.43,1.18,carbon),("Cursor",.54,1.,ivory)]:
+    verts=[(STEP*index+.25+(x-.25)*scale,-.12+(y+.12)*scale,z+dz)
+           for dz in (0.,.09) for x,y in outline]
+    n=len(outline)
+    faces=[list(reversed(range(n))),list(range(n,2*n))]
+    faces.extend((i,(i+1)%n,(i+1)%n+n,i+n) for i in range(n))
+    mesh=bpy.data.meshes.new(name)
+    mesh.from_pydata(verts,[],faces)
+    obj=bpy.data.objects.new(name,mesh)
+    scene.collection.objects.link(obj)
+    finish(obj,name,mat,.024)
+
 middle = STEP*(len(NAMES)-1)*.5
 bpy.ops.object.camera_add(location=(middle,-2.4,8.))
 scene.camera = bpy.context.object
@@ -143,5 +164,12 @@ rgba=np.uint8(np.clip(tiles,0.,1.)*255.+.5)
 for tile in rgba:
     assert (tile[:,:,3]>128).sum()>5000 and tile[:4,:,3].max()==0
     assert tile[-4:,:,3].max()==tile[:,:4,3].max()==tile[:,-4:,3].max()==0
-OUTPUT.write_bytes(rgba.tobytes())
+# Keep the approved first five tiles byte identical on incremental bakes.
+if OUTPUT.exists():
+    old=OUTPUT.read_bytes()
+    prefix=5*TILE*TILE*4
+    assert len(old) in (prefix,rgba.nbytes)
+    OUTPUT.write_bytes(old[:prefix]+rgba[-1].tobytes())
+else:
+    OUTPUT.write_bytes(rgba.tobytes())
 print("Baked controls:",scene.render.filepath)

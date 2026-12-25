@@ -13,7 +13,8 @@ pub(crate) enum Habitat {
 }
 pub(crate) fn habitat(normal: Point) -> Habitat {
     let s = super::sample(normal);
-    if super::drainage::water(normal).is_some() {
+    if super::drainage::water_candidate(normal).is_some_and(|w| w.shore_distance>=0. && w.level > s.height)
+        || (s.height < 0. && super::regions::ocean(normal)) {
         return Habitat::StreamBank;
     }
     if s.soil_depth < 0.4 {
@@ -36,7 +37,7 @@ pub(crate) fn density(normal: Point) -> f64 {
     if !super::regions::forest(normal) { return 0.; }
     match habitat(normal) {
         Habitat::Meadow => 0.12,
-        Habitat::StreamBank => 0.15,
+        Habitat::StreamBank => 0.,
         Habitat::DryRidge => 0.90,
         _ => 1.,
     }

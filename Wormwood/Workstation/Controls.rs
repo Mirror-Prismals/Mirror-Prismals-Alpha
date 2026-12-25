@@ -140,9 +140,12 @@ pub(crate) const COMMANDS: &[Command] = &[
     Command { id:"game_move_backward", label:"Game: Move backward", key:83, mods:0, event:false },
     Command { id:"game_move_left", label:"Game: Move left", key:65, mods:0, event:false },
     Command { id:"game_move_right", label:"Game: Move right", key:68, mods:0, event:false },
-    Command { id:"game_jump", label:"Game: Jump / fly up", key:32, mods:0, event:false },
+    Command { id:"game_jump", label:"Game: Jump / fly up / swim up", key:32, mods:0, event:false },
     Command { id:"game_descend_sprint", label:"Game: Sprint / fly down", key:340, mods:0, event:false },
-    Command { id:"game_fly_boost", label:"Game: Fast flight", key:341, mods:0, event:false },
+    Command { id:"game_fly_boost", label:"Game: Fast flight / dive", key:341, mods:0, event:false },
+    Command { id:"copy_notes", label:"Piano roll: Copy notes", key:67, mods:CMD, event:true },
+    Command { id:"paste_notes", label:"Piano roll: Paste notes", key:86, mods:CMD, event:true },
+    Command { id:"mute_selection", label:"Piano roll: Mute / unmute notes", key:48, mods:0, event:true },
 ];
 pub(crate) const GAME_CONTROLS_START:usize=18;
 #[derive(Default)]
@@ -333,7 +336,7 @@ pub(crate) fn apply(
         });
         for (i, c) in COMMANDS.iter().enumerate() {
             if c.id.starts_with("game_") {continue;}
-            if !s.overrides.contains_key(c.id) && c.id!="audio_punch_pressed" {
+            if !s.overrides.contains_key(c.id) && !matches!(c.id,"audio_punch_pressed"|"copy_notes"|"paste_notes"|"mute_selection") {
                 if custom_active {
                     editor[c.id] = false.into();
                     match c.id {
@@ -365,3 +368,5 @@ pub(crate) fn apply(
         }
     });
 }
+
+pub(crate) fn fresh_session(){STATE.with(|s|*s.borrow_mut()=State::default());}

@@ -80,6 +80,30 @@ fn outside<const N: usize>(triangle: [[f64; N]; 3], bounds: Bounds) -> Vec<[[f64
     triangles
 }
 
+/// The three-metre geological mesh rounds off corners of four-metre halls.
+/// Trim only rendering triangles intruding into the authored air volume.
+/// This also cuts the stair openings beyond the moving geological patch.
+pub(crate) fn trim_earth(triangles: &mut Vec<[[f64;6];3]>) {
+    static BOUNDS: std::sync::OnceLock<Vec<Bounds>> = std::sync::OnceLock::new();
+    let boxes=BOUNDS.get_or_init(|| {
+        let origin=super::foundation_origin();
+        excavation_boxes().iter().map(|b|b.map(|p|add(origin,p))).collect()
+    });
+    let mut fragments=Vec::new();
+    triangles.retain(|tri| {
+        if tri.iter().all(|p|p[0] < -3.) || tri.iter().all(|p|p[0]>41.)
+            || tri.iter().all(|p|p[2]< -61.) || tri.iter().all(|p|p[2]>73.) {return true;}
+        let mut parts=None;
+        for &bounds in boxes {
+            if (0..3).any(|k|tri.iter().all(|p|p[k]<=bounds[0][k]) || tri.iter().all(|p|p[k]>=bounds[1][k])) {continue;}
+            let previous=parts.take().unwrap_or_else(||vec![*tri]);
+            parts=Some(previous.into_iter().flat_map(|t|outside(t,bounds)).collect::<Vec<_>>());
+        }
+        if let Some(parts)=parts {fragments.extend(parts);false} else {true}
+    });
+    triangles.extend(fragments);
+}
+
 fn cut_visible(venue: &mut Venue, bounds: Bounds) {
     venue.vertices = venue.vertices.chunks_exact(3).flat_map(|t| {
         outside(std::array::from_fn(|i| t[i].map(f64::from)), bounds).into_iter().flat_map(|t| t.map(|v| v.map(|x| x as f32)))
@@ -245,6 +269,20 @@ mod tests {
     fn walk(v: &Venue, mut p: V, d: V, steps: usize) -> V {
         for _ in 0..steps { p = v.resolve_body(p, add(p, d), 2.).0; }
         p
+    }
+    #[test]
+    fn basement_earth_cannot_bridge_stairs_or_cut_through_halls() {
+        let origin=super::super::foundation_origin();
+        for (x,y,z) in [(38.,-2.,-48.),(38.,-5.9,0.),(22.,-4.,12.),(0.,-1.,62.)] {
+            let point=|dx:f64,dz:f64|[x+dx,origin[1]+y,z+dz,1.,1.,1.];
+            let mut tris=vec![[point(-12.,-1.),point(12.,-1.),point(0.,2.)]];
+            trim_earth(&mut tris);
+            assert!(!tris.is_empty());
+            for tri in tris {
+                let center:V=std::array::from_fn(|k|(tri[0][k]+tri[1][k]+tri[2][k])/3.);
+                assert!(crate::terrain::theatre_void::distance(center)<1e-6);
+            }
+        }
     }
     #[test]
     fn basement_stairs_reach_both_existing_theatre_levels() {

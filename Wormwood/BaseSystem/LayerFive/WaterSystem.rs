@@ -256,7 +256,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 let (film,film_current)=host.theatre.venue.as_ref().and_then(|v|v.park.as_ref()).map_or((false,[0.;3]),|p|p.film_sample(&host.theatre.flow,sub(vector(&input["position"]).unwrap_or([0.;3]),host.theatre.origin)));
                 let current=if film {json!(film_current)}else if particles["occupied"]==true {particles["velocity"].clone()}else{flow["velocity"].clone()};
                 Ok(
-                    json!({"occupied":film||surface["occupied"]==true||particles["occupied"]==true,"coverage_known":surface["coverage_known"],"depth":flow["depth"],"surface_position":surface["surface_position"],"current":current,"strength":if film||particles["occupied"]==true{json!(1.)}else{flow["strength"].clone()},"kind":flow["kind"],"particle_current":particles["velocity"],"whitewater":particles["whitewater"]}),
+                    json!({"occupied":film||surface["occupied"]==true||particles["occupied"]==true,"coverage_known":surface["coverage_known"],"depth":flow["depth"],"surface_position":surface["surface_position"],"surface_height":surface["surface_height"],"bed_height":surface["bed_height"],"current":current,"strength":if film||particles["occupied"]==true{json!(1.)}else{flow["strength"].clone()},"kind":flow["kind"],"particle_current":particles["velocity"],"whitewater":particles["whitewater"]}),
                 )
             }
             "Disturb" => {

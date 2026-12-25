@@ -519,16 +519,30 @@ const char *ww_project_choose(int save) {
     static NSString *selected;
     selected=nil;
     if (![NSThread isMainThread]) return NULL;
+    NSString *root=NSProcessInfo.processInfo.environment[@"MIRROR_PORTABLE_ROOT"];
+    NSURL *projects=root.length ? [NSURL fileURLWithPath:[root stringByAppendingPathComponent:@"Projects"] isDirectory:YES] : nil;
     if (save) {
         NSSavePanel *panel=[NSSavePanel savePanel];
+        if(projects) panel.directoryURL=projects;
         panel.title=@"Save Wormwood project"; panel.nameFieldStringValue=@"Untitled.wormwood";
         if ([panel runModal]==NSModalResponseOK) selected=panel.URL.path;
     } else {
         NSOpenPanel *panel=[NSOpenPanel openPanel];panel.title=@"Open Wormwood project";
+        if(projects) panel.directoryURL=projects;
         panel.canChooseDirectories=NO;panel.allowsMultipleSelection=NO;
         if ([panel runModal]==NSModalResponseOK) selected=panel.URL.path;
     }
     return selected.UTF8String;
+}
+
+int ww_project_allow_plugins(void) {
+    if (!NSThread.isMainThread || !NSApp) return 0;
+    NSAlert *alert=[[NSAlert alloc] init];
+    alert.messageText=@"Enable plug-ins for this project?";
+    alert.informativeText=@"Only enable plug-ins if you trust the project. Mirror will run installed plug-ins and load their saved data. Opening offline keeps their settings, but some tracks may be silent. Reopen the project to choose again.";
+    [alert addButtonWithTitle:@"Open Offline"];
+    [alert addButtonWithTitle:@"Enable Plug-ins"];
+    return [alert runModal]==NSAlertSecondButtonReturn;
 }
 
 int ww_project_confirm_quit(void) {

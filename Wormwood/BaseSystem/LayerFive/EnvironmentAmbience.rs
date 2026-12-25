@@ -155,9 +155,158 @@ fn sources(entities: &[Option<u64>; 5], position: V, up: V, water: &Value) -> Ve
     }
     sources
 }
+
+// A bounded world replay can spend its entire run on dry plains. Count actual
+// listener buses on the control thread, independently of the raw VM peaks.
+// Microphone-only sources and PA cabinets belong to other routes.
+#[derive(Default)]
+pub(super) struct SourceCheck {
+    frames: u32,
+    selected: [u32; 16],
+    routed: [u32; 16],
+    first_error: Option<String>,
+}
+
+impl SourceCheck {
+    pub(super) fn observe(&mut self, state: &State, birds: &Value, sources: &[Value], routes: &Value) {
+        self.frames += 1;
+        if self.first_error.is_none() {
+            if let Err(reason) = self.check_frame(state, birds, sources, routes) {
+                self.first_error = Some(format!("frame {}: {reason}", self.frames));
+            }
+        }
+    }
+
+    fn check_frame(&mut self, state: &State, birds: &Value, sources: &[Value], routes: &Value) -> Result<(), String> {
+        fn channel(row: &Value) -> Result<usize, String> {
+            match row["channel"].as_u64() {
+                Some(bus @ (2 | 8..=15)) => Ok(bus as usize),
+                _ => Err(format!("invalid environment bus {}", row["channel"])),
+            }
+        }
+        let mut ids = [None; 16];
+        for source in sources {
+            let bus = channel(source)?;
+            let id = source["id"].as_u64().ok_or("source has no entity")?;
+            if ids[bus].is_some() || ids.contains(&Some(id)) {
+                return Err(format!("duplicate bus {bus} or source entity {id}"));
+            }
+            ids[bus] = Some(id);
+            self.selected[bus] += 1;
+        }
+
+        // Use the accepted hydrology snapshot from this frame. Re-probing the
+        // moving listener could disagree with the quarter-second water update.
+        for (i, (name, bus)) in LAYERS.into_iter().enumerate() {
+            let active = match name {
+                "flow" | "ocean" => state.water[name]["strength"].as_f64().is_some_and(|s| s > 0.),
+                "depths" => state.submerged(),
+                _ => true,
+            };
+            let entity = state.entities[i].ok_or_else(|| format!("missing {name} entity"))?;
+            if ids[bus] != active.then_some(entity) {
+                return Err(format!("{name} bus {bus} expected active={active}, got {:?}", ids[bus]));
+            }
+        }
+        let live = birds["instances"].as_array().ok_or("bird instances missing")?.len();
+        if ids[12..].iter().flatten().count() != live {
+            return Err(format!("bird buses disagree with {live} live instances"));
+        }
+
+        // Ray batches can lag discovery. Already removed sources must never
+        // reach the mixer, but newly active ones need not arrive immediately.
+        let mut seen = [false; 16];
+        for row in routes["sources"].as_array().ok_or("listener routes missing")? {
+            let bus = channel(row)?;
+            if seen[bus] || ids[bus].is_none() || row["id"].as_u64() != ids[bus] {
+                return Err(format!("duplicate or stale listener route on bus {bus}"));
+            }
+            seen[bus] = true;
+            self.routed[bus] += 1;
+        }
+        Ok(())
+    }
+
+    pub(super) fn report(&self) -> Value {
+        let missing: Vec<_> = (0..16).filter(|&bus| {
+            self.frames > 0 && self.selected[bus] == self.frames && self.routed[bus] == 0
+        }).collect();
+        json!({
+            "passed": self.frames > 0 && self.first_error.is_none() && missing.is_empty(),
+            "frames": self.frames, "first_error": self.first_error,
+            "persistent_buses_never_routed": missing,
+            "selected_frames_by_bus": self.selected, "listener_frames_by_bus": self.routed
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixture(water: Value) -> (State, Vec<Value>) {
+        let state = State { entities: [Some(1), Some(2), Some(3), Some(4), Some(5)], water, ..State::default() };
+        let selected = sources(&state.entities, [0., 10., 0.], [0., 1., 0.], &state.water);
+        (state, selected)
+    }
+
+    #[test]
+    fn source_check_dry_and_wet_with_delayed_listener_and_live_birds() {
+        let mut check = SourceCheck::default();
+        let (dry, beds) = fixture(json!({}));
+        let none = json!({"instances":[]});
+        check.observe(&dry, &none, &beds, &json!({"sources":[]}));
+        assert_eq!(check.report()["persistent_buses_never_routed"], json!([2,10]));
+        check.observe(&dry, &none, &beds, &json!({"sources":beds}));
+        assert_eq!(check.report()["passed"], true);
+
+        let (wet, mut selected) = fixture(json!({"submerged":true,
+            "flow":{"position":[1.,2.,3.],"strength":1.},
+            "ocean":{"position":[3.,2.,1.],"strength":1.}}));
+        selected.push(json!({"id":8,"channel":15}));
+        check.observe(&wet, &json!({"instances":[{}]}), &selected, &json!({"sources":selected}));
+        let result = check.report();
+        assert_eq!(result["passed"], true, "{result}");
+        for bus in [8usize,9,11,15] {
+            assert_eq!(result["listener_frames_by_bus"][bus], 1);
+        }
+    }
+
+    #[test]
+    fn source_check_rejects_wrong_buses_even_when_count_is_plausible() {
+        let (dry, beds) = fixture(json!({}));
+        let (wet, water) = fixture(json!({"submerged":true}));
+        let none = json!({"instances":[]});
+        let fails = |state: &State, birds: &Value, selected: &[Value], routed: &[Value]| {
+            let mut check = SourceCheck::default();
+            check.observe(state, birds, selected, &json!({"sources":routed}));
+            let report = check.report();
+            assert_eq!(report["passed"], false);
+            assert!(report["first_error"].is_string(), "{report}");
+        };
+        fails(&dry, &none, &water, &water); // spurious underwater source
+        fails(&wet, &none, &beds, &beds); // missing depths
+        fails(&dry, &none, &beds, &water); // stale listener route
+        fails(&dry, &json!({"instances":[{}]}), &beds, &beds);
+        fails(&dry, &none, &[beds[0].clone(), beds[0].clone()], &beds);
+        let mut wrong = beds.clone();
+        wrong[1]["channel"] = json!(17);
+        fails(&dry, &none, &wrong, &wrong);
+        wrong[1]["channel"] = json!(12);
+        fails(&dry, &json!({"instances":[{}]}), &wrong, &wrong); // missing insects
+    }
+
+    #[test]
+    fn source_check_rejects_no_frames_or_missing_persistent_route() {
+        let mut check = SourceCheck::default();
+        assert_eq!(check.report()["passed"], false);
+        let (dry, beds) = fixture(json!({}));
+        check.observe(&dry, &json!({"instances":[]}), &beds, &json!({"sources":[beds[0]]}));
+        let report = check.report();
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["persistent_buses_never_routed"], json!([10]));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn ambient_scripts_compile_and_produce_pcm_on_each_bus() {

@@ -29,6 +29,7 @@ impl Engine {
             .ok_or_else(|| format!("Enable the {package} mod in this instance first"))?;
         #[cfg(target_os = "macos")]
         let library = {
+            crate::native_services::verify_mod_package(package, &root)?;
             let path = root
                 .join("lib/stock.dylib")
                 .canonicalize()

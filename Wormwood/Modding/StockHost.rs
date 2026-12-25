@@ -35,6 +35,7 @@ pub(crate) struct Device {
     engine: Engine,
     parameters: Vec<(crate::stock_dsp::Parameter, f64, Option<f64>)>,
     pub bypass: bool,
+    frames: u64,
     automation_active: bool,
 }
 impl Device {
@@ -53,6 +54,7 @@ impl Device {
             engine,
             parameters,
             bypass: false,
+            frames: 0,
             automation_active: false,
         })
     }
@@ -168,7 +170,9 @@ impl Device {
         self.engine.latency()
     }
     pub fn process(&mut self, pcm: &mut [[f32; 2]], held: &[f32; 128]) -> Result<(), String> {
-        self.engine.process(pcm, held)
+        self.engine.process(pcm, held)?;
+        self.frames = self.frames.wrapping_add(pcm.len() as u64);
+        Ok(())
     }
     pub fn sample(&mut self, deck: usize, path: &Path) -> Result<(), String> {
         self.engine.load_sample(deck, path)
@@ -222,6 +226,25 @@ mod desktop {
                     if bytes.len() != 8 {return Ok(Value::Null)}
                     Ok(json!([u32::from_le_bytes(bytes[0..4].try_into().unwrap()),
                               u32::from_le_bytes(bytes[4..8].try_into().unwrap())]))
+                }
+                Some("panel_meters") if matches!(d.id.as_str(),"color-distortion"|"color-distortion-midi"|"hyacinth") => {
+                    let op=if d.id=="hyacinth"{mirror_stock_api::HYACINTH_METERS}else{mirror_stock_api::COLOR_METERS};
+                    let bytes=d.engine.control(op,&[]).unwrap_or_default();
+                    if bytes.len()!=12 {return Ok(Value::Null);}
+                    let levels:Vec<_>=bytes.chunks_exact(4).map(|x|f32::from_le_bytes(x.try_into().unwrap())).collect();
+                    Ok(json!({"frames":d.frames,"levels":levels}))
+                }
+                Some("starried_meters") if d.id=="starried" => {
+                    let bytes=d.engine.control(mirror_stock_api::STARRIED_METERS,&[]).unwrap_or_default();
+                    if bytes.len()!=187*4 {return Ok(Value::Null);}
+                    let levels:Vec<_>=bytes.chunks_exact(4).map(|x|f32::from_le_bytes(x.try_into().unwrap())).collect();
+                    Ok(json!({"frames":d.frames,"levels":levels}))
+                }
+                Some("summer_meters") if d.id == "real-summer" => {
+                    let bytes = d.engine.control(mirror_stock_api::SUMMER_METERS, &[]).unwrap_or_default();
+                    if bytes.len() != 20 { return Ok(Value::Null); }
+                    let levels: [f32; 5] = std::array::from_fn(|i| f32::from_le_bytes(bytes[i*4..i*4+4].try_into().unwrap()));
+                    Ok(json!({"frames":d.frames,"levels":levels}))
                 }
                 Some("parameters") => Ok(d.parameters()),
                 Some("read_editor_parameter") => {

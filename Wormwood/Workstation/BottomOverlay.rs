@@ -5,22 +5,113 @@ fn rect(v:&Value)->Option<[f64;4]>{let a=v.as_array()?;if a.len()!=4{return None
 fn label(labels:&mut Vec<Value>,text:impl AsRef<str>,r:[f64;4],size:f64,center:bool,color:[f64;3]){if labels.len()<256&&r[2]>0.&&r[3]>0.{labels.push(json!({"text":super::plugin_surface::label_text(text.as_ref(),1024),"rect":r,"size":size,"center":center,"color":color}));}}
 fn hz(v:f64)->String{if v>=1000.{format!("{:.1} kHz",v/1000.)}else{format!("{:.0} Hz",v.max(0.))}}
 fn norm_hz(v:f64,rate:f64)->f64{if v<=0.001{0.}else{30.*(rate.max(60.)*0.5/30.).powf(v.clamp(0.,1.))}}
-pub(crate) fn editor_button(c:&Value)->bool{c["id"].as_str().is_some_and(|id|id.starts_with("Editor")||id.starts_with("RackTool(")||matches!(id,"ZoomIn"|"ZoomOut"))}
+pub(crate) fn editor_button(c: &Value) -> bool {
+    c["id"].as_str().is_some_and(|id| {
+        id.starts_with("Editor") || id.starts_with("RackTool(") ||
+        matches!(id, "ZoomIn" | "ZoomOut" | "ClipGainReset" | "ClipLoop" |
+            "ClipReverse" | "ClipOutput" | "PadReset" | "Waveform")
+    })
+}
+
+fn waveform_tools(packet: &Value, pointer: Option<[f64; 2]>, faces: &mut Vec<Value>, labels: &mut Vec<Value>) {
+    let tint = super::cardinal_theme::indicator_color(2)
+        .unwrap_or([0.9, 0.06, 0.06, 1.]);
+    let ink = [tint[0], tint[1], tint[2]].map(|c| f64::from(c) * 255.);
+    for control in packet["controls"].as_array().into_iter().flatten().filter(|c| editor_button(c)) {
+        let Some(r @ [x, y, w, h]) = rect(&control["rect"]) else { continue };
+        let enabled = control["enabled"] != false;
+        let hover = enabled && pointer.is_some_and(|[px, py]| px >= x && px < x+w && py >= y && py < y+h);
+        let active = control["active"] == true;
+        let pressed = control["pressure"].as_f64().unwrap_or(0.) > 0.;
+        let strength = if !enabled { 0.18 } else if active || pressed { 1. } else if hover { 0.95 } else { 0.56 };
+        let mut line = |rect, alpha| faces.push(json!({"rect":rect,"radius":0.,"color":ink,"alpha":alpha}));
+        if hover || active || pressed {
+            line(r, if pressed { 0.32 } else { 0.13 });
+        }
+        let edge = if active || hover { 1.5 } else { 1. };
+        for side in [[x,y,w,edge],[x,y+h-edge,w,edge],[x,y,edge,h],[x+w-edge,y,edge,h]] {
+            line(side, strength);
+        }
+        let mut text_rect = r;
+        if control["id"] == "EditorContext" && w >= 44. {
+            text_rect[2] -= 16.;
+            faces.push(json!({"rect":[x+w-18.,y+h/2.-5.,10.,10.],"chevron":true,
+                "radius":0.,"alpha":strength,"color":ink}));
+        }
+        let text = control["label"].as_str().unwrap_or("");
+        let color = if enabled { [240., 237., 230.] } else { [157., 146., 143.] };
+        let size = (text_rect[2] / (text.chars().count().max(1) as f64 * 0.62 + 1.)).clamp(8., 12.);
+        label(labels, text, text_rect, size, true, color);
+    }
+}
+
+// Both mixer layouts supply screen-space rectangles, including rotated strips.
+pub(crate) fn mixer_selection(packet: &Value, faces: &mut Vec<Value>) {
+    let mut highlight = |r: [f64; 4]| {
+        faces.push(json!({"rect":r,"color":[46,133,242],"alpha":0.42,"radius":4.}));
+    };
+    if let Some(id) = packet["selected_strip"].as_str() {
+        for f in packet["faders"].as_array().into_iter().flatten().filter(|f| f["track"] == id) {
+            if let Some(mut bounds) = rect(&f["housing"]) {
+                for m in f["meters"].as_array().into_iter().flatten().filter_map(rect) {
+                    for axis in 0..2 {
+                        let end = (bounds[axis]+bounds[axis+2]).max(m[axis]+m[axis+2]);
+                        bounds[axis] = bounds[axis].min(m[axis]);
+                        bounds[axis+2] = end - bounds[axis];
+                    }
+                }
+                highlight(bounds);
+            }
+            if let Some(r) = rect(&f["label_rect"]) { highlight(r); }
+        }
+    }
+    for c in packet["controls"].as_array().into_iter().flatten() {
+        if c["active"] == true && c["id"].as_str().is_some_and(|id| id.starts_with("SelectBus(")) {
+            if let Some(r) = rect(&c["rect"]) { highlight(r); }
+        }
+    }
+}
+
+fn insert_selector(packet:&Value)->Option<([f64;4],String,f64)> {
+    let control=packet["controls"].as_array()?.iter().find(|c|c["id"].as_str().is_some_and(|s|s.starts_with("SelectPluginTrack(")))?;
+    let r=rect(&control["rect"])?;
+    let font=12f64.min(r[3]*0.8);
+    let name=packet["insert_name"].as_str().unwrap_or("Choose inserts");
+    let mut text=name.to_uppercase().chars().filter(|c|!c.is_control())
+        .map(|c|if c.is_ascii(){c}else{'?'}).collect::<String>();
+    let max=((r[2]-6.)/(font*0.55)).max(0.) as usize;
+    if max<4{return None;}
+    if text.len()>max-3{text.truncate(max.saturating_sub(5));text.push_str("..");}
+    text.push_str("  >");
+    Some((r,text,font))
+}
+
+/// The baked compositor uses the same unlit glyph packet as the routing
+/// matrix and third-party holograms, without a native dropdown background.
+pub(crate) fn insert_selector_hologram(packet:&Value)->Option<Value>{
+    let (r,text,font)=insert_selector(packet)?;
+    Some(json!({"panel":packet["panel"],"shapes":[],"labels":[{
+        "text":text,"size":font,
+        "point":[r[0]+(r[2]-text.len() as f64*font*0.55)*0.5,r[1]+(r[3]-font)*0.5]
+    }]}))
+}
+
 pub(crate) fn surface(packet:&Value,pointer:Option<[f64;2]>)->Value{
+    surface_with_selector(packet,pointer,true)
+}
+pub(crate) fn surface_with_selector(packet:&Value,pointer:Option<[f64;2]>,native_selector:bool)->Value{
  let Some(panel)=rect(&packet["panel"])else{return Value::Null;};let mut labels=Vec::new();let mut faces=Vec::new();
  let light=[239.7,244.8,255.];
  let page=packet["page"].as_u64().unwrap_or(0);
- for c in packet["controls"].as_array().into_iter().flatten().filter(|c|c["id"].as_str().is_some_and(|s|s.starts_with("SelectPluginTrack("))) {
-    if let Some(r)=rect(&c["rect"]){
-        faces.push(json!({"rect":r,"color":[22,25,31],"alpha":0.93,"radius":4.}));
-        let name=packet["insert_name"].as_str().unwrap_or("Choose inserts");
-        label(&mut labels,format!("{}  ▾",name.chars().take((r[2]/7.) as usize-3).collect::<String>()),r,12.,true,light);
+ if native_selector {
+    if let Some((r,text,font))=insert_selector(packet){
+        label(&mut labels,text,r,font,true,light);
     }
  }
  if page==0{
-  if let (Some(content),Some(controls))=(rect(&packet["content"]),packet["controls"].as_array()){
+  if let Some(content)=rect(&packet["content"]){
    for f in packet["faders"].as_array().into_iter().flatten(){if let Some(caption)=rect(&f["label_rect"]){label(&mut labels,f["label"].as_str().unwrap_or(""),caption,11.,true,light);}}
-   for c in controls.iter().filter(|c|c["active"]==true&&c["id"].as_str().is_some_and(|id|id.starts_with("SelectBus("))){if let Some(r)=rect(&c["rect"]){for edge in [[r[0]-2.,r[1]-2.,r[2]+4.,2.],[r[0]-2.,r[1]+r[3],r[2]+4.,2.]]{faces.push(json!({"rect":edge,"radius":0.,"alpha":1.,"color":[239.7,244.8,255.]}));}}}
+   mixer_selection(packet, &mut faces);
    if let Some(meters)=packet["master_meters"].as_array(){for m in meters{if let Some(r)=rect(&m["rect"]){
     let text=m["label"].as_str().unwrap_or("");
     let caption=rect(&m["label_rect"]).unwrap_or([r[0]+r[2]*0.5-17.,content[1]+content[3],34.,20.]);
@@ -55,11 +146,7 @@ pub(crate) fn surface(packet:&Value,pointer:Option<[f64;2]>)->Value{
   label(&mut labels,selected.map(|s|format!("Selected {s:.2}s  /  Recall at the playhead")).unwrap_or_else(||"Drag to select audio, then recall it onto a track.".into()),[area[0],area[1]+area[3]+4.,area[2],16.],10.,false,light);
  }}
  if page==3{if let Some(outer)=rect(&packet["view"]){
-  for c in packet["controls"].as_array().into_iter().flatten().filter(|c|editor_button(c)){
-    if let Some(r)=rect(&c["rect"]){faces.push(json!({"rect":r,"radius":4.,"alpha":0.86,"color":if c["active"]==true{[110.,48.,44.]}else{[49.,36.,39.]}}));
-      label(&mut labels,c["label"].as_str().unwrap_or(""),r,12.,true,if c["enabled"]==false{[145.;3]}else{light});
-    }
-  }
+  waveform_tools(packet, pointer, &mut faces, &mut labels);
   let area=[outer[0]+8.,outer[1]+8.,(outer[2]-16.).max(1.),(outer[3]-16.).max(1.)];let preview=&packet["preview"];
   if preview["id"].is_null(){label(&mut labels,if packet["pad_target_active"]==true{"SELECT A PAD WITH A SAMPLE"}else{"SELECT AN AUDIO CLIP TO EDIT"},[outer[0],outer[1]+outer[3]*0.5-10.,outer[2],20.],15.,true,light);}
   else {
@@ -125,7 +212,7 @@ pub(crate) fn surface(packet:&Value,pointer:Option<[f64;2]>)->Value{
         }}
      }
      for i in 0..=4{let f=i as f64/4.;label(&mut labels,format!("{:.6}s",(lo+f*width)*seconds),[area[0]+f*(area[2]-55.),area[1]+2.,55.,14.],10.,false,light);}
-     if let Some(entry)=entry.filter(|e|e["clip_local"]==true){
+     if let Some(entry)=entry.filter(|e|warp_tab && e["clip_local"]==true){
       let grid_lo=if warp_tab&&warped{lo*seconds}else{super::warp_grid::time_at(entry,source_start+lo*frames).unwrap_or(lo*seconds)};
       let grid_hi=if warp_tab&&warped{hi*seconds}else{super::warp_grid::time_at(entry,source_start+hi*frames).unwrap_or(hi*seconds)};
       for (time,beat) in super::warp_grid::lines(entry,grid_lo,grid_hi,area[2]){
@@ -255,4 +342,23 @@ pub(crate) fn offline_insert_surface(packet: &Value, plugins: &Value, document: 
   assert!(super::super::plugin_surface::valid(&json!({"groups":[s]})));
  }
  #[test]fn spectral_hover_is_live_and_never_mutates_the_optical_packet(){let p=json!({"page":3,"panel":[0.,0.,800.,300.],"view":[120.,80.,650.,190.],"editor_tab":"Spectral","preview":{"id":"c","clip_frames":48000,"sample_rate":48000}});let before=p.clone();let a=surface(&p,None);let b=surface(&p,Some([300.,150.]));assert_eq!(p,before);assert_eq!(b["browser_faces"].as_array().unwrap().len(),2);assert_ne!(a,b);assert!(super::super::plugin_surface::valid(&json!({"groups":[b]})));}
+}
+
+#[cfg(test)]
+mod insert_selector_tests {
+    use super::*;
+
+    #[test]
+    fn selected_track_uses_the_shared_hologram_without_a_native_backplate(){
+        let packet=json!({"page":1,"panel":[0.,500.,800.,200.],"insert_name":"Audio 1",
+            "controls":[{"id":"SelectPluginTrack(0)","rect":[600.,502.,180.,16.]}]});
+        let hologram=insert_selector_hologram(&packet).unwrap();
+        assert_eq!(hologram["labels"][0]["text"],"AUDIO 1  >");
+        assert_eq!(hologram["shapes"],json!([]));
+        assert_eq!(hologram["panel"],packet["panel"]);
+        assert!(surface_with_selector(&packet,None,false).is_null());
+        let fallback=surface(&packet,None);
+        assert_eq!(fallback["labels"][0]["text"],"AUDIO 1  >");
+        assert_eq!(fallback["browser_faces"],json!([]));
+    }
 }

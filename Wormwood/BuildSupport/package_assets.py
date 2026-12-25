@@ -1,6 +1,10 @@
 """One runtime asset inventory for native desktop packages; never copy USER or Saves."""
 from pathlib import Path
 import json
+import base64
+import binascii
+import struct
+import zlib
 import shutil
 import hashlib
 from macOS.license_materials import stage_engine_licenses
@@ -28,8 +32,48 @@ def stage_drum_pads(root: Path, assets: Path):
     for name in ['manifest.json', 'images.rgba8']:
         shutil.copy2(source/name, destination/name)
 
+def validate_theme_thumbnails(theme_dir: Path):
+    """Reject incomplete bundled thumbnail catalogs before publishing an app."""
+    expected = {p.stem for p in theme_dir.glob('*.json')} | {'Classic Minimal'}
+    catalog = json.loads((theme_dir/'thumbnails.catalog').read_text())
+    if not isinstance(catalog, dict):
+        raise ValueError('Theme thumbnail catalog must be an object')
+    invalid = []
+    for name in sorted(expected):
+        try:
+            png = base64.b64decode(catalog.get(name, ''), validate=True)
+        except (ValueError, TypeError, binascii.Error):
+            png = b''
+        # Verify every chunk and the compressed data, not just the PNG magic.
+        try:
+            if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+                raise ValueError('not PNG')
+            at, pixels, ended = 8, bytearray(), False
+            while at < len(png):
+                size, tag = struct.unpack_from('>I4s', png, at)
+                data = png[at+8:at+8+size]
+                crc = struct.unpack_from('>I', png, at+8+size)[0]
+                if zlib.crc32(tag+data) != crc:
+                    raise ValueError('invalid PNG CRC')
+                if at == 8 and (tag != b'IHDR' or struct.unpack('>2I5B', data) != (360,200,8,2,0,0,0)):
+                    raise ValueError('invalid thumbnail format')
+                if tag == b'IDAT':
+                    pixels.extend(data)
+                at += 12+size
+                if tag == b'IEND':
+                    ended = size == 0 and at == len(png)
+                    break
+            if not ended or len(zlib.decompress(pixels)) != 200*(360*3+1):
+                raise ValueError('incomplete PNG')
+        except (ValueError, struct.error, zlib.error):
+            invalid.append(name)
+    if invalid:
+        raise ValueError('Missing or invalid theme thumbnails: ' + ', '.join(invalid)
+                         + '; run BuildSupport/Workstation/build_theme_thumbnails.py')
+
 def stage_runtime_assets(root: Path, assets: Path):
     root, assets = Path(root), Path(assets)
+    validate_theme_thumbnails(root/'Art/AudioWorkstation/CardinalThemes')
     assets.mkdir(parents=True, exist_ok=True)
     for name in ['Procedures','Systems','SimulationWorkshop']:shutil.copytree(root/name,assets/name,ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copytree(root/'Platform/Vst2Compat',assets/'Platform/Vst2Compat',

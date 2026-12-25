@@ -170,7 +170,7 @@ pub(crate) fn describe(state: &State, view: &Value) -> Value {
                 "radius_u":(b.radius*b.radius+stretch*stretch).sqrt().min(96.),"radius_v":b.radius,
                 "crown_radius":b.radius,"height":b.height,"cover":cover,"sun_shadow":sun}));
         }
-        json!({"origin":eye,"up":up,"range_m":RANGE,"trees":rows,"structural_rebuilds":rebuilt,
+        json!({"origin":eye,"up":up,"range_m":RANGE,"clearings":state.clearings,"trees":rows,"structural_rebuilds":rebuilt,
             "cached_bounds":cache.bounds.len(),"physical_bounds":moving.len(),"vegetation_revision":state.revision,
             "model":"cached analytic surviving-crown shade; separate from native shadow maps"})
     })
@@ -191,11 +191,34 @@ struct Crown {
     seed: u64,
     sun: bool,
 }
+// Resolve the persistent forest floor from the same 14 m sites as distant
+// trees. Cache roots only during mesh preparation, never build branches here.
+#[derive(Default)]
+pub(crate) struct ForestFloor(HashMap<u64,Option<V>>);
+impl ForestFloor {
+    pub(crate) fn cover(&mut self, world: V) -> f64 {
+        let n=unit(world);
+        if !crate::terrain::regions::forest(n) {return 0.;}
+        let axis=(0..3).max_by(|&a,&b| n[a].abs().total_cmp(&n[b].abs())).unwrap();
+        let scale=crate::terrain::RADIUS/(14.*n[axis].abs());
+        let x=(n[(axis+1)%3]*scale).floor() as i64;
+        let z=(n[(axis+2)%3]*scale).floor() as i64;
+        let mut bare=1.;
+        for i in x-1..=x+1 {for j in z-1..=z+1 {
+            let Some(id)=super::site_identity(axis,n[axis]<0.,i,j) else {continue};
+            let Some(root)=*self.0.entry(id).or_insert_with(||super::site_by_id(id).map(|s|s.normal)) else {continue};
+            let r=length(sub(root,n))*crate::terrain::RADIUS/14.;
+            bare*=1.-0.97*(1.-smooth(0.32,1.,r));
+        }}
+        1.-bare
+    }
+}
 pub(crate) struct Canopy {
     origin: V,
     east: V,
     north: V,
     range: f64,
+    clearings: Vec<(V,f64)>,
     crowns: Vec<Crown>,
     sun_cells: HashMap<(i32, i32), Vec<usize>>,
     sky_cells: HashMap<(i32, i32), Vec<usize>>,
@@ -209,6 +232,7 @@ impl Default for Canopy {
             east: [1., 0., 0.],
             north: [0., 0., 1.],
             range: RANGE,
+            clearings: Vec::new(),
             crowns: vec![],
             sun_cells: HashMap::new(),
             sky_cells: HashMap::new(),
@@ -225,6 +249,21 @@ impl Canopy {
     /// Direct light, visible sky and persistent crown litter, sharing the
     /// spatial lookup. Leaf loss changes illumination but does not remove the
     /// forest floor deposited beneath a living crown.
+    pub(crate) fn ground_light(&self, world: V, floor: f64) -> [f64;3] {
+        let mut light=self.lighting(world);
+        if floor==0. && light[2]==0. {return light;}
+        // Blend before the limited set of detailed crowns runs out. Shadows
+        // still use only the local canopy, even from a high aerial view.
+        let blend=smooth(0.3*self.range,0.55*self.range,length(sub(world,self.origin)));
+        let cleared=floor>0. && self.clearings.iter().any(|&(center,radius)| {
+            let d=sub(world,center);
+            let up=unit(world);
+            length(sub(d,mul(up,dot(d,up))))<radius
+        });
+        let broad=if cleared {0.}else{floor};
+        light[2]+=(broad-light[2])*blend;
+        light
+    }
     pub(crate) fn lighting(&self, world: V) -> [f64; 3] {
         if !world.iter().all(|x| x.is_finite()) || length(sub(world,self.origin))>self.range {
             return [1.,1.,0.];
@@ -275,6 +314,7 @@ impl Canopy {
             origin,
             east,
             north,
+            clearings:serde_json::from_value(data["clearings"].clone()).unwrap_or_default(),
             litter_phase:[dot(offset,east).rem_euclid(LITTER_CELL),dot(offset,north).rem_euclid(LITTER_CELL)],
             ..Self::default()
         };
@@ -566,6 +606,19 @@ mod tests {
         assert_eq!(&sample[..2],&[1.,1.]);
         assert!(sample[2]>0.8,"leaf drop must not erase the forest floor");
         assert_eq!(Canopy::from_view(&view).lighting([1000.,1000.,0.]),[1.,1.,0.]);
+    }
+    #[test]
+    fn forest_floor_outlives_local_shadow_range() {
+        let tree=super::super::sites_near(super::super::forest_test_position(),200.,256)[0];
+        let floor=ForestFloor::default().cover(tree.origin);
+        assert!(floor>0.9);
+        let mut canopy=Canopy::default();
+        for metres in [150.,199.,201.,800.] {
+            canopy.origin=add(tree.origin,mul(tree.normal,metres));
+            assert_eq!(canopy.ground_light(tree.origin,floor),[1.,1.,floor]);
+        }
+        canopy.clearings.push((tree.origin,30.));
+        assert_eq!(canopy.ground_light(tree.origin,floor)[2],0.);
     }
     #[test]
     fn litter_spreads_past_crown_without_extending_its_shadow() {

@@ -22,7 +22,7 @@ pub(super) struct Settings {
     default_walk_scale: f64,
     direction_tap_window: f64,
     flight_tap_window: f64,
-    gravity: f64,
+    pub gravity: f64,
     jump: f64,
 }
 impl Default for Settings {
@@ -45,7 +45,7 @@ impl Default for Settings {
             default_walk_scale: 0.25,
             direction_tap_window: 0.28,
             flight_tap_window: 0.32,
-            gravity: 21.,
+            gravity: 23.5,
             jump: 8.,
         }
     }
@@ -109,9 +109,13 @@ pub(super) struct Player {
     pub up: V,
     pub forward: V,
     pub flying: bool,
+    pub flight_step: u8,
     pub cheats: bool,
     pub noclip: bool,
     pub grounded: bool,
+    pub swimming: bool,
+    // Local surface and bed heights from the latest physical water sample.
+    water: Option<(f64,f64)>,
     pub sitting:bool,
     sit_was_down:bool,
     standing_eye:f64,
@@ -119,6 +123,10 @@ pub(super) struct Player {
     heading: V,
     pitch: f64,
     vertical_velocity: f64,
+    fall_time: f64,
+    sliding: bool,
+    slope_normal: Option<V>,
+    pub surfing: bool,
     space_was_down: bool,
     flight_tap: f64,
     movement_was_down: [bool; 4],
@@ -142,14 +150,20 @@ impl Player {
             up: [0., 1., 0.],
             forward: [0., 0., -1.],
             flying: false,
+            flight_step: 0,
             cheats: false,
             noclip: false,
             grounded: true,
+            swimming:false, water:None,
             sitting:false,sit_was_down:false,standing_eye:settings.eye_height,
             settings,
             heading: [0., 0., -1.],
             pitch: 0.,
             vertical_velocity: 0.,
+            fall_time: 0.,
+            sliding: false,
+            slope_normal: None,
+            surfing: false,
             space_was_down: false,
             flight_tap: 0.,
             movement_was_down: [false; 4],
@@ -160,11 +174,86 @@ impl Player {
             sprinting: false,
         }
     }
+    fn reset_travel(&mut self) {
+        self.fall_time=0.;
+        self.sliding=false;
+        self.surfing=false;
+        self.slope_normal=None;
+    }
+    // Cardinal's fall clock starts after the apex. The cap applies only to
+    // the inward radial component, never to a player's tangential momentum.
+    fn gravity_step(&mut self, dt:f64) {
+        if self.vertical_velocity < -0.25 {
+            self.fall_time=(self.fall_time+dt).min(1.35);
+        }
+        let scale=1.+1.6*(self.fall_time/1.35).powi(2);
+        self.vertical_velocity=(self.vertical_velocity-self.settings.gravity*scale*dt).max(-60.);
+    }
+    fn slide(&mut self, radial:V, direction:V, dt:f64, jump:bool) {
+        let vertical=dot(self.velocity,radial);
+        let mut lateral:V=std::array::from_fn(|i|self.velocity[i]-vertical*radial[i]);
+        let speed=dot(lateral,lateral).sqrt();
+        let slope=self.slope_normal.take().filter(|_|self.grounded);
+        let carrying=self.surfing;
+        if !carrying && self.grounded && !self.sliding && slope.is_some() {
+            self.sliding=true;
+        }
+        if carrying || self.sliding || !self.grounded {
+            // Turning changes heading, never the magnitude. Dry air has its
+            // own drag; launch velocity from a real ride is exempt from it.
+            if speed>1e-6 && dot(direction,direction)>0. {
+                let blend=if carrying {1.-(-6.5*dt).exp()}else{(6.*dt).min(1.)};
+                let turn:V=std::array::from_fn(|i|lateral[i]/speed*(1.-blend)+direction[i]*blend);
+                if dot(turn,turn)>1e-12 {lateral=normalized(turn).map(|x|x*speed);}
+            }
+            if !carrying {
+                if let Some(normal)=slope {
+                    let downhill=normalized(std::array::from_fn(|i|normal[i]-radial[i]*dot(normal,radial)));
+                    lateral=std::array::from_fn(|i|lateral[i]+downhill[i]*12.*dt);
+                }
+                let drag=if !self.grounded {0.65}else if slope.is_some(){2.10}else{2.76};
+                let length=dot(lateral,lateral).sqrt();
+                let next=(length*(-drag*dt).exp()).min(10.5);
+                if next<0.75 && self.grounded {
+                    lateral=[0.;3];
+                    self.sliding=false;
+                } else if length>0. {
+                    lateral=lateral.map(|x|x*next/length);
+                }
+            }
+        } else {
+            let speed=self.settings.walk_speed*0.48*self.settings.default_walk_scale;
+            lateral=direction.map(|v|v*speed);
+        }
+        // The final contact step can still be grounded at a ramp lip.
+        // Keep the launch component when the next step leaves the mesh.
+        self.vertical_velocity=if jump {self.settings.jump}
+            else if carrying || !self.grounded {vertical} else {0.};
+        self.gravity_step(dt);
+        if jump {self.grounded=false;}
+        self.velocity=std::array::from_fn(|i|lateral[i]+radial[i]*self.vertical_velocity);
+        self.walk_charge=0.;
+        self.sprint_charge=0.;
+        self.sprinting=false;
+    }
+    pub fn end_ride_on_land(&mut self) {
+        if self.surfing && self.grounded {
+            self.surfing=false;
+            self.sliding=dot(self.velocity,self.velocity)>=1.;
+        }
+    }
     pub fn accept_surf(&mut self,position:V,velocity:V,grounded:bool) {
         self.position=position;self.velocity=velocity;self.vertical_velocity=dot(velocity,normalized(position));self.grounded=grounded;
+        self.surfing=true;
+        self.fall_time=0.;
+        self.slope_normal=None;
+        self.basis();
     }
     pub fn set_cheats(&mut self, enabled: bool, flight: bool, noclip: bool) {
+        self.reset_travel();
+        self.clear_water();
         self.cheats = enabled;
+        if !enabled { self.flight_step = 0; }
         self.noclip = enabled && noclip;
         self.flying = enabled && (flight || noclip);
         self.velocity = [0.; 3];
@@ -174,6 +263,8 @@ impl Player {
         self.basis();
     }
     pub fn place_spawn(&mut self, position: V, forward: V) {
+        self.reset_travel();
+        self.clear_water();
         self.position=position;
         self.heading=normalized(forward);
         self.pitch=0.;
@@ -221,6 +312,47 @@ impl Player {
         }));
         self.up = normalized(cross(self.right, self.forward));
     }
+    pub fn clear_water(&mut self) {
+        self.water=None;
+        self.swimming=false;
+    }
+    pub fn water_probe(&self) -> V {
+        let radial=normalized(self.position);
+        std::array::from_fn(|i| self.position[i]-radial[i]*(self.settings.eye_height-0.15))
+    }
+    pub fn observe_water(&mut self, sample:&Value) {
+        self.water=match (sample["surface_height"].as_f64(),sample["bed_height"].as_f64()) {
+            (Some(surface),Some(bed)) if sample["occupied"]==true && surface>bed && !self.flying && !self.noclip && !self.sitting => Some((surface,bed)),
+            _=>None,
+        };
+        if self.water.is_none(){self.swimming=false;}
+    }
+    fn swim(&mut self, radial:V, direction:V, dt:f64, target:f64, keys:&Value, dive:bool) {
+        // Position is the eye, not the feet. No jump impulse or gait oscillator
+        // at the surface. Approach the local wave from below with bounded lift.
+        let error=target-dot(self.position,self.position).sqrt();
+        let rise=if keys[4]==true {4.8}else{1.45};
+        let desired=if dive {-3.0}else{(error*5.).clamp(-2.0,rise)};
+        let old=dot(self.velocity,radial);
+        let mut vertical=old.clamp(-3.,4.8);
+        vertical+=(desired-vertical)*(1.-(-10.*dt).exp());
+        if dt>0. && !dive {
+            if error>=0. {vertical=vertical.min(error/dt);}
+            else {vertical=vertical.clamp(error/dt,0.);}
+        }
+        let speed=if keys[5]==true {self.settings.walk_speed*0.78}else{self.settings.walk_speed*0.48};
+        let response=1.-(-4.*dt).exp();
+        self.velocity=std::array::from_fn(|i|{
+            let tangent=self.velocity[i]-old*radial[i];
+            tangent+(direction[i]*speed-tangent)*response+radial[i]*vertical
+        });
+        self.vertical_velocity=vertical;
+        self.grounded=false;
+        self.sprinting=false;
+        self.walk_charge=0.;
+        self.sprint_charge=0.;
+        self.flight_tap=0.;
+    }
     pub fn advance(&mut self, input: &Value, surface_height: f64) {
         if input["reset"] == true {
             let mut settings=self.settings.clone();settings.eye_height=self.standing_eye;
@@ -229,11 +361,23 @@ impl Player {
         }
         let dt = input["dt"].as_f64().unwrap().clamp(0., 0.05);
         let radial = normalized(self.position);
+        let eye=dot(self.position,self.position).sqrt()-RADIUS;
+        let water=self.water.filter(|&(line,bed)| {
+            let support=surface_height.max(bed);
+            // Walk until the water can support the body. A small exit margin
+            // keeps changing waves from repeatedly switching modes.
+            line+0.06 > support+self.settings.eye_height
+                && eye-line <= if self.swimming {0.55}else{0.18}
+        });
+        if self.grounded {self.fall_time=0.;}
         let sit=input["sit"]==true;
-        if sit && !self.sit_was_down && !self.flying {
+        if sit && !self.sit_was_down && !self.flying && water.is_none() {
             let next=if self.sitting {self.standing_eye}else{0.60};
             self.position=std::array::from_fn(|i|self.position[i]+radial[i]*(next-self.settings.eye_height));
             self.settings.eye_height=next;self.sitting=!self.sitting;
+            let vertical=dot(self.velocity,radial);
+            self.sliding=self.sitting && dot(self.velocity,self.velocity)-vertical*vertical>=1.;
+            if !self.sitting {self.surfing=false;}
         }
         self.sit_was_down=sit;
         if self.flying && self.sitting {
@@ -264,7 +408,7 @@ impl Player {
                 toggled = true;
             }
         }
-        if self.cheats && !self.noclip && space_pressed && input["mode_request"].is_null() {
+        if self.cheats && (water.is_none() || self.flying) && !self.noclip && space_pressed && input["mode_request"].is_null() {
             if self.flight_tap > 0. {
                 self.flying = !self.flying;
                 toggled = true;
@@ -301,6 +445,8 @@ impl Player {
             }
             self.movement_was_down[i] = held;
         }
+        self.swimming=water.is_some() && !self.flying && !self.sitting && !self.noclip;
+        if self.flying || self.swimming {self.reset_travel();}
         if self.flying {
             let vertical = f64::from(space) - f64::from(k[5] == true);
             let travel: V = std::array::from_fn(|i| {
@@ -311,7 +457,8 @@ impl Player {
                 }
             });
             let length = dot(travel, travel).sqrt().max(1.);
-            let speed = self.settings.flight_speed
+            let multiplier = if self.cheats { 1u32 << self.flight_step.min(6) } else { 1 };
+            let speed = self.settings.flight_speed * f64::from(multiplier)
                 * if input["boost"] == true {
                     self.settings.fast_flight_multiplier
                 } else {
@@ -322,20 +469,10 @@ impl Player {
             self.walk_charge = 0.;
             self.sprint_charge = 0.;
             self.sprinting = false;
+        } else if let Some((line,_))=water.filter(|_|self.swimming) {
+            self.swim(radial,direction,dt,RADIUS+line+0.06,k,input["boost"]==true);
         } else if self.sitting {
-            // Ground sitting retains momentum. Contact supplies slope reaction;
-            // ordinary walking's target-speed response must not brake a surf.
-            self.velocity=std::array::from_fn(|i|self.velocity[i]+direction[i]*3.*dt-radial[i]*9.81*dt);
-            if self.grounded {
-                let normal_speed=dot(self.velocity,radial);
-                let drag=(1.-0.7*dt).max(0.);
-                self.velocity=std::array::from_fn(|i|(self.velocity[i]-radial[i]*normal_speed)*drag+radial[i]*normal_speed);
-            }
-            if space_pressed && self.grounded {
-                self.velocity=std::array::from_fn(|i|self.velocity[i]+radial[i]*5.);
-                self.grounded=false;
-            }
-            self.vertical_velocity=dot(self.velocity,radial);
+            self.slide(radial,direction,dt,space_pressed && self.grounded && !toggled);
         } else {
             self.walk_charge = (self.walk_charge
                 + if moving {
@@ -371,16 +508,19 @@ impl Player {
                 };
             let old_vertical = dot(self.velocity, radial);
             let tangent: V = std::array::from_fn(|i| self.velocity[i] - radial[i] * old_vertical);
-            let response = (dt
-                / if self.grounded {
-                    self.settings.walk_deceleration
-                } else {
-                    0.55
-                })
-            .min(1.);
-            let mut horizontal: V = std::array::from_fn(|i| {
-                tangent[i] + (direction[i] * speed - tangent[i]) * response
-            });
+            let mut horizontal=tangent;
+            if self.grounded {
+                let response=(dt/self.settings.walk_deceleration).min(1.);
+                horizontal=std::array::from_fn(|i|tangent[i]+(direction[i]*speed-tangent[i])*response);
+            } else if moving {
+                // Accelerate only up to the requested component along input.
+                // Letting go in midair no longer brakes the entire jump.
+                let wish=speed.min(2.25);
+                let gain=(wish-dot(tangent,direction)).clamp(0.,12.*wish*dt);
+                horizontal=std::array::from_fn(|i|tangent[i]+direction[i]*gain);
+                let magnitude=dot(horizontal,horizontal).sqrt();
+                if magnitude>40. {horizontal=horizontal.map(|v|v*40./magnitude);}
+            }
             if !moving && dot(horizontal, horizontal) < 1e-6 {
                 horizontal = [0.; 3];
             }
@@ -389,7 +529,7 @@ impl Player {
                 self.grounded = false;
             }
             if !self.grounded {
-                self.vertical_velocity -= self.settings.gravity * dt;
+                self.gravity_step(dt);
             }
             self.velocity =
                 std::array::from_fn(|i| horizontal[i] + radial[i] * self.vertical_velocity);
@@ -409,7 +549,8 @@ impl Player {
             );
         }
         if !self.noclip {
-            self.resolve_surface(surface_height);
+            let support=water.filter(|_|self.swimming).map_or(surface_height,|(_,bed)|surface_height.max(bed));
+            self.resolve_surface(support);
         }
     }
     pub fn advect(&mut self, current: V, dt: f64) {
@@ -424,7 +565,9 @@ impl Player {
     pub fn resolve_volume_contact(&mut self, normal: V) {
         let inward = dot(self.velocity, normal).min(0.);
         self.velocity = std::array::from_fn(|i| self.velocity[i] - normal[i] * inward);
-        if dot(normal, normalized(self.position)) > 0.55 && self.vertical_velocity <= 0. {
+        let alignment=dot(normal,normalized(self.position));
+        if alignment > 0.55 && self.vertical_velocity <= 0. {
+            if self.sitting && alignment<0.995 {self.slope_normal=Some(normal);}
             self.vertical_velocity = 0.;
             self.grounded = true;
         }
@@ -455,13 +598,135 @@ mod tests {
         json!({"dt":0.05,"move":[false,false,false,false,space,false],"look":[0.,0.],"boost":false})
     }
     #[test]
+    fn jump_and_fall_follow_the_same_arc_at_common_frame_rates() {
+        for fps in [30,60,144] {
+            let mut p=Player::default();
+            let mut i=input(true);
+            i["dt"]=json!(1./fps as f64);
+            let mut peak=0_f64;
+            let mut landed=None;
+            for frame in 1..=fps {
+                p.advance(&i,0.);
+                peak=peak.max(p.position[1]-RADIUS-p.settings.eye_height);
+                if p.grounded {landed=Some(frame as f64/fps as f64);break;}
+            }
+            assert!((1.20..1.36).contains(&peak));
+            assert!((0.62..0.70).contains(&landed.unwrap()));
+        }
+    }
+    #[test]
+    fn fall_curve_is_radial_capped_and_resets_on_landing() {
+        let mut p=Player::default();
+        p.place_spawn([RADIUS+500.,0.,0.],[0.,0.,-1.]);
+        p.grounded=false;
+        let i=input(false);
+        p.advance(&i,0.);
+        assert!((p.velocity[0]+23.5*0.05).abs()<1e-8);
+        for _ in 1..20 {p.advance(&i,0.);}
+        assert!(p.velocity[0]< -28.);
+        for _ in 0..40 {p.advance(&i,0.);}
+        assert!((p.velocity[0]+60.).abs()<1e-6);
+        p.resolve_surface(499.);
+        p.advance(&input(true),499.);
+        assert_eq!(p.fall_time,0.);
+        assert!((p.velocity[0]-(8.-23.5*0.05)).abs()<1e-8);
+    }
+    #[test]
+    fn slide_drag_and_surf_launch_have_distinct_air_control() {
+        let mut p=Player::default();
+        let mut i=input(false);
+        i["sit"]=json!(true);
+        p.velocity=[9.,0.,0.];
+        p.advance(&i,0.);
+        let speed=p.velocity[0];
+        assert!((speed-9.*(-2.76_f64*0.05).exp()).abs()<1e-6);
+        i["move"][0]=json!(true);
+        p.grounded=false;
+        p.advance(&i,-50.);
+        assert!(p.velocity[2]<0.);
+        assert!((p.velocity[0].hypot(p.velocity[2])-speed*(-0.65_f64*0.05).exp()).abs()<1e-4);
+        p.accept_surf([0.,RADIUS+20.,0.],[18.,3.,0.],true);
+        p.advance(&i,-50.);
+        assert!(p.velocity[2]<0. && p.velocity[1]>0. && p.velocity[1]<3.);
+        assert!((p.velocity[0].hypot(p.velocity[2])-18.).abs()<1e-8);
+        for _ in 0..60 {
+            p.advance(&i,0.);
+            if p.grounded {break;}
+        }
+        assert!(p.grounded);
+        p.end_ride_on_land();
+        assert!(!p.surfing);
+    }
+    #[test]
+    fn crouch_input_cannot_pump_flat_speed_and_air_release_keeps_momentum() {
+        let mut p=Player::default();
+        let mut i=input(false);
+        i["sit"]=json!(true);
+        i["move"][0]=json!(true);
+        for _ in 0..100 {p.advance(&i,0.);}
+        assert!(p.velocity[2].abs()<1.);
+        p.place_spawn([0.,RADIUS+50.,0.],[0.,0.,-1.]);
+        p.sitting=false;p.grounded=false;p.velocity=[8.,0.,0.];
+        p.advance(&input(false),0.);
+        assert!((p.velocity[0]-8.).abs()<1e-8);
+    }
+    #[test]
+    fn swimming_recovers_from_a_fall_and_space_cannot_launch_the_player() {
+        for dt in [0.05,1./60.,1./144.] {
+            let mut p=Player::default();
+            p.position=[0.,RADIUS-1.,0.];
+            p.velocity=[0.,-25.,0.];
+            let mut controls=input(false);
+            controls["dt"]=json!(dt);
+            for step in 0..(6./dt) as usize {
+                p.observe_water(&json!({"occupied":true,"surface_height":0.,"bed_height":-12.}));
+                controls["move"][4]=json!(step as f64*dt>3.);
+                p.advance(&controls,-12.);
+                assert!(p.swimming && !p.grounded);
+                assert!(p.position[1]<=RADIUS+0.06001);
+                if step as f64*dt>2.5 {assert!((p.position[1]-RADIUS-0.06).abs()<0.001);}
+            }
+        }
+    }
+    #[test]
+    fn swimming_dives_resurfaces_and_drifts_in_current_on_a_radial_world() {
+        let mut p=Player::default();
+        p.place_spawn([RADIUS+3.06,0.,0.],[0.,0.,-1.]);
+        p.observe_water(&json!({"occupied":true,"surface_height":3.,"bed_height":-8.}));
+        let mut i=input(false);i["boost"]=json!(true);
+        for _ in 0..20 {p.advance(&i,-8.);}
+        assert!(p.position[0]<RADIUS+1.);
+        i["boost"]=json!(false);
+        for _ in 0..100 {p.advance(&i,-8.);p.advect([0.,0.,1.],0.05);}
+        assert!((dot(p.position,p.position).sqrt()-RADIUS-3.06).abs()<0.001);
+        assert!((p.position[2]-5.).abs()<0.001);
+        let probe=p.water_probe();
+        i["look"]=json!([0.,700.]);i["dt"]=json!(0.);p.advance(&i,-8.);
+        assert_eq!(p.water_probe(),probe);
+        p.observe_water(&Value::Null);
+        p.advance(&input(false),2.);
+        assert!(p.grounded && !p.swimming);
+    }
+    #[test]
+    fn swimming_ignores_shallows_spray_and_flight() {
+        let mut p=Player::default();
+        for wet in [json!({"occupied":true,"surface_height":1.,"bed_height":0.}),json!({"occupied":true})] {
+            p.observe_water(&wet);p.advance(&input(false),0.);
+            assert!(p.grounded && !p.swimming);
+        }
+        p.set_cheats(true,true,false);
+        p.observe_water(&json!({"occupied":true,"surface_height":2.,"bed_height":-6.}));
+        p.advance(&input(true),-6.);
+        assert!(p.flying && !p.swimming && p.position[1]>RADIUS+2.);
+    }
+    #[test]
     fn sitting_preserves_feet_and_momentum_and_reset_restores_standing() {
         let mut p=Player::default();p.velocity=[7.,0.,0.];
         let mut down=input(false);down["sit"]=json!(true);let feet=p.position[1]-p.settings.eye_height;
         p.advance(&down,0.);p.resolve_surface(0.);
         assert!(p.sitting && (p.settings.eye_height-0.6).abs()<1e-9);
         assert!((p.position[1]-p.settings.eye_height-feet).abs()<1e-4);
-        assert!(p.velocity[0]>6.5);
+        assert!((p.velocity[0]-7.*(-2.76_f64*0.05).exp()).abs()<1e-6);
         p.advance(&down,0.);assert!(p.sitting); // Held key does not repeat toggles.
         down["reset"]=json!(true);p.advance(&down,0.);
         assert!(!p.sitting && (p.settings.eye_height-2.).abs()<1e-9);
@@ -478,6 +743,22 @@ mod tests {
         mode["mode_request"] = json!("flight");
         p.advance(&mode, 0.);
         assert!(!p.flying);
+    }
+    #[test]
+    fn flight_speed_scales_boost_and_resets_with_cheats() {
+        let mut p = Player::default();
+        p.set_cheats(true,true,true);
+        p.flight_step=6;
+        let mut moving=input(false);
+        moving["move"][0]=json!(true);
+        for boost in [false,true] {
+            moving["boost"]=json!(boost);
+            p.advance(&moving,0.);
+            let expected=p.settings.flight_speed*64.*if boost {p.settings.fast_flight_multiplier}else{1.};
+            assert!((dot(p.velocity,p.velocity).sqrt()-expected).abs()<1e-6);
+        }
+        p.set_cheats(false,false,false);
+        assert_eq!(p.flight_step,0);
     }
     #[test]
     fn cheats_noclip_can_cross_the_floor_while_regular_flight_collides() {

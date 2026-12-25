@@ -20,6 +20,8 @@ pub(crate) struct Runtime {
     capture_poll:f64,
     capture_busy:bool,
     pub selected_bus:Option<String>,
+    pub bus_menu: Option<String>,
+    right_held: bool,
     delete_held:bool,
     delete_consumed:bool,
     undo_held:bool,
@@ -102,6 +104,25 @@ impl Runtime {
             .position(|t| Some(t.id.as_str()) == plugin_track)
             .unwrap_or_else(|| snapshot["buses"].as_array().into_iter().flatten().filter(|b|b["kind"]=="mix").position(|b|b["id"].as_str()==plugin_track).map_or(0,|i|context.tracks.len()+i));
         let mut actions = Vec::new();
+        let right = raw["right"] == true;
+        self.bus_menu = None;
+        if right && !self.right_held && !blocked && !was_captured && input.focused
+            && !input.cancelled && !input.left && self.controls.page == Page::Mixer {
+            let layout = self.controls.layout(panel, &context);
+            if let Some(control) = input.pointer.and_then(|p| layout.hit(p)) {
+                use bottom_panel::ControlId;
+                match &control.id {
+                    ControlId::SelectBus(id) | ControlId::SelectTrack(id) |
+                    ControlId::Fader(id) | ControlId::Mute(id)
+                        if context.buses.iter().any(|b| b["id"] == *id) => {
+                            self.bus_menu = Some(id.clone());
+                            actions.push(Action::SelectBus(id.clone()));
+                        }
+                    _ => {}
+                }
+            }
+        }
+        self.right_held = right;
         if blocked {
             self.controls.cancel(input.left);
         } else {
@@ -213,11 +234,20 @@ impl Runtime {
         }
         let observation=metering.filter(|v|v.is_object()).unwrap_or(&snapshot["visualization"]);
         self.meters.apply(&mut context,&snapshot,observation,dt);
+        // Reconcile selection after input, including a switch from a bus to a track.
+        context.selected_bus = self.selected_bus.clone();
         let layout = self.controls.layout(panel, &context);
         self.packet = bottom_panel_adapter::presentation(&self.controls, &layout);
         self.packet["insert_name"]=snapshot["tracks"].as_array().into_iter().flatten().chain(snapshot["buses"].as_array().into_iter().flatten()).find(|r|r["id"].as_str()==plugin_track).map_or(Value::Null,|r|r["name"].clone());
         self.packet["track_levels"]=json!(context.tracks.iter().map(|t|json!({"track":t.id,"levels":t.meter})).collect::<Vec<_>>());
         self.packet["selected_bus"]=json!(self.selected_bus);
+        if self.controls.page == Page::Mixer {
+            let track = self.pending.iter().rev().find_map(|a| match a {
+                Action::SelectTrack(id) => Some(id.as_str()),
+                _ => None,
+            }).or(selected_track);
+            self.packet["selected_strip"] = json!(self.selected_bus.as_deref().or(track));
+        }
         self.packet["fader_drag"] = json!(self.controls.dragging_fader());
         self.packet["pad_target_active"]=json!(self.pad_track.is_some());
         self.packet["preview"] = self.preview.clone();

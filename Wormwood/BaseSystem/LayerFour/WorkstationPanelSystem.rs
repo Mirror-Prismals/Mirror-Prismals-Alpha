@@ -423,9 +423,8 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             state.bubbles.as_ref().ok_or("missing authored bubble notes")?
                 .append(&mut rows,&input["bubbles"])?;
             audio_spheres::append(&mut rows, &input["spheres"])?;
-            rows.resize(timeline_scene::END, [0.; 4]);
             state.timeline.as_ref().ok_or("missing authored timeline kit")?
-                .append(&mut rows,viewport,&input["timeline"])?;
+                .append_frame(&mut rows,viewport,&input["timeline"])?;
             state.edison_demo.as_ref().ok_or("missing Edison hardware")?
                 .append(&mut rows,viewport,&panel_snapshot,options,&input["plugins"])?;
             crate::workstation::timeline_bar_scene::append(&mut rows,viewport,&panel_snapshot,options,

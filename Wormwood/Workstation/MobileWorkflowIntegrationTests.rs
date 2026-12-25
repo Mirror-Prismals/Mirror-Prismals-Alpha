@@ -65,7 +65,7 @@ fn mobile_workflow_hidden_piano_roll_does_not_disable_transport_or_track_io(){
  let r=&control["rect"];let p=[r[0].as_f64().unwrap()+r[2].as_f64().unwrap()*0.5,r[1].as_f64().unwrap()+r[3].as_f64().unwrap()*0.5];
  mobile_workflow_step(&mut h,json!({"pointer":p,"left":true}));mobile_workflow_step(&mut h,json!({"pointer":p,"left":false}));
  mobile_workflow_step(&mut h,json!({"pointer":p,"left":false}));
- let doc=workstation_bubble_snapshot(&mut h);assert_eq!(doc["tracks"][0]["arm_mode"],3);
+ let doc=workstation_bubble_snapshot(&mut h);assert_eq!(doc["tracks"][0]["arm_mode"],1);
  workstation_bubble_close(&mut h);workstation_bubble_remove_trace(h);
 }
 #[test]

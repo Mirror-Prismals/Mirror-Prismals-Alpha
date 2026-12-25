@@ -31,7 +31,7 @@ pub(super) fn run(root:&Path,output:&Path,backend:&str)->Result<(),String> {
         let view=json!({"entity":1,"position":add(origin,eye),"table_eye":eye,"yaw":0.,"pitch":0.,"right":right,"up":up,"forward":forward,"aspect":4./3.,"day_night":{"fraction":0.5},"laboratory_portals":open,"instances":actors});
         let mut triangles=crate::base_system::layer_four::appearance_system::theatre_shared_mesh(origin,&venue,&view)?;
         for actor in view["instances"].as_array().unwrap() {
-            let e=&entities[&actor["entity"].as_u64().unwrap()];let crate::base_entity::Appearance::Visual{vertices,..}=&e.appearance else{continue;};let mut vertices=vertices.clone();
+            let e=&entities[&actor["entity"].as_u64().unwrap()];let crate::base_entity::Appearance::Visual{vertices,..}=&e.appearance else{continue;};let mut vertices=vertices.to_vec();
             if actor["prismasqueek"]==true {crate::base_system::layer_four::laboratory_appearance::shade_mouse(&mut vertices,actor,&view)?;}
             let p=crate::audio::vector(&actor["origin"])?;let camera=crate::audio::vector(&view["position"])?;
             for v in &mut vertices{for k in 0..3{v[k]=(v[k]as f64+p[k]-camera[k])as f32;}}

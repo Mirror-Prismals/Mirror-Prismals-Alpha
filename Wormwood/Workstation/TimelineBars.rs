@@ -177,7 +177,7 @@ impl Bars {
         self.range=LoopRange {start:a.min(b),end:a.max(b),enabled:true};
         true
     }
-    /// `snap` is the owning timeline's actual grid; never infer a new BPM here.
+    /// Snap only to targets supplied by the owning timeline.
     /// `dt` and `screen_height` remain in the interface for owning timelines;
     /// overview dragging is direct; the separate zoom bar retains screen-edge velocity.
     pub fn update(&mut self, input: &Input, pressed: bool, canvas: Rect, body: Rect,
@@ -279,7 +279,13 @@ impl Bars {
                     let old=self.range;
                     let raw=(((*start+fraction(p[0])**seconds).clamp(-DAY,DAY)*rate).round())/rate;
                     let mut shift=if raw<0.{rebase_shift(raw,rate,self.rebase_quantum_seconds)}else{0.};
-                    let target=if input.command {raw}else{snap(raw)};
+                    let target=if input.command {raw} else if let Drag::Loop{offset,length}=mode {
+                        // Snap the actual edges while preserving the grab offset and length.
+                        let start=raw-*offset;
+                        let delta_a=snap(start)-start;
+                        let delta_b=snap(start+*length)-(start+*length);
+                        raw+if delta_a==0. || delta_b!=0. && delta_b.abs()<delta_a.abs(){delta_b}else{delta_a}
+                    }else{snap(raw)};
                     if target.is_finite() {
                         let target=(target.clamp(-DAY,DAY)*rate).round()/rate;
                         let mut range=old;

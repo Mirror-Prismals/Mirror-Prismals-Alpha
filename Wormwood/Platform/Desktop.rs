@@ -182,6 +182,12 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         println!("{}",serde_json::json!({"mods":host.mods.inspect()?,"theatre":serde_json::json!({"ready":host.theatre.venue.is_some(),"origin":host.theatre.origin,"computer":host.theatre.computer_position()}),"town":host.mods.provides("town"),"waterpark":host.theatre.venue.as_ref().is_some_and(|v|v.park.is_some()),"nightworld":host.theatre.nightworld.is_some(),"vertices":host.theatre.venue.as_ref().map_or(0,|v|v.vertices.len())}));return Ok(());
     }
     #[cfg(target_os="macos")]
+    if args == ["--check-stock-panel"] {
+        crate::host::Host::check_stock_panel(&root)?;
+        println!("Stock rack insert check passed");
+        return Ok(());
+    }
+    #[cfg(target_os="macos")]
     if let [flag,wav]=args && flag=="--check-stock-playback" {
         println!("{}",crate::stock_host::check_playback(&root,std::path::Path::new(wav))?);return Ok(());
     }

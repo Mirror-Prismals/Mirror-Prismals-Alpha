@@ -178,6 +178,28 @@ pub struct Packet {
     pub indices: Vec<u32>,
     pub scene: Scene,
 }
+
+/// The scene worker owns its draw data, so it can check every float and index
+/// once and send the result by move. A caller with a mutable Packet (including
+/// one changed after decoding) must pass the same checks again. Only renderer
+/// handoff consumes the seal. There is deliberately no mutable accessor.
+pub(crate) struct ValidatedPacket(Packet);
+
+impl ValidatedPacket {
+    pub(crate) fn from_numeric(geometry: Geometry, scene: Scene) -> Result<Self, String> {
+        Packet::from_numeric(geometry, scene).map(Self)
+    }
+
+    pub(crate) fn check(packet: Packet) -> Result<Self, String> {
+        packet.validate()?;
+        Ok(Self(packet))
+    }
+
+    pub(crate) fn into_packet(self) -> Packet {
+        self.0
+    }
+}
+
 impl Packet {
     pub(crate) fn from_numeric(geometry: Geometry, scene: Scene) -> Result<Self, String> {
         let packet = Self {
@@ -312,6 +334,27 @@ mod tests {
         assert!(Packet::from_geometry(&value, scene()).is_err());
         value["indices"] = json!([0, 1]);
         assert!(Packet::from_geometry(&value, scene()).is_err());
+    }
+    #[test]
+    fn sealed_scene_keeps_allocations_and_rechecks_changed_packets() {
+        let geometry = Geometry {
+            origin: [0.; 3], revision: 1, vertices: vec![[0.; 16]; 3],
+            indices: vec![0, 1, 2], metadata: json!({}),
+        };
+        let vertices = geometry.vertices.as_ptr();
+        let indices = geometry.indices.as_ptr();
+        let sealed = ValidatedPacket::from_numeric(geometry, scene()).unwrap();
+        let mut packet = sealed.into_packet();
+        assert_eq!(packet.vertices.as_ptr(), vertices);
+        assert_eq!(packet.indices.as_ptr(), indices);
+        packet.indices[2] = 3;
+        assert!(ValidatedPacket::check(packet).is_err());
+
+        let geometry = Geometry {
+            origin: [0.; 3], revision: 1, vertices: vec![[f32::NAN; 16]; 3],
+            indices: vec![0, 1, 2], metadata: json!({}),
+        };
+        assert!(ValidatedPacket::from_numeric(geometry, scene()).is_err());
     }
     #[test]
     fn species_materials_cross_both_packet_boundaries_and_unknown_tags_fail() {

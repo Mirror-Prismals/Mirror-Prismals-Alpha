@@ -160,6 +160,14 @@ impl State {
         self.natural_candidate_with_reuse(point,mean,wave,terrain,sample_reuse_enabled())
     }
     pub(crate) fn natural_candidate_with_reuse(&self,point:V,mean:f64,wave:&ocean::State,terrain:&Terrain,sample_reuse:bool)->Option<WetPoint> {
+        self.natural_candidate_with_drainage(point,mean,wave,terrain,sample_reuse,crate::terrain::drainage::water_candidate)
+    }
+    // The renderer may reuse this single regional lookup for its distant
+    // fallback. A missing physical bed must still return None here.
+    pub(super) fn natural_candidate_with_drainage(
+        &self, point: V, mean: f64, wave: &ocean::State, terrain: &Terrain,
+        sample_reuse: bool, drainage: impl FnOnce(V) -> Option<crate::terrain::drainage::Water>,
+    ) -> Option<WetPoint> {
         if crate::terrain::nightworld::active(point){return None;}
         if len(point) - crate::terrain::RADIUS < -18. {
             return self.depths_surface(point);
@@ -225,7 +233,7 @@ impl State {
         }
         if self.generated {
             let mut ocean_connection = None;
-            if let Some(surface) = crate::terrain::drainage::water_candidate(radial) {
+            if let Some(surface) = drainage(radial) {
                 let height = surface.level;
                 let connected = self.ocean
                     && {

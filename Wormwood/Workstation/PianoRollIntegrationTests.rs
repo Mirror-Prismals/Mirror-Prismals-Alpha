@@ -667,7 +667,7 @@ fn workstation_io_fixture(host:&mut Host)->[f64;2] {
  assert_eq!(workstation_bubble_snapshot(&mut h)["revision"],revision);
  let applied=workstation_io_step(&mut h,json!({"pointer":p,"left":false}),0);
  assert!(applied["track_io_error"].is_null(),"{applied}");
- assert_eq!(workstation_bubble_snapshot(&mut h)["tracks"][0]["arm_mode"],3);
+ assert_eq!(workstation_bubble_snapshot(&mut h)["tracks"][0]["arm_mode"],1);
  assert_eq!(applied["track_io"]["controls"][1]["crosswalk_palette"],1);
  assert_eq!(applied["arrangement"]["revision"],revision+1);
  workstation_bubble_close(&mut h);workstation_bubble_remove_trace(h);
@@ -693,7 +693,7 @@ fn workstation_io_fixture(host:&mut Host)->[f64;2] {
 #[test]fn workstation_io_cycles_crosswalk_during_playback_with_consumed_visualization(){
  let mut h=traced_host();let mut output=workstation_transport_audio(&mut h);
  let p=workstation_io_fixture(&mut h);
- for (mode,palette) in [(3,1),(1,2),(0,0)] {
+ for (mode,palette) in [(1,1),(0,0)] {
   // Play prepares real document audio through the registered dispatcher,
   // without requiring the native device/route check used by Pump.
   workstation_loop_command(&mut h,json!({"action":"play"})).unwrap();
@@ -715,7 +715,7 @@ fn workstation_io_fixture(host:&mut Host)->[f64;2] {
 
 #[test]fn workstation_io_short_callback_click_changes_crosswalk_once(){
  let mut h=traced_host();let p=workstation_io_fixture(&mut h);
- for (mode,palette) in [(3,1),(1,2),(0,0)] {
+ for (mode,palette) in [(1,1),(0,0)] {
   let revision=workstation_bubble_snapshot(&mut h)["revision"].as_u64().unwrap();
   workstation_io_step(&mut h,json!({"pointer":p,"left":false,
    "transport_pointer_events":[{"pointer":p,"left":true},{"pointer":p,"left":false}]}),0);

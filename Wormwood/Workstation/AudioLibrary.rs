@@ -120,15 +120,7 @@ impl Library {
         self.poll()?;
         if self.pending.is_some() || self.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) { return Ok(()); }
         let root = root.to_owned();
-        self.start(move || {
-            let mut entries=scan(&user_root(&root))?;
-            // Built-in practice material stays in the signed bundle; it is not
-            // copied into or allowed to be trashed from the user's library.
-            let mut practice=scan(&root.join("Procedures/soundtrack/onboarding"))?;
-            for entry in &mut practice {entry["folder"]=json!("Wormwood Tutorial");}
-            entries.extend(practice);
-            Ok(entries)
-        })
+        self.start(move || scan(&user_root(&root)))
     }
 }
 pub(super) fn scan(root: &Path) -> Result<Vec<Value>, String> {

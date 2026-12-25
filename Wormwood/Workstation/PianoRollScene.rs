@@ -70,6 +70,8 @@ pub(crate) fn input(value: &Value) -> Input {
         deselect_pressed:value["deselect_pressed"]==true,
         split_clip_pressed:value["split_clip_pressed"]==true,
         create_range_pressed:value["create_range_pressed"]==true,
+        copy_notes:value["copy_notes"]==true,paste_notes:value["paste_notes"]==true,
+        mute_selection:value["mute_selection"]==true,select_all:value["select_all"]==true,
         loop_range_pressed:value["loop_range_pressed"]==true,
         enter_modifiers:value["enter_modifiers"].as_u64().unwrap_or(0).min(255) as u8,
         undo:value["undo"]==true,redo:value["redo"]==true,

@@ -26,13 +26,45 @@ pub(crate) struct Entity {
 #[derive(Debug, Clone)]
 pub(crate) enum Appearance {
     Visual {
-        vertices: Vec<[f32; 6]>,
+        // Authored rest poses can live for the lifetime of the embedded asset.
+        // Dynamic meshes still own their data and animation writes to a private copy.
+        vertices: std::borrow::Cow<'static, [[f32; 6]]>,
         shader: String,
         procedural: Value,
     },
     Sound {
         source: String,
     },
+}
+
+/// Only immutable, built-in material meshes use this path. Keep the same size,
+/// finiteness and surface checks as the ordinary EntitySpec adapter.
+pub(crate) struct MaterialTemplate {
+    vertices: Vec<[f32; 6]>,
+    surfaces: std::sync::Arc<Vec<[f32; 3]>>,
+}
+impl MaterialTemplate {
+    pub(crate) fn new(vertices: Vec<[f32;6]>, surfaces: Vec<[f32;3]>) -> Result<Self,String> {
+        if vertices.is_empty() || vertices.len()%3 != 0
+            || vertices.len() > visual_vertex_limit("material_surface")
+            || !vertices.iter().flatten().all(|n|n.is_finite()) {
+            return Err("invalid material template vertices".into());
+        }
+        crate::base_system::layer_four::object_surface::validate(&surfaces, vertices.len())?;
+        Ok(Self { vertices, surfaces: std::sync::Arc::new(surfaces) })
+    }
+    pub(crate) fn instance(&'static self, id: u64) -> Entity {
+        Entity {
+            id,
+            appearance: Appearance::Visual {
+                vertices: std::borrow::Cow::Borrowed(&self.vertices),
+                shader: "material_surface".into(),
+                procedural: Value::Null,
+            },
+            object_surfaces: Some(self.surfaces.clone()),
+            material_vertices: None, shared_procedural: None, water_packet: None,
+        }
+    }
 }
 
 impl Entity {
@@ -180,7 +212,7 @@ impl Entity {
                     Value::Null
                 };
                 Appearance::Visual {
-                    vertices,
+                    vertices: vertices.into(),
                     shader,
                     procedural,
                 }
@@ -217,6 +249,10 @@ impl Entity {
                 procedural,
             } => {
                 let mut data=json!({"id":self.id,"kind":"visual","vertices":vertices,"shader":shader,"procedural":self.shared_procedural.as_deref().unwrap_or(procedural)});
+                // Explicit JSON clients still see the complete public appearance.
+                if procedural.is_null() && let Some(surfaces)=&self.object_surfaces {
+                    data["procedural"]=json!({"object_surfaces":surfaces.as_ref()});
+                }
                 if let Some(water)=&self.water_packet {data["procedural"]=water.json();}
                 if let Some(material)=&self.material_vertices {data["procedural"]["debris"]=json!(material.as_ref());}
                 data
@@ -229,6 +265,33 @@ impl Entity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wildlife_templates_preserve_public_entities_and_isolate_poses() {
+        use crate::base_system::layer_four::{cardinal_rig, deer_rig};
+        for (template, spec) in [
+            (cardinal_rig::template().unwrap(), cardinal_rig::spec()),
+            (deer_rig::template().unwrap(), deer_rig::spec()),
+        ] {
+            let mut a = template.instance(11);
+            let b = template.instance(12);
+            let previous = Entity::from_spec(11, &spec).unwrap();
+            assert!(a.data() == previous.data(), "public mesh or material changed");
+            assert_ne!(a.id, b.id);
+            assert!(std::sync::Arc::ptr_eq(a.object_surfaces.as_ref().unwrap(), b.object_surfaces.as_ref().unwrap()));
+            let Appearance::Visual {vertices: left, ..} = &mut a.appearance else { panic!() };
+            let Appearance::Visual {vertices: right, ..} = &b.appearance else { panic!() };
+            assert_eq!(left.as_ptr(), right.as_ptr());
+            let original = right[0][0];
+            left.to_mut()[0][0] += 1.;
+            assert_eq!(right[0][0], original);
+        }
+    }
+    #[test]
+    fn wildlife_templates_reject_invalid_topology_and_nonfinite_data() {
+        assert!(MaterialTemplate::new(vec![[0.;6];2],vec![[0.;3];2]).is_err());
+        assert!(MaterialTemplate::new(vec![[f32::NAN;6];3],vec![[0.;3];3]).is_err());
+        assert!(MaterialTemplate::new(vec![[0.;6];3],Vec::new()).is_err());
+    }
     #[test]
     fn cave_snapshot_survives_planet_entity_appearance_validation() {
         let caves: Value = serde_json::from_str(include_str!("Terrain/Fixtures/caves.json")).unwrap();

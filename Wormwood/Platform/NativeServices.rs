@@ -131,14 +131,32 @@ pub(crate) fn audio_converter(source:&std::path::Path,destination:&std::path::Pa
     command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     Ok(command)
 }
+/// Only a positive choice in a host-owned dialog authorizes native restore.
+/// Project names and other document strings never enter the dialog commands.
+pub(crate) fn allow_project_plugins()->bool {
+    project_dialog(true)==Ok(1)
+}
 /// Same Save / Discard / Cancel values as the Cocoa adapter.
 pub(crate) fn confirm_close()->Result<i32,String>{
+    project_dialog(false)
+}
+fn project_dialog(plugins:bool)->Result<i32,String>{
     match CURRENT {
         #[cfg(target_os="macos")]
         Target::MacOS => {
-            unsafe extern "C" {fn ww_project_confirm_quit()->i32;}
-            Ok(unsafe {ww_project_confirm_quit()})
+            unsafe extern "C" {
+                fn ww_project_confirm_quit()->i32;
+                fn ww_project_allow_plugins()->i32;
+            }
+            Ok(unsafe {if plugins {ww_project_allow_plugins()} else {ww_project_confirm_quit()}})
         }
+        Target::Linux if plugins=>Ok(i32::from(Command::new("zenity").args([
+            "--question","--title=Mirror","--default-cancel",
+            "--text=Enable installed plug-ins and load their saved data? Only enable them if you trust this project. Opening offline preserves settings.",
+            "--ok-label=Enable Plug-ins","--cancel-label=Open Offline",
+        ]).status().is_ok_and(|status|status.success()))),
+        Target::Windows if plugins=>Ok(i32::from(powershell("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('Enable installed plug-ins and load their saved data? Only enable them if you trust this project. Choose No to open offline and preserve settings.','Mirror',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2).ToString()")
+            .is_ok_and(|out|out.status.success() && String::from_utf8_lossy(&out.stdout).trim()=="Yes"))),
         Target::Linux=>{
             let out=Command::new("zenity").args(["--question","--title=Mirror","--text=Save your project before closing?","--ok-label=Save","--cancel-label=Cancel","--extra-button=Discard"]).output().map_err(|e|format!("Close confirmation requires Zenity: {e}"))?;
             if !out.status.success(){return Ok(0);}
@@ -149,6 +167,7 @@ pub(crate) fn confirm_close()->Result<i32,String>{
             if !out.status.success(){return Err("Windows close confirmation failed".into());}
             Ok(match String::from_utf8_lossy(&out.stdout).trim(){"Yes"=>1,"No"=>2,_=>0})
         },
+        _ if plugins=>Ok(0),
         _=>Ok(2), // Other clients own their close lifecycle outside these adapters.
     }
 }
@@ -187,10 +206,22 @@ pub(crate) fn independent_ui_audio() -> bool {
     // preview path, whereas the Cocoa soundtrack continues independently.
     CURRENT.appkit()
 }
+// Only the independent player supplies a clock. The transport preview
+// already passes through the regular observation tap.
+static GUIDE_CLOCK: std::sync::OnceLock<unsafe extern "C" fn() -> f64> = std::sync::OnceLock::new();
+pub(crate) fn onboarding_seconds() -> Option<f64> {
+    let clock = GUIDE_CLOCK.get()?;
+    let seconds = unsafe { clock() };
+    (seconds.is_finite() && seconds >= 0.).then_some(seconds)
+}
 pub(crate) fn native_ui_audio(command:&serde_json::Value)->Result<(),String>{
     #[cfg(target_os="macos")]
     {
-        unsafe extern "C" {fn ww_title_music_playlist(paths:*const std::ffi::c_char)->bool;}
+        unsafe extern "C" {
+            fn ww_title_music_playlist(paths:*const std::ffi::c_char)->bool;
+            fn ww_onboarding_seconds()->f64;
+        }
+        GUIDE_CLOCK.get_or_init(|| ww_onboarding_seconds);
         let value=serde_json::to_string(command).map_err(|e|e.to_string())?;
         let value=std::ffi::CString::new(value).map_err(|e|e.to_string())?;
         if unsafe{ww_title_music_playlist(value.as_ptr())} {return Ok(());}
@@ -296,3 +327,48 @@ pub(crate) fn open_sound_editor(path:&std::path::Path)->Result<(),String>{
  #[cfg(not(target_os="macos"))]{Err("The sound code editor is currently available on macOS".into())}
 }
 
+
+// System busy percentage, independent of the application's GPU timestamps.
+// Never run a device query on the render or audio callback thread.
+pub(crate) fn sample_gpu_usage() -> Option<std::thread::JoinHandle<Option<f64>>> {
+    if !matches!(CURRENT,Target::MacOS | Target::Linux) {return None;}
+    std::thread::Builder::new().name("Mirror GPU usage".into()).spawn(|| {
+        match CURRENT {
+            Target::MacOS => {
+                let report=Command::new("/usr/sbin/ioreg").args(["-r","-c","IOAccelerator","-d","1"]).output().ok()?;
+                if !report.status.success(){return None;}
+                mac_gpu_percent(&String::from_utf8_lossy(&report.stdout))
+            }
+            Target::Linux => (0..16).filter_map(|n| {
+                std::fs::read_to_string(format!("/sys/class/drm/card{n}/device/gpu_busy_percent")).ok()?
+                    .trim().parse::<u8>().ok().filter(|v|*v<=100)
+            }).max().map(f64::from),
+            _ => None,
+        }
+    }).ok()
+}
+fn mac_gpu_percent(report:&str)->Option<f64>{
+    report.split("\"Device Utilization %\"").skip(1).filter_map(|s|{
+        s.trim_start().strip_prefix('=')?.trim_start().split(|c:char|!c.is_ascii_digit()).next()?
+            .parse::<u8>().ok().filter(|v|*v<=100)
+    }).max().map(f64::from)
+}
+#[cfg(test)]
+#[test]
+fn settings_gpu_usage_distinguishes_idle_from_unavailable(){
+    assert_eq!(mac_gpu_percent(r#"{"Device Utilization %"=0}"#),Some(0.));
+    assert_eq!(mac_gpu_percent(r#"{"Device Utilization %"=28,"Device Utilization %"=53}"#),Some(53.));
+    assert_eq!(mac_gpu_percent(r#"{"Renderer Utilization %"=60}"#),None);
+}
+
+/// The macOS distribution embeds its package inventory in the signed app.
+pub(crate) fn verify_mod_package(id: &str, root: &std::path::Path) -> Result<(), String> {
+    match CURRENT {
+        #[cfg(target_os="macos")]
+        Target::MacOS => crate::instance_launcher::trust::verify(id, root),
+        _ => {
+            let _ = (id, root);
+            Ok(())
+        }
+    }
+}

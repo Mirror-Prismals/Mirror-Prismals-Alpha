@@ -109,7 +109,7 @@ static void WWQuad(CGPoint a,CGPoint b,CGPoint c,CGPoint d){UIBezierPath *p=[UIB
   if(WWFlag(g[@"selected"]))fill=WWBlend(fill,.45,[UIColor colorWithRed:.18 green:.52 blue:.95 alpha:1.]);
   if(WWFlag(g[bypass?@"bypass_pressed":@"remove_pressed"]))fill=WWBlend(fill,.12,UIColor.blackColor);if(!gem){[fill setFill];UIRectFill(b);}[self label:[key isEqualToString:@"bypass"]?@"B":@"X" rect:b size:12*c centered:YES color:glyph];}
  [self label:g[@"title"] rect:CGRectMake(r.origin.x,r.origin.y,r.size.width,22*c) size:11*c centered:YES color:glyph];
- [self label:@"Drag edges / middle; click slopes (dB/oct)" rect:CGRectMake(r.origin.x,CGRectGetMaxY(r),r.size.width,24*c) size:9*c centered:YES color:glyph];
+ [self label:@"Drag edges / middle / slopes (dB/oct)" rect:CGRectMake(r.origin.x,CGRectGetMaxY(r),r.size.width,24*c) size:9*c centered:YES color:glyph];
 }
 // Preserve Cardinal's five straight segments per rounded corner, rather than
 // replacing its row outline with a different native control shape.

@@ -5,14 +5,14 @@ use serde::{Serialize,Deserialize};
 use serde_json::{json,Value};
 use std::sync::{Mutex,OnceLock};
 pub(crate) fn available(page:usize)->bool {
-    page < 10 && (page != 4 || super::retrospective_runtime::ENABLED)
+    page < 11 && (page != 4 || super::retrospective_runtime::ENABLED)
 }
-pub(crate) const NAMES:[&str;10]=["Transport","Mixer","Inserts","Waveform editor","Capture history","Drum rack","Browser","Properties","Routing matrix","Workstation controls"];
+pub(crate) const NAMES:[&str;11]=["Transport","Mixer","Inserts","Waveform editor","Capture history","Drum rack","Browser","Properties","Routing matrix","Workstation controls","Keyboard"];
 pub(crate) const EDGES:[&str;4]=["Top","Bottom","Left","Right"];
 #[derive(Clone,Serialize,Deserialize,PartialEq)]
 #[serde(default)]
-pub(crate) struct Config{pub enabled:bool,pub location:[usize;10],pub active:[usize;4],pub hidden:[bool;4],pub displaced:[Option<usize>;10]}
-impl Default for Config{fn default()->Self{Self{enabled:true,location:[0,1,1,1,1,1,2,2,3,3],active:[0,1,6,8],hidden:[false;4],displaced:[None;10]}}}
+pub(crate) struct Config{pub enabled:bool,pub location:[usize;11],pub active:[usize;4],pub hidden:[bool;4],pub displaced:[Option<usize>;11]}
+impl Default for Config{fn default()->Self{Self{enabled:true,location:[0,1,1,1,1,1,2,2,3,3,1],active:[0,1,6,8],hidden:[false;4],displaced:[None;11]}}}
 pub(crate) fn toggle_panel(edge:usize)->Result<(),String>{
  if edge>=4{return Err("Invalid panel".into());}
  let mut s=state().lock().unwrap();toggle_config(&mut s.current,edge)
@@ -22,55 +22,61 @@ fn toggle_config(c:&mut Config,edge:usize)->Result<(),String>{
  if !c.hidden[edge]&&c.hidden[other]{return Err("Keep at least one horizontal and one vertical panel enabled.".into());}
  c.hidden[edge]=!c.hidden[edge];
  if c.hidden[edge]{
-  for page in 0..10{if c.location[page]==edge{c.displaced[page]=Some(edge);c.location[page]=other;}}
-  c.active[edge]=10;
+  for page in 0..11{if c.location[page]==edge{c.displaced[page]=Some(edge);c.location[page]=other;}}
+  c.active[edge]=11;
  }else{
   // Older two-panel preferences did not record original page locations.
   let legacy=!c.displaced.iter().any(|p|*p==Some(edge));
-  for page in 0..10{if c.displaced[page]==Some(edge)||(legacy&&Config::default().location[page]==edge&&c.location[page]==other){c.location[page]=edge;c.displaced[page]=None;}}
-  c.active[edge]=(0..10).find(|p|available(*p)&&c.location[*p]==edge).unwrap_or(10);
-  if c.active[other]<10&&c.location[c.active[other]]!=other{c.active[other]=(0..10).find(|p|available(*p)&&c.location[*p]==other).unwrap_or(10);}
+  for page in 0..11{if c.displaced[page]==Some(edge)||(legacy&&Config::default().location[page]==edge&&c.location[page]==other){c.location[page]=edge;c.displaced[page]=None;}}
+  c.active[edge]=(0..11).find(|p|available(*p)&&c.location[*p]==edge).unwrap_or(11);
+  if c.active[other]<11&&c.location[c.active[other]]!=other{c.active[other]=(0..11).find(|p|available(*p)&&c.location[*p]==other).unwrap_or(11);}
  }
  Ok(())
 }
 struct State{saved:Config,current:Config,down:bool,captured:bool,pointer:Option<[f64;2]>}
 fn path()->Option<std::path::PathBuf>{super::settings::preferences_path()?.parent().map(|p|p.join("panel-pages.json"))}
 fn load_config(bytes:&[u8])->Option<Config>{
- let value:Value=serde_json::from_slice(bytes).ok()?;let legacy=value.get("displaced").is_none();
+ let mut value:Value=serde_json::from_slice(bytes).ok()?;let legacy=value.get("displaced").is_none();
+ // Older layouts used 10 as the empty-page sentinel.
+ if value["location"].as_array()?.len()==10 {
+  value["location"].as_array_mut()?.push(json!(1));
+  if let Some(arr)=value["displaced"].as_array_mut(){arr.push(Value::Null);}
+  if let Some(arr)=value["active"].as_array_mut(){for v in arr {if *v==10 {*v=json!(11);}}}
+ }
  let mut c:Config=serde_json::from_value(value).ok()?;
  // Recover the exact collapsed preset saved by the old disable/re-enable
  // implementation. New intentional page assignments carry the new field.
- if legacy&&c.hidden==[false;4]&&c.location==[1,1,1,1,1,1,2,2,2,2]{c.location=Config::default().location;c.active[0]=0;c.active[3]=8;}
+ if legacy&&c.hidden==[false;4]&&c.location==[1,1,1,1,1,1,2,2,2,2,1]{c.location=Config::default().location;c.active[0]=0;c.active[3]=8;}
  // A saved history tab falls back to another page on its own edge.
  for edge in 0..4 {
   if c.active[edge]==4 && !available(4) {
-   c.active[edge]=(0..10).find(|p|available(*p)&&c.location[*p]==edge).unwrap_or(10);
+   c.active[edge]=(0..11).find(|p|available(*p)&&c.location[*p]==edge).unwrap_or(11);
   }
  }
  Some(c)
 }
-fn state()->&'static Mutex<State>{static S:OnceLock<Mutex<State>>=OnceLock::new();S.get_or_init(||{let mut c=path().and_then(|p|std::fs::read(p).ok()).and_then(|b|load_config(&b)).unwrap_or_default();c.enabled=true;for i in 0..10{if !allowed(i,c.location[i]){c.location[i]=Config::default().location[i];}}for e in 0..4{if c.active[e]>=10||c.location[c.active[e]]!=e{c.active[e]=10;}}Mutex::new(State{saved:c.clone(),current:c,down:false,captured:false,pointer:None})})}
+fn state()->&'static Mutex<State>{static S:OnceLock<Mutex<State>>=OnceLock::new();S.get_or_init(||{let mut c=path().and_then(|p|std::fs::read(p).ok()).and_then(|b|load_config(&b)).unwrap_or_default();c.enabled=true;for i in 0..11{if !allowed(i,c.location[i]){c.location[i]=Config::default().location[i];}}for e in 0..4{if c.active[e]>=11||c.location[c.active[e]]!=e{c.active[e]=11;}}Mutex::new(State{saved:c.clone(),current:c,down:false,captured:false,pointer:None})})}
 pub(crate) fn config()->Config{
  let mut s=state().lock().unwrap();
  for first in [0,2]{if s.current.hidden[first]&&s.current.hidden[first+1]{s.current.hidden[first]=false;}}
- for page in 0..10{let e=s.current.location[page];if s.current.hidden[e]{s.current.location[page]=e^1;}}
- for e in 0..4{if s.current.hidden[e]||s.current.active[e]>=10||s.current.location[s.current.active[e]]!=e{s.current.active[e]=10;}}
+ for page in 0..11{let e=s.current.location[page];if s.current.hidden[e]{s.current.location[page]=e^1;}}
+ for e in 0..4{if s.current.hidden[e]||s.current.active[e]>=11||s.current.location[s.current.active[e]]!=e{s.current.active[e]=11;}}
  // Blank active slots are intentional: activating a shared editor clears its
  // previous mounting. Never refill them with another page of that same owner.
- for e in 0..4{let page=s.current.active[e];if page<10{for other in 0..e{let previous=s.current.active[other];if previous<10&&owner(previous)==owner(page){s.current.active[other]=10;}}}}
+ for e in 0..4{let page=s.current.active[e];if page<11{for other in 0..e{let previous=s.current.active[other];if previous<11&&owner(previous)==owner(page){s.current.active[other]=11;}}}}
  s.current.clone()
 }
 pub(crate) fn enabled()->bool{config().enabled}
-pub(crate) fn allowed(page:usize,edge:usize)->bool{edge<4&&(edge<2||!matches!(page,0|3|4|5))}
+pub(crate) fn allowed(page:usize,edge:usize)->bool{edge<4&&(edge<2||!matches!(page,0|3|4|5|10))}
 fn owner(page:usize)->usize{match page{2..=5=>2,8|9=>8,_=>page}}
 pub(crate) fn visible(page:usize,motion:&Snapshot)->bool{let c=config();(!c.enabled||c.active.contains(&page))&&motion.panel_visible(super::panel_motion::Edge::ALL[c.location[page]])}
 pub(crate) fn shown(page:usize)->bool{let c=config();!c.enabled||c.active.contains(&page)}
 pub(crate) fn active_bottom()->Option<usize>{config().active.into_iter().find(|p|matches!(p,2..=5))}
-pub(crate) fn activate(page:usize){let mut s=state().lock().unwrap();if !available(page){return;}let edge=s.current.location[page];for e in 0..4{if s.current.active[e]<10&&owner(s.current.active[e])==owner(page){s.current.active[e]=10;}}s.current.active[edge]=page;}
+pub(crate) fn activate(page:usize){let mut s=state().lock().unwrap();if !available(page){return;}let edge=s.current.location[page];for e in 0..4{if s.current.active[e]<11&&owner(s.current.active[e])==owner(page){s.current.active[e]=11;}}s.current.active[edge]=page;}
 // Restore visible pages against the current destinations, keeping accepted
 // onboarding layout choices rather than rolling them back with the spotlight.
-pub(crate) fn restore_active(pages:[usize;4]){let mut s=state().lock().unwrap();s.current.active=[10;4];for page in pages.into_iter().filter(|p|available(*p)){let edge=s.current.location[page];s.current.active[edge]=page;}}
-pub(crate) fn cycle(page:usize){let mut s=state().lock().unwrap();if !available(page){return;}s.current.enabled=true;let old=s.current.location[page];let next=(1..=4).map(|n|(old+n)%4).find(|e|allowed(page,*e)).unwrap_or(old);s.current.location[page]=next;if s.current.active[old]==page{s.current.active[old]=10;}drop(s);activate(page);}
+pub(crate) fn restore_active(pages:[usize;4]){let mut s=state().lock().unwrap();s.current.active=[11;4];for page in pages.into_iter().filter(|p|available(*p)){let edge=s.current.location[page];s.current.active[edge]=page;}}
+pub(crate) fn cycle(page:usize){let mut s=state().lock().unwrap();if !available(page){return;}s.current.enabled=true;let old=s.current.location[page];let next=(1..=4).map(|n|(old+n)%4).find(|e|allowed(page,*e)).unwrap_or(old);s.current.location[page]=next;if s.current.active[old]==page{s.current.active[old]=11;}drop(s);activate(page);}
 pub(crate) fn preset(index:usize){let mut c=Config::default();if index>0{c.enabled=true;let side=if index==2{3}else{2};c.location[1]=side;c.location[6]=1;c.location[2]=1;c.active=[0,6,if side==2{1}else{7},if side==3{1}else{8}];c.location[7]=2;}state().lock().unwrap().current=c;}
 // Settings cancellation restores this session baseline. Leave the stored
 // layout untouched until an explicit save.
@@ -113,7 +119,7 @@ fn tabs_for(c:&Config,view:Viewport,motion:&Snapshot,options:Options)->Vec<([f64
         // 36-pixel gutter at large UI scales instead of moving its meters.
         let scale=if e<2&&c.active[e]==1{view.ui_scale().min(36./30.)}else{view.ui_scale()};
         let r=rects[e];
-        let pages:Vec<_>=(0..10).filter(|p|available(*p)&&c.location[*p]==e).collect();
+        let pages:Vec<_>=(0..11).filter(|p|available(*p)&&c.location[*p]==e).collect();
         // A lone page has no alternate destination. Avoid drawing a dead
         // selector gem on top of its panel.
         if pages.len()<2{continue;}
@@ -213,6 +219,7 @@ pub(crate) fn navigation(view:Viewport,motion:&Snapshot,options:Options,baked:bo
 
 pub(crate) fn mixer_labels(packet:&Value,baked:bool)->Value {
     let mut labels=vec![];let mut faces=vec![];
+    super::bottom_overlay::mixer_selection(packet, &mut faces);
     for c in packet["controls"].as_array().into_iter().flatten() {
         let id=c["id"].as_str().unwrap_or("");
         if id.starts_with("Fader(")||id.starts_with("SelectBus(")||id.starts_with("SelectTrack("){continue;}
@@ -249,6 +256,14 @@ pub(crate) fn mixer_labels(packet:&Value,baked:bool)->Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keyboard_page_preserves_old_layout_and_empty_edges(){
+        let old=json!({"location":[0,2,1,1,1,1,1,2,3,3],"active":[10,6,1,8],"displaced":[null,null,null,null,null,null,null,null,null,null]});
+        let migrated=load_config(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(migrated.active,[11,6,1,8]);
+        assert_eq!(migrated.location[1],2);
+        assert_eq!(migrated.location[10],1);
+    }
     #[test]fn disabling_and_restoring_panels_preserves_page_destinations(){
         let mut c=Config::default();let original=c.location;
         toggle_config(&mut c,0).unwrap();toggle_config(&mut c,3).unwrap();
@@ -259,7 +274,7 @@ mod tests {
         assert_eq!(c.location,original);assert_eq!(c.active[0],0);assert_eq!(c.active[1],5);
     }
     #[test]fn restoring_legacy_collapsed_layout_recovers_transport(){
-        let mut c=Config::default();c.hidden[0]=true;c.location[0]=1;c.active[0]=10;c.active[1]=5;
+        let mut c=Config::default();c.hidden[0]=true;c.location[0]=1;c.active[0]=11;c.active[1]=5;
         toggle_config(&mut c,0).unwrap();assert_eq!(c.location[0],0);assert_eq!(c.active[0],0);assert_eq!(c.active[1],5);
     }
     #[test]
@@ -269,7 +284,7 @@ mod tests {
             let view=Viewport{width:height*16./9.,height,canvas_scale:1.};
             let physical=panel_layout::visual_bounds(view,&motion,Options::default()).unwrap();
             for edge in 0..4 {
-                let mut c=Config::default();c.location[1]=edge;c.active=[10;4];c.active[edge]=1;
+                let mut c=Config::default();c.location[1]=edge;c.active=[11;4];c.active[edge]=1;
                 let r=rect_for(&c,1,view,&motion,Options::default()).unwrap();
                 let mut mixer=super::super::bottom_panel::State::default();mixer.external_pages=true;mixer.horizontal=edge>=2;
                 let context=super::super::bottom_panel::Context{tracks:vec![super::super::bottom_panel::Track{id:"a".into(),label:"A".into(),gain:1.,muted:false,meter:[0.;2]}],..Default::default()};
@@ -287,6 +302,24 @@ mod tests {
                     assert!((meter.w-(physical[edge].width-60.)).abs()<1e-9);
                 }
             }
+        }
+    }
+    #[test]
+    fn mixer_selection_matches_in_both_presentations() {
+        let mut packet = json!({"page":0,"panel":[0.,0.,900.,300.],"content":[0.,0.,900.,270.],
+            "selected_strip":"voice","controls":[{"id":"SelectBus(mx)","rect":[200.,30.,30.,200.]}],
+            "faders":[{"track":"voice","housing":[60.,30.,40.,200.],"meters":[[40.,30.,10.,200.]]},
+                      {"track":"other","housing":[160.,30.,40.,200.]}]});
+        for expected in [[40.,30.,60.,200.], [200.,30.,30.,200.]] {
+            let mapped = mixer_labels(&packet,true);
+            let bottom = super::super::bottom_overlay::surface(&packet,None);
+            assert_eq!(mapped["browser_faces"],bottom["browser_faces"]);
+            let faces = mapped["browser_faces"].as_array().unwrap();
+            assert_eq!(faces.len(),1);
+            assert_eq!(faces[0]["rect"],json!(expected));
+            assert_eq!(faces[0]["color"],json!([46,133,242]));
+            packet["selected_strip"] = json!("mx");
+            packet["controls"][0]["active"] = json!(true);
         }
     }
     #[test]
@@ -354,7 +387,7 @@ mod tests {
             let view=Viewport{width,height:720.,canvas_scale:1.};
             let tabs=tabs_for(&c,view,&motion,Options::default());
             assert!(tabs.iter().all(|(_,page)| *page!=4));
-            for (edge,count,span) in [(2,2,56.),(1,4,120.)] {
+            for (edge,count,span) in [(2,2,56.),(1,5,152.)] {
                 let row:Vec<_>=tabs.iter().filter(|(_,p)|c.location[*p]==edge).collect();
                 assert_eq!(row.len(),count);
                 assert_eq!(row.last().unwrap().0[0]+row.last().unwrap().0[2]-row[0].0[0],span);

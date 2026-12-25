@@ -300,10 +300,14 @@ fn earlier_edit(s: &State, hook: &str, v: &Value) -> Option<(f64, Value)> {
     Some((shift, edit))
 }
 
-pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, String> {
+pub(super) fn sync_revision(s: &mut State) {
     if s.undo.revision.is_some_and(|r| r != s.revision) {
         s.undo = Box::default();
     }
+}
+
+pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, String> {
+    sync_revision(s);
     if matches!(
         hook,
         "Undo"
@@ -363,6 +367,11 @@ pub(super) fn dispatch(s: &mut State, hook: &str, v: &Value) -> Result<Value, St
     } else {
         String::new()
     };
+    // Stopped monitoring delivers CaptureInput on every device block. It
+    // cannot create a take (recording requires playback). Only a pending
+    // take can make the stop a document edit, so use commit's own predicate
+    // before cloning the whole arrangement. Keep metadata validation above.
+    let record = record && (hook != "CaptureInput" || s.recording.pending_commit());
     let before = record.then(|| Checkpoint::take(s));
     let revision = s.revision;
     let result = if let Some((shift, edit)) = record.then(|| earlier_edit(s, hook, v)).flatten() {
@@ -417,6 +426,29 @@ mod tests {
     }
     fn track(s: &mut State, id: &str) {
         call(s, "PutTrack", json!({"id":id,"name":id,"kind":"audio"})).unwrap();
+    }
+    #[test]
+    fn idle_capture_preserves_undo_and_stop_records_the_pending_take_once() {
+        let mut s = State::default();
+        track(&mut s, "a");
+        call(&mut s, "SetTrackMix", json!({"id":"a","arm_mode":1})).unwrap();
+        let before = s.undo.undo.len();
+        let block = |playing, start| json!({"sample_rate":8000,"capture_start_frame":start,
+            "timeline_start_frame":0,"frames":2,"playing":playing,"recording":playing,
+            "live_inputs":{"physical":[[0.1,0.2]]}});
+        call(&mut s, "CaptureInput", block(false, 0)).unwrap();
+        assert!(!s.recording.pending_commit());
+        assert_eq!(s.undo.undo.len(), before);
+        call(&mut s, "CaptureInput", block(true, 2)).unwrap();
+        assert!(s.recording.pending_commit());
+        call(&mut s, "CaptureInput", block(false, 4)).unwrap();
+        call(&mut s, "CaptureInput", block(false, 6)).unwrap();
+        assert_eq!(s.clips.len(), 1);
+        assert_eq!(s.undo.undo.len(), before + 1);
+        call(&mut s, "Undo", json!({})).unwrap();
+        assert!(s.clips.is_empty());
+        call(&mut s, "Redo", json!({})).unwrap();
+        assert_eq!(s.clips.len(), 1);
     }
     fn insert(s:&mut State, q:Value)->Result<Value,String>{
         let status=s.plugins.status();

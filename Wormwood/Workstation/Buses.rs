@@ -19,6 +19,22 @@ pub(super) struct Buses {
     pub rows: Vec<Bus>,
 }
 const STEMS: [&str; 4] = ["L", "S", "FF", "R"];
+pub(crate) fn next_name(rows: &Value, kind: &str) -> String {
+    let prefix = match kind { "matrix" => "M", "mix" => "MX", "channel" => "CH", _ => "BUS" };
+    (1..).map(|i| format!("{prefix}{i}")).find(|candidate| {
+        !rows.as_array().into_iter().flatten().any(|b|
+            b["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(candidate)))
+    }).unwrap()
+}
+
+#[test]
+fn bus_names_fill_gaps_without_relabeling_neighbors() {
+    let rows=json!([{"name":"M1"},{"name":"M3"},{"name":"mx1"},{"name":"CH1"}]);
+    assert_eq!(next_name(&rows,"matrix"),"M2");
+    assert_eq!(next_name(&rows,"mix"),"MX2");
+    assert_eq!(next_name(&rows,"channel"),"CH2");
+}
+
 pub(crate) fn physical_outputs() -> Value {
     json!([{"id":"flown_array","name":"Flown Array","channels":["L","S","FF","R"]}])
 }
@@ -29,7 +45,7 @@ impl Default for Buses {
             .enumerate()
             .map(|(i, s)| Bus {
                 id: format!("matrix-{s}"),
-                name: format!("Matrix {s}"),
+                name: format!("M{}",i+1),
                 kind: "matrix".into(),
                 input: i,
                 destination: i,

@@ -216,6 +216,32 @@ impl Kit {
         Ok(rows)
     }
 
+    // The live renderer owns an unfinished packet ending just before the
+    // waveform area. Write into that new space once, including the zeroes
+    // required for unused slots. Reserving the rest of the packet now also
+    // avoids moving all 256 waveform slots when the piano rows follow.
+    pub(crate) fn append_frame(
+        &self,
+        rows: &mut Vec<[f32; 4]>,
+        view: Viewport,
+        value: &Value,
+    ) -> Result<(), String> {
+        if rows.len() != WAVE_BASE {
+            return self.append(rows,view,value);
+        }
+        rows.reserve_exact(super::routing_rack::END - WAVE_BASE);
+        rows.resize(END, [0.;4]);
+        let (prefix,waves) = rows.split_at_mut(WAVE_BASE);
+        let result = self.pack(prefix,waves,view,value);
+        if result.is_err() {
+            // pack commits the header and geometry only on success.
+            rows.truncate(WAVE_BASE);
+        }
+        result
+    }
+
+    // An existing packet may still hold a usable frame. Keep its contents
+    // intact until the entire replacement has been checked.
     pub(crate) fn append(
         &self,
         rows: &mut [[f32; 4]],
@@ -225,16 +251,25 @@ impl Kit {
         if rows.len() < END || rows.len() < 256 {
             return Err("timeline needs complete frame storage".into());
         }
-        // Construct the bounded packet separately; invalid input cannot partly
-        // mutate a frame subsequently submitted to a native graphics backend.
-        let mut packed = vec![[0.; 4]; WAVE_BASE - DYNAMIC_BASE];
         let mut wave_rows = vec![[0.; 4]; WAVE_ROWS];
+        self.pack(&mut rows[..WAVE_BASE],&mut wave_rows,view,value)?;
+        rows[WAVE_BASE..END].copy_from_slice(&wave_rows);
+        Ok(())
+    }
+
+    fn pack(
+        &self,
+        rows: &mut [[f32; 4]],
+        wave_rows: &mut [[f32; 4]],
+        view: Viewport,
+        value: &Value,
+    ) -> Result<(), String> {
+        let mut packed = vec![[0.; 4]; WAVE_BASE - DYNAMIC_BASE];
         let mut colors=vec![None;MAX_INSTANCES];
         let mut header = [[0.; 4]; 8];
         if value.is_null() {
             rows[HEADER..HEADER+8].copy_from_slice(&header);
-                    rows[DYNAMIC_BASE..WAVE_BASE].copy_from_slice(&packed);
-            rows[WAVE_BASE..END].copy_from_slice(&wave_rows);
+            rows[DYNAMIC_BASE..WAVE_BASE].copy_from_slice(&packed);
             return Ok(());
         }
         let canvas = &value["canvas"];
@@ -269,7 +304,7 @@ impl Kit {
         if body.width <= 0. || (body.height <= 0.
             && value["rack_controls"].as_array().is_none_or(|c|c.is_empty())
             && value["rack_pads"].as_array().is_none_or(|c|c.is_empty())) {
-            return self.append(rows, view, &Value::Null);
+            return self.pack(rows, wave_rows, view, &Value::Null);
         }
         let tracks = value["tracks"]
             .as_array()
@@ -336,6 +371,7 @@ impl Kit {
         let clip_right = left + width;
         let mut clip_count = 0;
         for clip in clips {
+            if clip["kind"]=="meter" {continue;}
             let (y,lane_height)=if clip["track"]=="" {
                 (number(&clip["free_top"])?,number(&clip["free_height"])?)
             }else{let Some((_,y,h))=visible.iter().find(|(id,_,_)|clip["track"].as_str()==Some(*id))else{continue;};(*y,*h)};
@@ -520,7 +556,7 @@ impl Kit {
                         (u/(rows[35][0].min(rows[35][1]) as f64-0.000001).max(1e-12)) as f32,0.];
                 }
                 let low=world(x,y+h);let high=world(x+w,y);
-                if c["hologram"]==true||c["text_only"]==true{wave_rows[index*WAVE_STRIDE]=[low[0]as f32,low[1]as f32,high[0]as f32,high[1]as f32];wave_rows[index*WAVE_STRIDE+1]=[(w*mpp)as f32,(h*mpp)as f32,0.,0.];}
+                if c["hologram"]==true||c["text_only"]==true{wave_rows[index*WAVE_STRIDE]=[low[0]as f32,low[1]as f32,high[0]as f32,high[1]as f32];wave_rows[index*WAVE_STRIDE+1]=[(w*mpp)as f32,(h*mpp)as f32,u8::from(c["active"]==true) as f32,0.];}
                 header[1][0]=header[1][0].min(low[0] as f32);header[1][1]=header[1][1].min(low[1] as f32);
                 header[1][2]=header[1][2].max(high[0] as f32);header[1][3]=header[1][3].max(high[1] as f32);
             }
@@ -554,7 +590,6 @@ impl Kit {
             if let Some(color)=color{packed[LABEL_BASE-DYNAMIC_BASE+index*2][0]=-((color+1)as f32);}
         }
         rows[DYNAMIC_BASE..WAVE_BASE].copy_from_slice(&packed);
-            rows[WAVE_BASE..END].copy_from_slice(&wave_rows);
         rows[HEADER..HEADER + 8].copy_from_slice(&header);
         Ok(())
     }
@@ -564,6 +599,61 @@ impl Kit {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn live_waveform_tail_matches_replacement_for_racks_clips_and_empty_views() {
+        let kit = Kit::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let view = Viewport {width:1000.,height:800.,canvas_scale:1.};
+        let mut scene = json!({"canvas":[100.,100.,700.,400.],
+            "start_seconds":0.,"seconds_per_width":16.,"scroll_tracks":0,
+            "tracks":[{"id":"lane","kind":"audio"}],
+            "clips":[{"id":"audio","track":"lane","kind":"audio","start_seconds":0.,
+                "duration_seconds":4.,"waveform_detail":vec![[0.,1.,0.,0.];128]},
+                {"id":"midi","track":"lane","kind":"midi","start_seconds":5.,
+                 "duration_seconds":3.}],
+            "rack_controls":[{"rect":[100.,120.,30.,20.],"label":"ONE","text_only":true}],
+            "rack_pads":[{"rect":[160.,170.,40.,40.],"color":2,"state":1}],
+            "rack_clip":[100.,100.,300.,300.]});
+        let mut live = vec![[0.;4];WAVE_BASE];
+        let mut previous = vec![[0.;4];END];
+        for case in 0..4 {
+            match case {
+                1 => scene["start_seconds"] = json!(20.),
+                2 => scene = json!({"canvas":[100.,100.,700.,400.],"start_seconds":0.,
+                    "seconds_per_width":16.,"scroll_tracks":0,"tracks":[],"clips":[]}),
+                3 => scene = Value::Null,
+                _ => {}
+            }
+            live.truncate(WAVE_BASE);
+            kit.append_frame(&mut live,view,&scene).unwrap();
+            kit.append(&mut previous,view,&scene).unwrap();
+            assert_eq!(live.len(), END);
+            assert!(live.iter().zip(&previous).all(|(a,b)| a.map(f32::to_bits)==b.map(f32::to_bits)));
+            if case == 0 {
+                assert_eq!(live[WAVE_BASE+3*WAVE_STRIDE][0],2.);
+                assert_eq!(live[WAVE_BASE+4*WAVE_STRIDE][0],9.);
+            }
+            if case >= 2 { assert!(live[WAVE_BASE..].iter().all(|r| *r == [0.;4])); }
+        }
+    }
+
+    #[test]
+    fn rejected_timeline_leaves_no_partial_preview_in_live_packet() {
+        let kit = Kit::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let view = Viewport {width:1000.,height:800.,canvas_scale:1.};
+        let scene = json!({"canvas":[100.,100.,700.,400.],"start_seconds":0.,
+            "seconds_per_width":16.,"scroll_tracks":0,"tracks":[],
+            "clips":[{"id":"one","track":"","free_top":130.,"free_height":40.,
+                "kind":"midi","start_seconds":1.,"duration_seconds":2.}],
+            "rack_controls":[{"rect":[0.,0.,0.,0.]}]});
+        let mut live = vec![[3.;4];WAVE_BASE];
+        assert!(kit.append_frame(&mut live,view,&scene).unwrap_err().contains("rack control"));
+        assert_eq!(live.len(), WAVE_BASE);
+        assert!(live.iter().all(|r| *r == [3.;4]));
+        kit.append_frame(&mut live,view,&Value::Null).unwrap();
+        assert!(live[WAVE_BASE..].iter().all(|r| *r == [0.;4]));
+    }
+
     #[test]
     fn clip_finish_is_a_display_selector_and_preserves_geometry(){
         let kit=Kit::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();

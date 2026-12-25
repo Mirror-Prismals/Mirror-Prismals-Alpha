@@ -38,6 +38,24 @@ struct Footprint {
     position: V,
     time: f64,
 }
+
+// Keep only the last ordered selection. Owning the selected crowns lets tile
+// eviction reclaim the rest without leaving stale indices into the tile map.
+struct Draw {
+    crown: Crown,
+    grass_level: Option<usize>,
+    leaves: usize,
+}
+struct Selection {
+    view: View,
+    range: f64,
+    budget: usize,
+    clearings: Vec<(V, f64)>,
+    exclusions: Value,
+    draws: Vec<Draw>,
+    omitted: usize,
+    triangles: usize,
+}
 #[derive(Default)]
 pub(crate) struct GroundCover {
     tiles: HashMap<Key, Vec<Crown>>,
@@ -45,6 +63,7 @@ pub(crate) struct GroundCover {
     surface: Value,
     field: Option<crate::physics::matter::world_field::Field>,
     support: HashMap<u64, bool>,
+    selection: Option<Selection>,
     footprints: VecDeque<Footprint>,
     last_time: f64,
 }
@@ -301,22 +320,61 @@ impl GroundCover {
             .unwrap_or(0.);
         self.feet(input, view.eye, time);
         let range = range.min(RANGE);
-        let up = unit(view.eye);
-        let max = up.iter().map(|v| v.abs()).fold(0., f64::max);
-        let ground_height = crate::terrain::height(up);
-        let altitude = length(view.eye) - crate::terrain::RADIUS - ground_height;
         if self.surface != input["ground_cover_surface"] {
             self.surface = input["ground_cover_surface"].clone();
             self.field = input
                 .get("ground_cover_surface")
                 .and_then(|v| crate::physics::matter::world_field::Field::from_surface(v).ok());
             self.support.clear();
+            self.selection = None;
         }
-        let start = out.indices.len();
-        let mut keys = Vec::new();
-        if budget < 2 || altitude > range + 4. {
+        // Clocks and footprints affect the emitted pose only. Any change to
+        // visibility, exclusions, support or the available budget reselects.
+        if !self.selection.as_ref().is_some_and(|s| {
+            s.view == *view && s.range == range && s.budget == budget
+                && s.clearings == state.clearings
+                && s.exclusions == input["ground_cover_exclusions"]
+        }) {
+            self.selection = self.select(state, input, view, range, budget);
+        }
+        let Some(selection) = &self.selection else {
             out.metadata["ground_cover"] = json!({"triangles":0,"range_m":range});
             return;
+        };
+        let start = out.indices.len();
+        let mut near = 0;
+        let mut cards = 0;
+        let mut litter_triangles = 0;
+        for draw in &selection.draws {
+            let c = &draw.crown;
+            if let Some(level) = draw.grass_level {
+                let contact = self.contact(c, time);
+                emit_visible(c, view.eye, time, contact, level, out);
+                if level == 0 { near += 1; } else { cards += 1; }
+            }
+            if draw.leaves != 0 {
+                litter_triangles += draw.leaves * LITTER_TRIANGLES;
+                emit_litter(c, view.eye, draw.leaves, out);
+            }
+        }
+        debug_assert_eq!(out.indices.len() - start, selection.triangles * 3);
+        out.metadata["ground_cover"] = json!({"triangles":(out.indices.len()-start)/3,
+            "near_crowns":near,"silhouette_crowns":cards,"budget_omitted_crowns":selection.omitted,
+            "litter_triangles":litter_triangles,
+            "cached_tiles":self.tiles.len(),"range_m":range,"density_falloff_start_m":density_start(range),
+            "distance_transition":"world-fixed patch thinning at unchanged blade height",
+            "wind":"world-correlated traveling gusts",
+            "contact_records":self.footprints.len(),"terrain":"sampled without modifying landform"});
+    }
+
+    fn select(&mut self, state: &State, input: &Value, view: &View, range: f64, budget: usize) -> Option<Selection> {
+        let up = unit(view.eye);
+        let max = up.iter().map(|v| v.abs()).fold(0., f64::max);
+        let ground_height = crate::terrain::height(up);
+        let altitude = length(view.eye) - crate::terrain::RADIUS - ground_height;
+        let mut keys = Vec::new();
+        if budget < 2 || altitude > range + 4. {
+            return None;
         }
         let count = (range / TILE).ceil() as i64 + 2;
         for axis in 0..3 {
@@ -359,21 +417,19 @@ impl GroundCover {
                 .then(a.1.x.cmp(&b.1.x))
                 .then(a.1.z.cmp(&b.1.z))
         });
-        let mut near = 0;
-        let mut cards = 0;
+        let mut draws = self.selection.take().map(|s| s.draws).unwrap_or_default();
+        draws.clear();
         let mut omitted = 0;
-        let mut litter_triangles = 0;
+        let mut used = 0;
         for (_, key) in keys {
-            if (out.indices.len() - start) / 3 + 2 > budget {
+            if used + 2 > budget {
                 // Do not cold-build offscreen/farther tiles after the packet
                 // can no longer accept even one silhouette.
                 omitted += 1;
                 break;
             }
             let crowns = self.tiles.entry(key).or_insert_with(|| build(key));
-            // Contact state is separate from immutable rooted crown data.
-            let crowns = crowns.clone();
-            for c in &crowns {
+            for c in crowns.iter() {
                 let d = length(sub(c.root, view.eye));
                 if d > range
                     || !view.visible(add(c.root, mul(c.up, c.height * 0.5)), c.width + c.height)
@@ -395,7 +451,6 @@ impl GroundCover {
                 if !supported {
                     continue;
                 }
-                let used = (out.indices.len() - start) / 3;
                 let grassy = grass_visible && random(c.seed, 80) < 1. - c.woodland * 0.42;
                 let level = usize::from(d >= 7. + 1.5 * random(c.seed, 50));
                 let needed = if !grassy {
@@ -411,12 +466,7 @@ impl GroundCover {
                     omitted += 1;
                     continue;
                 }
-                let contact = self.contact(c, time);
-                let grass_start = out.indices.len();
-                if grassy {
-                    emit(c, view.eye, time, contact, level, range, out);
-                }
-                let grass_drawn = out.indices.len() > grass_start;
+                used += needed;
                 let litter = if c.woodland > 0.25 {
                     if d < 6. {
                         2
@@ -430,15 +480,11 @@ impl GroundCover {
                 } else {
                     0
                 };
-                let available =
-                    budget.saturating_sub((out.indices.len() - start) / 3) / LITTER_TRIANGLES;
+                let available = (budget - used) / LITTER_TRIANGLES;
                 let leaves = litter.min(available);
-                litter_triangles += leaves * LITTER_TRIANGLES;
-                emit_litter(c, view.eye, leaves, out);
-                if grass_drawn && level == 0 {
-                    near += 1;
-                } else if grass_drawn {
-                    cards += 1;
+                used += leaves * LITTER_TRIANGLES;
+                if grassy || leaves != 0 {
+                    draws.push(Draw { crown: c.clone(), grass_level: grassy.then_some(level), leaves });
                 }
             }
         }
@@ -455,13 +501,11 @@ impl GroundCover {
             self.centers
                 .retain(|_, p| length(sub(*p, view.eye)) < CACHE_RANGE);
         }
-        out.metadata["ground_cover"] = json!({"triangles":(out.indices.len()-start)/3,
-            "near_crowns":near,"silhouette_crowns":cards,"budget_omitted_crowns":omitted,
-            "litter_triangles":litter_triangles,
-            "cached_tiles":self.tiles.len(),"range_m":range,"density_falloff_start_m":density_start(range),
-            "distance_transition":"world-fixed patch thinning at unchanged blade height",
-            "wind":"world-correlated traveling gusts",
-            "contact_records":self.footprints.len(),"terrain":"sampled without modifying landform"});
+        Some(Selection {
+            view: *view, range, budget, clearings: state.clearings.clone(),
+            exclusions: input["ground_cover_exclusions"].clone(),
+            draws, omitted, triangles: used,
+        })
     }
 }
 
@@ -495,10 +539,15 @@ fn mean_blade_color(c: &Crown) -> [f32; 3] {
     color
 }
 
+#[cfg(test)]
 fn emit(c: &Crown, eye: V, time: f64, contact: V, level: usize, range: f64, out: &mut Geometry) {
     if !visible_at_distance(c, length(sub(c.root, eye)), range) {
         return;
     }
+    emit_visible(c, eye, time, contact, level, out);
+}
+
+fn emit_visible(c: &Crown, eye: V, time: f64, contact: V, level: usize, out: &mut Geometry) {
     let (east, north) = basis(c.up);
     let wind = wind_velocity(c.root, time);
     let flatten = (1. - length(contact) * 0.6).max(0.35);

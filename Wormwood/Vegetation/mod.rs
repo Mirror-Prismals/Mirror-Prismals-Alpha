@@ -267,7 +267,7 @@ pub fn site_by_id(id: u64) -> Option<Site> {
     if !crate::terrain::regions::forest(normal) { return None; }
     let sample = crate::terrain::sample(normal);
     let suitability = (0.55 + 0.45 * (sample.soil_depth / 0.7).clamp(0., 1.)) * (0.70 + 0.30 * sample.moisture);
-    if random(placement_seed, 3) > suitability * 1.25 * crate::terrain::woodland::density(normal) {
+    if random(placement_seed, 3) >= suitability * 1.25 * crate::terrain::woodland::density(normal) {
         return None;
     }
     Some(Site {
@@ -340,7 +340,7 @@ pub fn sites_near(position: V, radius: f64, limit: usize) -> Vec<Site> {
                 // No hard loam-only exclusion: soil-bearing slopes can retain forest.
                 let suitability =
                     (0.55 + 0.45 * (sample.soil_depth / 0.7).clamp(0., 1.)) * (0.70 + 0.30 * sample.moisture);
-                if random(placement_seed, 3) > suitability * 1.25 * crate::terrain::woodland::density(n) {
+                if random(placement_seed, 3) >= suitability * 1.25 * crate::terrain::woodland::density(n) {
                     continue;
                 }
                 let origin = mul(n, crate::terrain::RADIUS + sample.height);

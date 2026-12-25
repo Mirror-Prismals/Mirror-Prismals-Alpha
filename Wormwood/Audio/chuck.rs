@@ -288,9 +288,10 @@ impl Output {
                 player_audio:[*l,*r],matrix:self.workstation.capture_matrix(),..super::input_capture::Frame::default()
             };
             for (channel,input) in inputs.iter().take(super::input_capture::MAX_INPUTS).enumerate(){captured.physical[channel]=input.get(index).copied().unwrap_or(0.);}
-            self.input_capture.push(captured);
+            self.input_capture.stage(captured);
             meter.frame(*l, *r);
         }
+        self.input_capture.publish();
         let (rms, peak) = meter.finish(self.listener_peak, self.sample_rate);
         self.listener_peak = peak;
         for (slot,peak) in self.shared.source_peaks.iter().zip(source_peaks){slot.store(peak.to_bits(),Ordering::Relaxed);}

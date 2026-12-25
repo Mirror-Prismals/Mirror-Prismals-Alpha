@@ -74,7 +74,16 @@ def stage_packages(destination, mobile, sources):
         package.mkdir(parents=True, exist_ok=True)
         if not mobile:
             build = ROOT / "target/stock-effects"
-            subprocess.run(["cargo", "build", "--manifest-path", str(sources / "Cargo.toml"),
+            project = ROOT.parent / "InTheBox/prototypes" / package_id
+            if package_id in ("color-distortion","hyacinth") and (project/"panel.rs").is_file():
+                # Both interfaces share the same library and per-insert display.
+                target = project.parent / "real-summer/target"
+                subprocess.run(["cargo","build","--manifest-path",str(project/"Cargo.toml"),
+                                "--lib","--release","--offline","--locked","--target-dir",str(target)],check=True)
+                processor=target/"release"/("libhyacinth_panel.dylib" if package_id=="hyacinth" else "libcolor_panel.dylib")
+            else:
+                processor=build/"release/libmirror_stock_effects.dylib"
+                subprocess.run(["cargo", "build", "--manifest-path", str(sources / "Cargo.toml"),
                             "--offline", "--locked", "--release", "--target-dir", str(build),
                             "--no-default-features","--features", package_id], check=True)
             lib = package / "lib"
@@ -82,9 +91,19 @@ def stage_packages(destination, mobile, sources):
             dest = lib / "stock.dylib"
             with tempfile.TemporaryDirectory(dir=lib) as temp:
                 binary = Path(temp) / dest.name
-                shutil.copy2(build / "release/libmirror_stock_effects.dylib", binary)
+                shutil.copy2(processor,binary)
                 subprocess.run(["codesign", "--force", "--sign", "-", binary], check=True)
                 binary.replace(dest)
+            project = ROOT.parent / "InTheBox/prototypes/starried"
+            if package_id == "starried" and (project / "panel.rs").is_file():
+                target = project.parent / "real-summer/target"
+                subprocess.run(["cargo", "build", "--manifest-path", str(project / "Cargo.toml"),
+                                "--lib", "--release", "--offline", "--locked", "--target-dir", str(target)], check=True)
+                with tempfile.TemporaryDirectory(dir=lib) as temp:
+                    panel = Path(temp) / "panel.dylib"
+                    shutil.copy2(target / "release/libstarried_panel.dylib", panel)
+                    subprocess.run(["codesign","--force","--sign","-","--identifier","audio.mira.stock.starried.panel",panel],check=True)
+                    panel.replace(lib / panel.name)
         if (source / "LICENSES").is_dir():
             shutil.copytree(source / "LICENSES", package / "LICENSES", dirs_exist_ok=True)
         common = ROOT / "BuildSupport/Licenses"

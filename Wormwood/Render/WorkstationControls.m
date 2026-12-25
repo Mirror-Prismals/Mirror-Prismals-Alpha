@@ -17,6 +17,18 @@ void ww_native_window_activate(void *nativeWindow) {
     [NSApp activateIgnoringOtherApps:YES];
     [window makeKeyAndOrderFront:nil];
     [window makeFirstResponder:window.contentView];
+    // Applying the game's borderless style immediately after showing it can
+    // resign the key window. Finish the handoff after AppKit processes it,
+    // without taking focus from another app, a sheet or a plug-in editor.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!NSApp.active || !window.visible || window.miniaturized ||
+            window.attachedSheet || NSApp.modalWindow || !window.canBecomeKeyWindow) return;
+        NSWindow *key = NSApp.keyWindow;
+        if (key && key != window && key.visible) return;
+        if (!window.keyWindow) [window makeKeyWindow];
+        if (!window.firstResponder || window.firstResponder == window)
+            [window makeFirstResponder:window.contentView];
+    });
 }
 
 // Opt-in preview chrome. It never draws into or samples the gem image.
@@ -320,17 +332,22 @@ bool ww_workstation_cursor_label(void *nativeWindow,const char *caption,double x
   CGFloat clipBleed=[fade[@"kind"]isEqual:@"cc"]?-12.:([fade[@"kind"]isEqual:@"cc3d"]?0.:-5.);
   [[NSBezierPath bezierPathWithRect:NSInsetRect(NSMakeRect([c[0]doubleValue],[c[1]doubleValue],[c[2]doubleValue],[c[3]doubleValue]),0.,clipBleed)]addClip];
   if([fade[@"kind"]isEqual:@"meter"]){
-   // Unlit timeline ruler. No scene capture, optical shading or audio clock edits.
    CGFloat x=[c[0]doubleValue],y=[c[1]doubleValue],w=[c[2]doubleValue],h=[c[3]doubleValue];
-   [[NSColor colorWithWhite:.06 alpha:.75]setFill];NSRectFill(NSMakeRect(x,y,w,h));
+   NSArray *rgb=fade[@"color"];
+   NSColor *ink=rgb.count==3?[NSColor colorWithSRGBRed:[rgb[0]doubleValue] green:[rgb[1]doubleValue] blue:[rgb[2]doubleValue] alpha:1.]:NSColor.systemRedColor;
+   NSRect panel=NSMakeRect(x,y,w,h);
+   [[NSColor colorWithWhite:0.02 alpha:0.32]setFill];NSRectFill(panel);
+   [[ink colorWithAlphaComponent:0.12]setFill];NSRectFill(panel);
+   [[ink colorWithAlphaComponent:0.85]setStroke];
+   [NSBezierPath strokeRect:NSInsetRect(panel,0.5,0.5)];
    NSDictionary *style=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:12. weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};
    [fade[@"reading"] drawAtPoint:NSMakePoint(x+7.,y+3.) withAttributes:style];
-   [[NSColor colorWithWhite:1. alpha:.85]setStroke];
+   [[ink blendedColorWithFraction:0.48 ofColor:NSColor.whiteColor]setStroke];
    NSBezierPath *line=[NSBezierPath bezierPath];line.lineWidth=1.;
    [line moveToPoint:NSMakePoint(x,y+h-2.)];[line lineToPoint:NSMakePoint(x+w,y+h-2.)];
    for(NSDictionary *tick in fade[@"ticks"]){CGFloat tx=[tick[@"x"]doubleValue];BOOL bar=[tick[@"bar"]boolValue];
     [line moveToPoint:NSMakePoint(tx,y+h-2.)];[line lineToPoint:NSMakePoint(tx,y+h-(bar?19.:10.))];
-    if(bar&&h>48.)[tick[@"label"] drawAtPoint:NSMakePoint(tx+3.,y+h-35.) withAttributes:style];}
+    if(bar&&h>=56.)[tick[@"label"] drawAtPoint:NSMakePoint(tx+3.,y+h-35.) withAttributes:style];}
    [line stroke];[NSGraphicsContext restoreGraphicsState];continue;
   }
   if([fade[@"kind"]isEqual:@"cc3d"]){
@@ -355,7 +372,13 @@ bool ww_workstation_cursor_label(void *nativeWindow,const char *caption,double x
    NSArray *p=fade[@"points"][0];[line moveToPoint:NSMakePoint([p[0]doubleValue],[p[1]doubleValue])];
    for(NSArray *segment in fade[@"curves"]){NSArray *a=segment[0],*b=segment[1],*end=segment[2];[line curveToPoint:NSMakePoint([end[0]doubleValue],[end[1]doubleValue]) controlPoint1:NSMakePoint([a[0]doubleValue],[a[1]doubleValue]) controlPoint2:NSMakePoint([b[0]doubleValue],[b[1]doubleValue])];}
   }else{for(NSArray *p in fade[@"points"]){NSPoint point=NSMakePoint([p[0]doubleValue],[p[1]doubleValue]);if(first){[line moveToPoint:point];first=NO;}else{[line lineToPoint:point];}}}
-  NSArray *rgb=fade[@"color"];
+  // Draw each ribbon band from the same immutable spline. The clip stays
+  // in timeline coordinates, and handles retain their original draw order.
+  NSArray *bands=fade[@"bands"];
+  for(NSUInteger band=0;band<MAX((NSUInteger)1,bands.count);band++){
+  NSArray *rgb=bands.count?bands[band][@"color"]:fade[@"color"];
+  [NSGraphicsContext saveGraphicsState];
+  if(bands.count)CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext,0.,[bands[band][@"dy"]doubleValue]);
   NSColor *color=rgb.count==3?[NSColor colorWithSRGBRed:[rgb[0]doubleValue] green:[rgb[1]doubleValue] blue:[rgb[2]doubleValue] alpha:1.]:[NSColor colorWithSRGBRed:1. green:.9 blue:.58 alpha:1.];
   BOOL cc=[fade[@"kind"]isEqual:@"cc"];
   CGFloat width=[fade[@"line_width"]doubleValue];if(width<=0.)width=1.5;
@@ -367,7 +390,8 @@ bool ww_workstation_cursor_label(void *nativeWindow,const char *caption,double x
   if(cc&&width>3.){
    line.lineWidth=width*.58;[[color colorWithAlphaComponent:.10]setStroke];[line stroke];
   }
-  for(NSArray *p in fade[@"handles"]){
+  [NSGraphicsContext restoreGraphicsState];
+  if(band==0)for(NSArray *p in fade[@"handles"]){
    CGFloat x=[p[0]doubleValue],y=[p[1]doubleValue];
    if(cc){
     NSBezierPath *marker=[NSBezierPath bezierPath];marker.lineCapStyle=NSLineCapStyleRound;marker.lineJoinStyle=NSLineJoinStyleRound;
@@ -379,6 +403,7 @@ bool ww_workstation_cursor_label(void *nativeWindow,const char *caption,double x
     marker.lineWidth=3.;[[color colorWithAlphaComponent:.12]setStroke];[marker stroke];
     marker.lineWidth=1.;[[color colorWithAlphaComponent:.95]setStroke];[marker stroke];
    }
+  }
   }
   [NSGraphicsContext restoreGraphicsState];
  }

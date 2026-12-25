@@ -63,8 +63,11 @@ vec3 facing(vec3 n,vec3 ray){return dot(n,-ray)<0.0?-n:n;}
 in float v_roof_cover;
 void main(){
  vec2 uv_dx=dFdx(v_uv_flow.xy);vec2 uv_dy=dFdy(v_uv_flow.xy);
+ // Screen-space distortion must shrink with projected water depth.
+ float view_range=length(v_position-u.camera_time.xyz);
+ float detail=1.0-smoothstep(18.0,140.0,view_range);
  vec3 ray=normalize(v_position-u.camera_time.xyz);vec3 base=normalize(v_shading_normal);
- vec2 slope=optical_gradient(v_uv_flow.xy,uv_dx,uv_dy,int(round(v_class_flags.x))<5)*amplitude(int(round(v_class_flags.x)));
+ vec2 slope=detail*optical_gradient(v_uv_flow.xy,uv_dx,uv_dy,int(round(v_class_flags.x))<5)*amplitude(int(round(v_class_flags.x)));
  if(abs(dot(normalize(v_geometric_normal),normalize(u.up_ripple_count.xyz)))>0.05)
   base=normalize(base/max(abs(dot(base,normalize(u.up_ripple_count.xyz))),0.0001)-u.tangent_u.xyz*slope.x-u.tangent_v.xyz*slope.y);
  vec3 normal=facing(base,ray);
@@ -75,9 +78,9 @@ void main(){
  vec2 resolution=max(u.resolution_murkiness.xy,vec2(1.0));vec2 base_uv=clamp(gl_FragCoord.xy/resolution,vec2(0.001),vec2(0.999));
  if((gl_FragCoord.z-textureLod(scene_depth,base_uv,0.0).r)*u.micro_phase.w>0.0)discard;
  uint flags=uint(max(0.0,round(v_class_flags.y)));bool covered=(flags&1u)!=0u;vec3 local;
- if(covered)local=textureLod(scene_color,base_uv,0.0).rgb;
+ if(covered || detail<=0.0)local=textureLod(scene_color,base_uv,0.0).rgb;
  else {vec3 red=normalize((u.view*vec4(refract(ray,normal,1.0/1.31),0.0)).xyz);
- vec3 blue=normalize((u.view*vec4(refract(ray,normal,1.0/1.35),0.0)).xyz);float pixels=clamp(depth*22.0,1.0,96.0);
+ vec3 blue=normalize((u.view*vec4(refract(ray,normal,1.0/1.35),0.0)).xyz);float pixels=clamp(depth*22.0,1.0,96.0)*detail*min(1.0,18.0/max(view_range,0.01));
  vec2 red_uv=clamp(base_uv+vec2(red.x,red.y*u.resolution_murkiness.w)*pixels/resolution,vec2(0.001),vec2(0.999));
  vec2 blue_uv=clamp(base_uv+vec2(blue.x,blue.y*u.resolution_murkiness.w)*pixels/resolution,vec2(0.001),vec2(0.999));
  vec3 a=textureLod(scene_color,red_uv,0.0).rgb;vec3 b=textureLod(scene_color,blue_uv,0.0).rgb;local=vec3(a.r,(a.g+b.g)*0.5,b.b);}
@@ -92,8 +95,8 @@ void main(){
  vec3 live=mix(u.sky_bottom_reflection.rgb,u.sky_top_neutral.rgb,elevation)*mix(1.0,0.22,night);
  float sky_weight=clamp(u.light_sky.w,0.0,1.0);float neutral_weight=(1.0-sky_weight)*clamp(u.sky_top_neutral.w,0.0,1.0);
  float opacity=sky_weight+neutral_weight;vec3 sky=(neutral*neutral_weight+live*sky_weight)/max(opacity,0.0001);
- if(u.sky_bottom_reflection.w>0.5&&!covered){vec2 uv=clamp(base_uv+vec2(reflected_view.x,reflected_view.y*u.resolution_murkiness.w)*0.03,vec2(0.001),vec2(0.999));
- sky=mix(sky,textureLod(reflection_color,uv,0.0).rgb,0.6);opacity=mix(opacity,1.0,0.6);}
+ if(u.sky_bottom_reflection.w>0.5&&!covered&&detail>0.0){vec2 uv=clamp(base_uv+vec2(reflected_view.x,reflected_view.y*u.resolution_murkiness.w)*(0.03*detail),vec2(0.001),vec2(0.999));
+ sky=mix(sky,textureLod(reflection_color,uv,0.0).rgb,0.6*detail);opacity=mix(opacity,1.0,0.6*detail);}
  // Preserve reflected colors without the later Cardinal blue tint.
  float fresnel=0.02+0.98*pow(1.0-max(dot(-ray,normal),0.0),5.0);float spec=pow(max(dot(reflect(ray,normal),normalize(u.light_sky.xyz)),0.0),128.0);
  vec3 moon=vec3(0.804,0.843,0.914)*spec*0.16*night*exposure;
@@ -102,8 +105,8 @@ void main(){
  vec2 river_uv=v_uv_flow.xy+u.chart_origin.xy;
  float along=dot(river_uv,direction);float side=dot(river_uv,across);float t=u.camera_time.w;
  float broad=sin(along*0.82-t*2.15+sin(side*0.31)*0.75);float fine=sin(along*1.73-t*3.41+sin(side*0.57+t*0.19));
- color=clamp(color*(1.0+(broad*0.65+fine*0.35)*0.065),vec3(0.0),vec3(1.0));}
+ color=clamp(color*(1.0+(broad*0.65+fine*0.35)*0.065*detail),vec3(0.0),vec3(1.0));}
  // RGB already combines transmission and reflection; compose it once.
- if(u.tangent_v.w>0.5&&u.tangent_u.w<0.5){color*=1.0-smoothstep(24.0,34.0,length(v_position-u.camera_time.xyz));}
+ if(u.tangent_v.w>0.5&&u.tangent_u.w<0.5){color*=1.0-smoothstep(24.0,34.0,view_range);}
  out_color=vec4(color,1.0);
 }

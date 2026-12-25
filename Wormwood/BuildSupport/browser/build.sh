@@ -8,5 +8,5 @@ fi
 if [ ! -f output/browser-chuck/chuck.wasm ]; then
   python3 BuildSupport/browser/build_chuck.py
 fi
-RUSTFLAGS='-C link-arg=-zstack-size=16777216' cargo build --target wasm32-wasip1 --lib --release --offline --locked
+RUSTFLAGS='-C link-arg=-zstack-size=16777216' cargo rustc --crate-type cdylib --target wasm32-wasip1 --lib --release --offline --locked
 python3 BuildSupport/browser/package.py

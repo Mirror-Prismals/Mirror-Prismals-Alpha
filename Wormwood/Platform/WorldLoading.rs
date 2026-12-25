@@ -1,6 +1,7 @@
 //! The title and the new world use separate GLFW windows. Keep a responsive
 //! native status window during the gap, without touching GLFW off its thread.
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::time::{Duration, Instant};
 static WAITING: AtomicBool = AtomicBool::new(false);
 
@@ -37,6 +38,11 @@ impl Drop for Loading {
     }
 }
 
+// A runtime profile check alone still tries to link the Win32 loader on WASI.
+#[cfg(not(windows))]
+unsafe fn show_status() -> Result<(), libloading::Error> { Ok(()) }
+
+#[cfg(windows)]
 unsafe fn show_status() -> Result<(), libloading::Error> {
     // Match the native pointer width for HWND, WPARAM and LPARAM.
     type H = isize;

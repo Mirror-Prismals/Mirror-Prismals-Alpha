@@ -2,8 +2,6 @@
 //! celestial background is evaluated at framebuffer resolution before applying
 //! the interpolated cloud light/transmission, keeping stars sharp at every preset.
 use super::*;
-#[path = "CloudVolume.rs"]
-mod cloud_volume;
 
 pub(super) fn divisor() -> u32 {
     #[cfg(target_os = "macos")]
@@ -104,10 +102,9 @@ impl Sky {
         // These entries use the production sky functions and actual sky rays.
         // No star/celestial image is ever reduced to the cloud target resolution.
         let mut source = c.scene_vertex_source(include_str!("../Procedures/Shaders/triangle.wgsl"))?;
-        let volume = if !c.workstation && std::env::var("WORMWOOD_GAME_CLOUD_VOLUME").as_deref() != Ok("0") {
+        if c.cloud_volume.is_some() {
             cloud_volume::specialize(&mut source)?;
-            Some(cloud_volume::Volume::new(c)?)
-        } else { None };
+        }
         source.push_str(SEPARATED_SKY);
         let wgsl = WGPUShaderSourceWGSL {
             chain: WGPUChainedStruct { next: ptr::null(), sType: WGPUSType_ShaderSourceWGSL },
@@ -163,10 +160,7 @@ impl Sky {
         // Bind groups retain their resources after this constructor returns.
         // Only the transport pass marches clouds. The two sky passes consume
         // its result and must keep their two-entry scene layouts.
-        if let Some(noise) = &volume {
-            entries.push(WGPUBindGroupEntry { binding: 2, textureView: noise.view, ..Default::default() });
-            entries.push(WGPUBindGroupEntry { binding: 3, sampler: noise.sampler, ..Default::default() });
-        }
+        if let Some(noise) = &c.cloud_volume { noise.bind(&mut entries); }
         // Automatically inferred layouts are pipeline-exclusive. Each sky
         // pipeline owns compatible groups even though their resources match.
         for (pipeline, group) in [(s.layer_pipeline, &mut s.layer_group), (s.composite_pipeline, &mut s.composite_group), (s.deferred_pipeline, &mut s.deferred_group)] {

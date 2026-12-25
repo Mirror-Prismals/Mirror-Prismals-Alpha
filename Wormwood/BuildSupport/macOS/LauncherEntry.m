@@ -1,9 +1,12 @@
-#import <Cocoa/Cocoa.h>
+#import "MirrorStorage.h"
 int main(void) { @autoreleasepool {
     NSString *sibling=[NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Mirror.app/Contents"];
     NSString *assets=[sibling stringByAppendingPathComponent:@"Resources/EngineAssets"];
     NSString *engine=[sibling stringByAppendingPathComponent:@"MacOS/wormwood-engine"];
     NSMutableDictionary *env=[NSProcessInfo.processInfo.environment mutableCopy];
+    NSDictionary *selection=mirrorChooseStorage(YES);
+    if(!selection) return 0;
+    mirrorSetStorage(env,selection[@"path"],@"default");
     env[@"WORMWOOD_ASSET_ROOT"]=assets;
     env[@"MIRROR_MOD_PATH"]=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Mirror/Mods"];
     [env removeObjectForKey:@"MIRROR_MODS"]; [env removeObjectForKey:@"MIRROR_INSTANCE_ID"];

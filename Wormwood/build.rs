@@ -49,8 +49,9 @@ fn main() {
         let object=out.join("material-hud.o");let archive=out.join("libmirror_material_hud.a");
         let pause_object=out.join("pause-menu.o");
         let front_menu_object=out.join("front-menu.o");
+        let mod_trust_object=out.join("mod-trust.o");
         let title_music_object=out.join("title-music.o");
-        for path in ["Render/FrontMenu.m", "Render/TitleMusic.m", "BuildSupport/macOS/MenuRenderer.h"] { println!("cargo:rerun-if-changed={path}"); }
+        for path in ["Platform/ModTrust.m", "Render/FrontMenu.m", "Render/TitleMusic.m", "BuildSupport/macOS/MenuRenderer.h"] { println!("cargo:rerun-if-changed={path}"); }
         for framework in ["OpenGL", "Metal"] { println!("cargo:rustc-link-lib=framework={framework}"); }
         let sync_object=out.join("local-project-sync.o");
         println!("cargo:rerun-if-changed=Platform/LocalProjectSync.h");
@@ -80,7 +81,7 @@ fn main() {
         let arch=if env::var("CARGO_CFG_TARGET_ARCH").as_deref()==Ok("aarch64"){"arm64"}else{"x86_64"};
         assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-c","Render/MaterialHUD.m","-o"]).arg(&object).status().expect("compile material HUD").success());
         assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-I/opt/homebrew/include","-I/opt/homebrew/include/opus","-c","Render/PauseMenu.m","-o"]).arg(&pause_object).status().expect("compile pause menu").success());
-        for (source,object) in [("Render/FrontMenu.m",&front_menu_object),("Render/TitleMusic.m",&title_music_object)] {
+        for (source,object) in [("Platform/ModTrust.m",&mod_trust_object),("Render/FrontMenu.m",&front_menu_object),("Render/TitleMusic.m",&title_music_object)] {
             assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-Wno-deprecated-declarations","-mmacosx-version-min=13.0","-I/opt/homebrew/include","-I/opt/homebrew/include/opus","-c",source,"-o"]).arg(object).status().expect("compile graphical menu").success());
         }
         assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-c","Platform/LocalProjectSync.m","-o"]).arg(&sync_object).status().expect("compile local project sync").success());
@@ -90,7 +91,7 @@ fn main() {
         assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-c","BaseSystem/LayerOne/MacAudioAggregate.m","-o"]).arg(&aggregate_object).status().expect("compile CoreAudio duplex setup").success());
         assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-c","Render/BackgroundVideo.m","-o"]).arg(&background_object).status().expect("compile background video decoder").success());
         assert!(Command::new("xcrun").args(["clang","-arch",arch,"-fobjc-arc","-mmacosx-version-min=13.0","-c","Platform/DesktopAudio.m","-o"]).arg(&desktop_object).status().expect("compile desktop capture").success());
-        assert!(Command::new("xcrun").args(["ar","rcs"]).arg(&archive).arg(&object).arg(&pause_object).arg(&front_menu_object).arg(&title_music_object).arg(&sync_object).arg(&export_object).arg(&display_object).arg(&controls_object).arg(&aggregate_object).arg(&desktop_object).arg(&background_object).status().expect("archive native game UI").success());
+        assert!(Command::new("xcrun").args(["ar","rcs"]).arg(&archive).arg(&object).arg(&pause_object).arg(&front_menu_object).arg(&mod_trust_object).arg(&title_music_object).arg(&sync_object).arg(&export_object).arg(&display_object).arg(&controls_object).arg(&aggregate_object).arg(&desktop_object).arg(&background_object).status().expect("archive native game UI").success());
         println!("cargo:rustc-link-search=native={}",out.display());println!("cargo:rustc-link-lib=static=mirror_material_hud");println!("cargo:rustc-link-lib=framework=Cocoa");
     }
 // Native VST3/CLAP/AU/VST2 hosting is desktop-only; no SDK/compiler/link

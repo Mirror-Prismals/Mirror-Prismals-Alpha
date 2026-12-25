@@ -186,9 +186,16 @@ pub(crate) fn test_assets() -> std::path::PathBuf {
   let blocks:Vec<_>=data["boxes"].as_array().unwrap().iter().filter(|b|b["name"].as_str().is_some_and(|s|s.starts_with("Suspended parkour block"))).collect();
   assert_eq!(blocks.len(),222);
   let center=|b:&Value|->V{std::array::from_fn(|i|(b["min"][i].as_f64().unwrap()+b["max"][i].as_f64().unwrap())*0.5)};
-  let jump=8f64;let gravity=21f64;
+  let controls:Value=serde_json::from_str(include_str!("../Procedures/player_controls.json")).unwrap();
+  let jump=controls["jump_speed"].as_f64().unwrap();let gravity=controls["gravity"].as_f64().unwrap();
   for pair in blocks.windows(2){let a=center(pair[0]);let b=center(pair[1]);let rise=b[1]-a[1];assert!((0.70..0.74).contains(&rise));
-   let flight=(jump+(jump*jump-2.*gravity*rise).sqrt())/gravity;
+   let (mut v,mut y,mut fall,mut flight)=(jump,0.,0_f64,0.);
+   while v>0. || y>rise {
+    if v < -0.25 {fall=(fall+1./60.).min(1.35);}
+    v=(v-gravity*(1.+1.6*(fall/1.35).powi(2))/60.).max(-60.);
+    y+=v/60.;flight+=1./60.;
+   }
+   assert!(flight>0.5);
    assert!((b[0]-a[0]).hypot(b[2]-a[2])<5.04*flight,"platform must be reachable at ordinary walking speed");
   }
   assert!(blocks.last().unwrap()["max"][1].as_f64().unwrap()>65.,"the final platforms must clear the solid tube rim");

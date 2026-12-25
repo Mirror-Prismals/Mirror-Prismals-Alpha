@@ -22,3 +22,9 @@ fn write(path:&std::path::Path,enabled:bool)->Result<(),String>{std::fs::create_
   set(false).unwrap();assert!(!enabled());assert!(scan_enabled(),"existing session still needs its plug-ins for export/freeze");assert!(!read(&p),"next launch reads the saved off preference");assert!(!take_rescan());std::fs::remove_file(p).unwrap();
  }
 }
+
+pub(crate) fn fresh_session(){
+    *state().lock().unwrap()=false;
+    ACTIVE.store(false,Ordering::Relaxed);
+    RESCAN.store(true,Ordering::Relaxed);
+}

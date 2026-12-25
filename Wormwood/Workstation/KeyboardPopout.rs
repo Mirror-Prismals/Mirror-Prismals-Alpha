@@ -1,5 +1,5 @@
-//! Movable performance reference. Piano artwork is baked offline; chord controls
-//! use cached, unlit theme paint. Pointer playing shares the keyboard MIDI path.
+//! Docked performance keyboard. Controls use unlit hologram outlines on the
+//! host panel. Pointer playing shares the keyboard MIDI path.
 use super::{
     midi_keyboard::{KEY_MAP, Keys, Sender},
     panel_layout::Viewport,
@@ -21,8 +21,7 @@ fn inside(r: [f64; 4], p: [f64; 2]) -> bool {
 #[derive(Default)]
 pub(crate) struct Popout {
     pub open: bool,
-    position: Option<[f64; 2]>,
-    drag: Option<[f64; 2]>,
+    origin: [f64; 2],
     captured: bool,
     wheel_drag: bool,
     down: bool,
@@ -50,29 +49,20 @@ impl Popout {
                 || (self.mouse_key.is_some() && previous["pointer"] != next["pointer"])))
     }
 
-    pub fn toggle(&mut self, sender: &mut Sender) {
-        self.cancel();
-        self.open = !self.open;
-        if self.open { sender.set_enabled(true); }
-        else {sender.reset_controllers(); if sender.full_mode { sender.set_enabled(false); }}
-    }
     fn place(&mut self, view: Viewport, chord: bool) {
         self.chord = chord;
-        self.scale = ((view.width - 24.) / 940.)
-            .min((view.height - 24.) / if chord { 350. } else { 430. })
-            .clamp(0.1, 1.);
-        let (w, h) = (
-            940. * self.scale,
-            if chord { 350. } else { 430. } * self.scale,
-        );
-        let p = self
-            .position
-            .unwrap_or([(view.width - w) * 0.5, view.height - h - 18.]);
-        let p = [
-            p[0].clamp(0., (view.width - w).max(0.)),
-            p[1].clamp(0., (view.height - h).max(0.)),
-        ];
-        self.bounds = [p[0], p[1], w, h];
+        let height = if chord {350.} else {430.};
+        self.scale = (view.width / 940.).min(view.height / height).max(0.);
+        let (w,h) = (940.*self.scale,height*self.scale);
+        self.bounds = [self.origin[0]+(view.width-w)*0.5,self.origin[1]+(view.height-h)*0.5,w,h];
+    }
+    pub fn mount(&mut self, panel: super::panel_layout::Rect, sender: &Sender) -> Viewport {
+        self.open = panel.x > -16000. && panel.height > 1. && panel.width > 1.;
+        if !self.open { self.cancel(); }
+        self.origin = [panel.x,panel.y];
+        let view=Viewport{width:panel.width,height:panel.height,canvas_scale:1.};
+        self.place(view,sender.chord_mode);
+        view
     }
     fn rect(&self, x: f64, y: f64, w: f64, h: f64) -> [f64; 4] {
         [
@@ -126,7 +116,7 @@ impl Popout {
         }
     }
     pub fn cancel(&mut self) {
-        self.drag = None;
+
         self.wheel_drag = false;
         self.captured = false;
         self.down = false;
@@ -188,18 +178,12 @@ impl Popout {
             if let Some(p) = p {
                 if self.open && inside(self.bounds, p) {
                     self.captured = true;
-                    if inside(self.rect(892., 10., 36., 30.), p) {
-                        self.open = false;
-                        sender.reset_controllers();
-                        if sender.full_mode {sender.set_enabled(false);}
-                    } else if inside(self.rect(146.,12.,82.,30.),p) {
-                        sender.set_enabled(true);
+                    if inside(self.rect(146.,12.,82.,30.),p) {
                         sender.sustain=!sender.sustain;
                     } else if inside(self.rect(236.,12.,84.,30.),p) {
-                        sender.set_enabled(true);
                         self.wheel_drag=true;
                     } else if inside(self.rect(328., 12., 130., 30.), p) {
-                        sender.set_enabled(!sender.enabled());
+                        sender.allow_input(!sender.input_allowed);
                     } else if inside(self.rect(468.,12.,150.,30.),p){
                         sender.choose_full();
                     } else if sender.full_mode && inside(self.rect(24.,376.,140.,30.),p){sender.shift_full_octave(-1);
@@ -208,27 +192,21 @@ impl Popout {
                         sender.choose_mode(false);
                     } else if inside(self.rect(750., 12., 124., 30.), p) {
                         sender.choose_mode(true);
-                    } else if inside(self.rect(12., 8., 300., 40.), p) {
-                        self.drag = Some([p[0] - self.bounds[0], p[1] - self.bounds[1]]);
                     }
+                    if !sender.input_allowed { sender.set_enabled(false); }
                     self.full=sender.full_mode;
                     self.place(view, sender.chord_mode);
                 }
             }
         }
         if down && self.captured && self.open {
-            if let (Some(offset), Some(p)) = (self.drag, p) {
-                self.position = Some([p[0] - offset[0], p[1] - offset[1]]);
-                self.full=sender.full_mode;
-                self.place(view, sender.chord_mode);
-            }
             if self.wheel_drag {
                 if let Some(p)=p {
                     let r=self.rect(240.,12.,76.,30.);
                     sender.modulation=(((p[0]-r[0])/r[2]).clamp(0.,1.)*127.).round() as u8;
                 }
             }
-            self.mouse_key = if self.drag.is_none() && !self.wheel_drag {
+            self.mouse_key = if !self.wheel_drag {
                 p.and_then(|p| self.key_at(p))
             } else {
                 None
@@ -239,7 +217,7 @@ impl Popout {
         if !down {
             self.wheel_drag=false;
             self.captured = false;
-            self.drag = None;
+
         }
         self.down = down;
         owned
@@ -269,210 +247,168 @@ impl Popout {
         let mut faces = Vec::new();
         let mut labels = Vec::new();
         let mut images = Vec::new();
-        let theme = super::cardinal_theme::selected(&super::cardinal_theme::root())
-            .ok()
-            .flatten();
-        let material = |kind: &str, id: &str| theme.as_ref().map(|t| t.material(kind, id));
-        let ruby_panel = theme.as_ref().is_some_and(|t| t.document["gem_name"] == "Ruby" && t.dimension("panel", "panel_bottom") == super::cardinal_theme::Dimension::Three);
-        let ruby_button = theme.as_ref().is_some_and(|t| t.document["gem_name"] == "Ruby" && t.dimension("button", "control:__default") == super::cardinal_theme::Dimension::Three);
-        let panel = material("panel", "panel_bottom");
-        let button = material("button", "control:__default");
-        let mut face = |rect: [f64; 4],
-                        skin: &Option<super::cardinal_theme::Material>,
-                        radius: f64,
-                        selected: bool| {
-            let color = skin
-                .as_ref()
-                .map(|m| m.color)
-                .unwrap_or([0.5, 0.03, 0.03, 1.]);
-            let gradient = skin.as_ref().map(
-                |m| json!({"a":m.a[..3],"b":m.b[..3],"params":m.gradient,"selected":selected}),
-            );
-            faces.push(
-                json!({"rect":rect,"color":[color[0]*255.,color[1]*255.,color[2]*255.],
-                "radius":radius,"alpha":color[3],"theme_gradient":gradient,
-                "baked_panel":ruby_panel && rect == self.bounds, "gem":ruby_button && rect != self.bounds, "active":selected}),
-            );
+        let [r, g, b, _] = super::cardinal_theme::indicator_color(2).unwrap_or([0.9, 0.06, 0.06, 1.]);
+        let color = [r, g, b].map(|channel| f64::from(channel.clamp(0., 1.)) * 255.);
+        let mut face = |rect: [f64; 4], alpha: f64| {
+            faces.push(json!({"rect":rect,"color":color,"radius":0.,"alpha":alpha}));
+        };
+        let mut control = |[x, y, w, h]: [f64; 4], active: bool| {
+            let line = (1.5 * self.scale).max(1.).min(w.min(h) / 2.);
+            if active {
+                face([x, y, w, h], 0.16);
+            }
+            let alpha = if active { 0.95 } else { 0.48 };
+            for edge in [
+                [x, y, w, line],
+                [x, y + h - line, w, line],
+                [x, y + line, line, h - 2. * line],
+                [x + w - line, y + line, line, h - 2. * line],
+            ] {
+                face(edge, alpha);
+            }
         };
         let mut label = |text: String, rect: [f64; 4], size: f64, color: [f64; 3]| {
             labels.push(
                 json!({"text":text,"rect":rect,"size":size.max(1.),"center":true,"color":color}),
             )
         };
-        let light = theme
-            .as_ref()
-            .map(|t| {
-                t.material("text", "text").color[..3]
-                    .iter()
-                    .map(|c| f64::from(*c) * 255.)
-                    .collect::<Vec<_>>()
-            })
-            .map(|v| [v[0], v[1], v[2]])
-            .unwrap_or([244., 237., 219.]);
-        let pill = theme
-            .as_ref()
-            .is_some_and(|t| t.shape("button", "control:__default") == "pill");
-        let classic_button = theme.as_ref().is_some_and(|t|t.shape("button","control:__default")=="classic");
-        let panel_radius = match theme.as_ref().map(|t|t.shape("panel","panel_bottom")) {
-            Some("classic") => 0., Some("pill") => 24., _ => 8.,
-        };
+        let light = [244., 237., 219.];
         let ink = [35., 30., 25.];
-        if self.open {
-            face(self.bounds, &panel, panel_radius * self.scale, false);
+        label(
+            if sender.full_mode {"QWERTY — 50 NOTES"} else if sender.chord_mode {
+                "CHORD MACHINE"
+            } else {
+                "COMPUTER PIANO"
+            }
+            .into(),
+            self.rect(12., 10., 128., 32.),
+            11. * self.scale,
+            light,
+        );
+        let wheel=format!("MOD {}",sender.modulation);
+        for (text, x, w, selected) in [
+            ("SUSTAIN",146.,82.,sender.sustain),
+            (wheel.as_str(),236.,84.,sender.modulation!=0),
+            (if !sender.input_allowed {"INPUT OFF"} else if sender.enabled() {"INPUT ON"} else {"ARM MIDI"}, 328., 130., sender.input_allowed),
+            ("QWERTY",468.,150.,sender.full_mode),
+            ("PIANO", 628., 112., !sender.chord_mode && !sender.full_mode),
+            ("CHORDS", 750., 124., sender.chord_mode),
+        ] {
+            control(self.rect(x, 12., w, 30.), selected);
             label(
-                if sender.full_mode {"QWERTY — 50 NOTES"} else if sender.chord_mode {
-                    "CHORD MACHINE"
-                } else {
-                    "COMPUTER PIANO"
-                }
-                .into(),
-                self.rect(12., 10., 128., 32.),
-                11. * self.scale,
+                text.into(),
+                self.rect(x, 12., w, 30.),
+                13. * self.scale,
                 light,
             );
-            let wheel=format!("MOD {}",sender.modulation);
-            for (text, x, w, selected) in [
-                ("SUSTAIN",146.,82.,sender.sustain),
-                (wheel.as_str(),236.,84.,sender.modulation!=0),
-                (if sender.enabled() {"INPUT ON"} else {"INPUT OFF"}, 328., 130., sender.enabled()),
-                ("QWERTY",468.,150.,sender.full_mode),
-                ("PIANO", 628., 112., !sender.chord_mode && !sender.full_mode),
-                ("CHORDS", 750., 124., sender.chord_mode),
-                ("X", 892., 36., false),
-            ] {
-                face(
-                    self.rect(x, 12., w, 30.),
-                    &button,
-                    if pill {
-                        15. * self.scale
-                    } else {
-                        5. * self.scale
-                    },
-                    selected,
-                );
+        }
+
+        if sender.full_mode {
+            label("Every key is a different note · rows ascend from bottom to top · Caps Lock excluded".into(),self.rect(24.,64.,892.,24.),12.*self.scale,light);
+            for i in 0..50 {
+                let r=self.full_rect(i);control(r,self.held_full&(1u64<<i)!=0);
+                let pitch=(36+i as i16+sender.octave() as i16*12) as u8;
+                let mut key_label=r;key_label[3]*=0.55;
+                label(super::midi_keyboard::FULL_LABELS[i].into(),key_label,if i==49{10.}else{13.}*self.scale,light);
+                let mut note_label=r;note_label[1]+=r[3]*0.55;note_label[3]*=0.4;
+                label(format!("{}{}",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][(pitch%12)as usize],pitch as i16/12-1),note_label,10.*self.scale,light);
+            }
+            for (text,x) in [("OCTAVE −",24.),("OCTAVE +",176.)]{
+                let r=self.rect(x,376.,140.,30.);control(r,false);label(text.into(),r,12.*self.scale,light);
+            }
+            label("Mouse: INPUT OFF restores shortcuts · Close also turns QWERTY off".into(),self.rect(330.,376.,586.,30.),11.*self.scale,light);
+        } else if sender.chord_mode {
+            for (i, root) in ROOTS.iter().enumerate() {
                 label(
-                    text.into(),
-                    self.rect(x, 12., w, 30.),
+                    (*root).into(),
+                    self.rect(102. + i as f64 * 91., 72., 70., 26.),
+                    20. * self.scale,
+                    light,
+                );
+            }
+            for (i, quality) in ["MAJOR", "MINOR", "7TH"].iter().enumerate() {
+                label(
+                    (*quality).into(),
+                    self.rect(10., 125. + i as f64 * 65., 84., 24.),
                     13. * self.scale,
                     light,
                 );
             }
-            face(self.rect(240.+73.*f64::from(sender.modulation)/127.,37.,3.,3.),&button,1.,true);
-            if sender.full_mode {
-                label("Every key is a different note · rows ascend from bottom to top · Caps Lock excluded".into(),self.rect(24.,64.,892.,24.),12.*self.scale,light);
-                for i in 0..50 {
-                    let r=self.full_rect(i);face(r,&button,5.*self.scale,self.held_full&(1u64<<i)!=0);
-                    let pitch=(36+i as i16+sender.octave() as i16*12) as u8;
-                    let mut key_label=r;key_label[3]*=0.55;
-                    label(super::midi_keyboard::FULL_LABELS[i].into(),key_label,if i==49{10.}else{13.}*self.scale,light);
-                    let mut note_label=r;note_label[1]+=r[3]*0.55;note_label[3]*=0.4;
-                    label(format!("{}{}",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][(pitch%12)as usize],pitch as i16/12-1),note_label,10.*self.scale,light);
-                }
-                for (text,x) in [("OCTAVE −",24.),("OCTAVE +",176.)]{
-                    let r=self.rect(x,376.,140.,30.);face(r,&button,5.*self.scale,false);label(text.into(),r,12.*self.scale,light);
-                }
-                label("Mouse: INPUT OFF restores shortcuts · Close also turns QWERTY off".into(),self.rect(330.,376.,586.,30.),11.*self.scale,light);
-            } else if sender.chord_mode {
-                for (i, root) in ROOTS.iter().enumerate() {
-                    label(
-                        (*root).into(),
-                        self.rect(102. + i as f64 * 91., 72., 70., 26.),
-                        20. * self.scale,
-                        light,
+            for i in 0..27 {
+                let active = self.held_chord[i] || (i == 8 && self.held_chord[27]);
+                control(self.chord_rect(i), active);
+                label(CAPS[i].into(), self.chord_rect(i), 17. * self.scale, light);
+            }
+            label(
+                "Hold a button or its letter key. Record onto an armed MIDI track.".into(),
+                self.rect(30., 314., 880., 22.),
+                12. * self.scale,
+                light,
+            );
+        } else {
+            for black in [false, true] {
+                for pitch in 47..=69 {
+                    if super::piano_tuning::black(pitch) != black {
+                        continue;
+                    }
+                    let key = KEY_MAP.iter().position(|(_, p)| *p == pitch);
+                    let active = key.is_some_and(|i| self.held_piano[i]);
+                    let r = self.piano_rect(pitch);
+                    images.push(
+                        // The same four baked images ship in the app. A key
+                        // transition must not serialize 23 full PNGs again.
+                        json!({"rect":r,"keyboard_key":match (black,active) {
+                            (false,false) => "white",
+                            (false,true) => "white_down",
+                            (true,false) => "black",
+                            (true,true) => "black_down",
+                        }}),
                     );
-                }
-                for (i, quality) in ["MAJOR", "MINOR", "7TH"].iter().enumerate() {
-                    label(
-                        (*quality).into(),
-                        self.rect(10., 125. + i as f64 * 65., 84., 24.),
-                        13. * self.scale,
-                        light,
-                    );
-                }
-                for i in 0..27 {
-                    let active = self.held_chord[i] || (i == 8 && self.held_chord[27]);
-                    face(
-                        self.chord_rect(i),
-                        &button,
-                        if pill {
-                            28. * self.scale
-                        } else {
-                            7. * self.scale
-                        },
-                        active,
-                    );
-                    label(CAPS[i].into(), self.chord_rect(i), 17. * self.scale, light);
-                }
-                label(
-                    "Hold a button or its letter key. Record onto an armed MIDI track.".into(),
-                    self.rect(30., 314., 880., 22.),
-                    12. * self.scale,
-                    light,
-                );
-            } else {
-                for black in [false, true] {
-                    for pitch in 47..=69 {
-                        if super::piano_tuning::black(pitch) != black {
-                            continue;
-                        }
-                        let key = KEY_MAP.iter().position(|(_, p)| *p == pitch);
-                        let active = key.is_some_and(|i| self.held_piano[i]);
-                        let r = self.piano_rect(pitch);
-                        images.push(
-                            // The same four baked images ship in the app. A key
-                            // transition must not serialize 23 full PNGs again.
-                            json!({"rect":r,"keyboard_key":match (black,active) {
-                                (false,false) => "white",
-                                (false,true) => "white_down",
-                                (true,false) => "black",
-                                (true,true) => "black_down",
-                            }}),
+                    let color = if black && !active { light } else { ink };
+                    if let Some(i) = key {
+                        let mut text = r;
+                        text[1] += r[3] * 0.60;
+                        text[3] = r[3] * 0.25;
+                        label(
+                            PIANO_CAPS[i].into(),
+                            text,
+                            if black { 10. } else { 12. } * self.scale,
+                            color,
                         );
-                        let color = if black && !active { light } else { ink };
-                        if let Some(i) = key {
-                            let mut text = r;
-                            text[1] += r[3] * 0.60;
-                            text[3] = r[3] * 0.25;
-                            label(
-                                PIANO_CAPS[i].into(),
-                                text,
-                                if black { 10. } else { 12. } * self.scale,
-                                color,
-                            );
-                        }
-                        if !black {
-                            let mut text = r;
-                            text[1] += r[3] * 0.83;
-                            text[3] = r[3] * 0.12;
-                            let p =
-                                (pitch as i16 + sender.octave() as i16 * 12).clamp(0, 127) as u8;
-                            label(
-                                format!(
-                                    "{}{}",
-                                    [
-                                        "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb",
-                                        "B"
-                                    ][(p % 12) as usize],
-                                    p as i16 / 12 - 1
-                                ),
-                                text,
-                                10. * self.scale,
-                                ink,
-                            );
-                        }
+                    }
+                    if !black {
+                        let mut text = r;
+                        text[1] += r[3] * 0.83;
+                        text[3] = r[3] * 0.12;
+                        let p =
+                            (pitch as i16 + sender.octave() as i16 * 12).clamp(0, 127) as u8;
+                        label(
+                            format!(
+                                "{}{}",
+                                [
+                                    "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb",
+                                    "B"
+                                ][(p % 12) as usize],
+                                p as i16 / 12 - 1
+                            ),
+                            text,
+                            10. * self.scale,
+                            ink,
+                        );
                     }
                 }
-                label(
-                    format!(
-                        "Z / X: octave down / up   |   Octave {:+}   |   Hold keys or click to play",
-                        sender.octave()
-                    ),
-                    self.rect(24., 400., 892., 22.),
-                    12. * self.scale,
-                    light,
-                );
             }
+            label(
+                format!(
+                    "Z / X: octave down / up   |   Octave {:+}   |   Hold keys or click to play",
+                    sender.octave()
+                ),
+                self.rect(24., 400., 892., 22.),
+                12. * self.scale,
+                light,
+            );
         }
+        face(self.rect(240. + 73. * f64::from(sender.modulation) / 127., 37., 3., 3.), 0.95);
         json!({"clip":[0.,0.,view.width,view.height],"labels":labels,"browser_faces":faces,"preview_images":images})
     }
 }
@@ -502,7 +438,7 @@ mod tests {
         let mut p = Popout::default();
         let mut sender = Sender::default();
         sender.choose_mode(false);
-        p.toggle(&mut sender);
+        p.open=true;
         p.place(view(), false);
         let mut keys = Keys::default();
         keys.down[1] = true;
@@ -522,11 +458,11 @@ mod tests {
     #[test]
     fn unified_launcher_preserves_mode_and_closing_releases_pointer() {
         let mut p=Popout::default();let mut sender=Sender::default();
-        sender.choose_mode(true);p.toggle(&mut sender);p.place(view(),sender.chord_mode);
+        sender.choose_mode(true);p.open=true;sender.set_enabled(true);p.place(view(),sender.chord_mode);
         assert!(p.open && sender.enabled() && sender.chord_mode);
         let r=p.chord_rect(0);p.pointer(true,Some([r[0]+5.,r[1]+5.]),&mut sender,view());
         assert_eq!(p.mouse_key,Some(0));
-        p.toggle(&mut sender);
+        p.open=false;p.cancel();
         assert!(!p.open && sender.enabled() && sender.chord_mode);
         assert_eq!(p.mouse_key,None);
         assert!(p.surface(view(),&sender).is_null());
@@ -534,27 +470,33 @@ mod tests {
     #[test]
     fn input_switch_and_mode_tabs_remain_inside_window() {
         let mut p=Popout::default();let mut sender=Sender::default();
-        p.toggle(&mut sender);p.place(view(),false);
+        p.open=true;sender.set_enabled(true);p.place(view(),false);
         let r=p.rect(328.,12.,130.,30.);let at=Some([r[0]+10.,r[1]+10.]);
         p.pointer(true,at,&mut sender,view());p.pointer(false,at,&mut sender,view());
         assert!(p.open && !sender.enabled());
         let r=p.rect(750.,12.,124.,30.);let at=Some([r[0]+10.,r[1]+10.]);
         p.pointer(true,at,&mut sender,view());p.pointer(false,at,&mut sender,view());
-        assert!(sender.chord_mode && sender.enabled());
+        assert!(sender.chord_mode && !sender.enabled());
         assert!(p.surface(view(),&sender)["labels"].as_array().unwrap().iter().all(|v|v["text"]!="SHOW KEYS"));
     }
 }
 
 #[cfg(test)] mod full_window_tests {
  use super::*;
- #[test] fn full_mode_is_mouse_selected_and_closing_disables_typing(){
+ #[test] fn full_mode_is_mouse_selected_and_hiding_keeps_typing(){
   let view=Viewport{width:1200.,height:800.,canvas_scale:1.};
-  let mut p=Popout::default();let mut s=Sender::default();p.toggle(&mut s);p.place(view,false);
+  let mut p=Popout::default();let mut s=Sender::default();p.open=true;p.place(view,false);
   let r=p.rect(468.,12.,150.,30.);let at=Some([r[0]+10.,r[1]+10.]);p.pointer(true,at,&mut s,view);p.pointer(false,at,&mut s,view);
   assert!(s.full_mode && s.capture_typing());
   let r=p.full_rect(49);let at=Some([r[0]+10.,r[1]+10.]);p.pointer(true,at,&mut s,view);
   let mut keys=Keys::default();keys.focused=true;p.merge_keys(&mut keys,false,&s);assert!(keys.full[49]);
-  p.toggle(&mut s);assert!(!p.open && !s.capture_typing());assert_eq!(p.mouse_key,None);
+  let surface = p.surface(view, &s);
+  let faces = surface["browser_faces"].as_array().unwrap();
+  assert!(faces.iter().all(|face| face["gem"].is_null() && face["baked_panel"].is_null()
+      && face["rect"] != json!(p.bounds)));
+  assert!(faces.iter().any(|face| face["rect"] == json!(r) && face["alpha"] == 0.16));
+  assert!(super::super::plugin_surface::valid(&json!({"groups":[surface]})));
+  p.open=false;p.cancel();assert!(!p.open && s.capture_typing());assert_eq!(p.mouse_key,None);
  }
  #[test] fn full_rows_are_disjoint_and_inside_window(){
   let view=Viewport{width:1200.,height:800.,canvas_scale:1.};let mut p=Popout::default();p.place(view,false);

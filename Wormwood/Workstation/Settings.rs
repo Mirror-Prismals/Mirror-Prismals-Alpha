@@ -13,10 +13,11 @@ fn theme_clip_color(value:&Value)->u32 {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
+    Performance, MidiPage, MidiLearn(usize), MidiClear(usize), MidiPanic,
     SystemVst,
     Bind(usize), ClearBinding(usize), DefaultBinding(usize), BindingPage(bool), ResetBindings,
     Accessibility,Language(usize),LanguagePage(bool),Reader,Speech,Keyboard,FeedbackSound(usize),
-    CursorAppearance,ThemeStudio,ThemeLibrary,
+    CursorAppearance,ThemeLibrary,
     PageMap,PageLocation(usize),PagePreset(usize),PanelEnabled(usize),
     Audio,
     PianoAppearance, PianoPalette(u8), PianoStyle(usize), Camera(bool), PianoBackground(usize), PianoBackgroundPage(usize), PianoEdit,
@@ -36,10 +37,10 @@ enum Action {
     SoundDefault(usize),
     SoundPreview(usize),
     FontSize(u16),
-    SquareHandles(bool),
+    SmallHandles(bool),
     Trash,
     ClearTrash,
-    RedoOnboarding,
+    RedoOnboarding, CreateTheme,
     Routing,
     Themes,
     MatrixColors,
@@ -98,7 +99,9 @@ fn load_sound_choices(value:&Value)->[SoundChoice;9]{
 }
 #[derive(Default)]
 pub(crate) struct Settings {
-    studio:super::theme_studio::Editor,
+    pub midi:super::external_midi::Input,
+    midi_page:bool,
+    performance:Option<crate::host::performance_telemetry::LiveUsage>,
     accessibility_page:bool,language_page:usize,
     pub cursor_request:u64,
     page_mapping:bool,
@@ -115,6 +118,7 @@ pub(crate) struct Settings {
     sound_import:Option<(usize,std::sync::mpsc::Receiver<Result<PathBuf,String>>,std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     pub sound_preview: Option<(String, f64)>,
     pub redo_onboarding: bool,
+    pub create_theme: bool,
     appearance_preview:super::appearance_preview::Preview,
     live_appearance:Option<(ClipFinish,WaveformPalette)>,
     font_percent: u16,
@@ -139,7 +143,7 @@ pub(crate) struct Settings {
     applied_theme:String,
     draft_theme:String,
     // A settings session edits copies. Only Apply commits overrides, never the
-    // monthly artwork files. Theme Studio also embeds these fields in new copies.
+    // monthly artwork files.
     theme_appearances:Value,
     draft_appearances:Value,
     edison_3d: bool,
@@ -151,6 +155,7 @@ pub(crate) struct Settings {
     bare_fader_themes:std::collections::BTreeSet<String>,
     draft_bare_meter_themes:std::collections::BTreeSet<String>,
     draft_bare_fader_themes:std::collections::BTreeSet<String>,
+    edge_hover_off:bool,
     panel_animations_disabled:bool,
     draft_passthrough: bool,
     applied: Rig,
@@ -184,7 +189,13 @@ fn contains(r: Rect, p: [f64; 2]) -> bool {
         && p[1] >= r[1]
         && p[1] < r[1] + r[3]
 }
-pub(crate) fn preferences_path() -> Option<PathBuf> {
+// Resolve the onboarding decision before ANY reader (including audio startup,
+// plug-in discovery and lazy process-wide settings). User content always has
+// a stable library root, independent of the active preference profile.
+#[path="PreferenceSession.rs"]
+pub(crate) mod session;
+pub(crate) fn preferences_path()->Option<PathBuf>{session::current()}
+pub(crate) fn library_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("WORMWOOD_SETTINGS_PATH") {
         return Some(PathBuf::from(path));
     }
@@ -203,14 +214,45 @@ pub(crate) fn preferences_path() -> Option<PathBuf> {
     #[cfg(not(test))]
     crate::native_services::settings_path()
 }
-fn save(path: &Path, rig: &Rig, passthrough: bool, placement: [bool; 2], theme:&str, waveform_clips:bool, finish:ClipFinish, waveform_palette:WaveformPalette, font_percent:u16, matrix_color_themes:&std::collections::BTreeSet<String>, bare_meter_themes:&std::collections::BTreeSet<String>, bare_fader_themes:&std::collections::BTreeSet<String>, sounds:&[SoundChoice;9], appearances:Option<&Value>) -> Result<(), String> {
+// The workstation can stay resident between visits. The current renderer
+// selection is a preview, never the source of truth for the other display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backdrop { Computer, Vr, Ar }
+
+impl Backdrop {
+    fn choice(self, saved: &Value) -> &str {
+        let desktop = saved["background"].as_str().unwrap_or(
+            if saved["passthrough"] == false { "plain" } else { "passthrough" });
+        // Older builds could write the goggles-only shader into the sole slot.
+        match self {
+            Self::Ar => "passthrough",
+            Self::Vr => saved["vr_background"].as_str().unwrap_or(
+                if desktop == "passthrough-vr" { desktop } else { "passthrough" }),
+            Self::Computer if desktop == "passthrough-vr" => "plain",
+            Self::Computer => desktop,
+        }
+    }
+
+    fn persist(self, previous: &Value, value: &mut Value) {
+        let selection = value["background"].clone();
+        if self != Self::Computer {
+            let desktop = Self::Computer.choice(previous);
+            value["background"] = json!(desktop);
+            value["passthrough"] = json!(desktop == "passthrough");
+        }
+        value["vr_background"] = if self == Self::Vr { selection }
+            else { json!(Self::Vr.choice(previous)) };
+    }
+}
+
+fn save(target: Backdrop, path: &Path, rig: &Rig, passthrough: bool, placement: [bool; 2], theme:&str, waveform_clips:bool, finish:ClipFinish, waveform_palette:WaveformPalette, font_percent:u16, matrix_color_themes:&std::collections::BTreeSet<String>, bare_meter_themes:&std::collections::BTreeSet<String>, bare_fader_themes:&std::collections::BTreeSet<String>, sounds:&[SoundChoice;9], appearances:Option<&Value>) -> Result<(), String> {
     let parent = path.parent().ok_or("settings path has no parent")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let mut value=json!({"font_percent":font_percent,"version":2,"lightbox":rig.value(),"passthrough":passthrough,"panel_placement":placement,"theme":theme,"spectral_clips":!waveform_clips,"clip_finish":finish.name(),"clip_finish_revision":1,"waveform_palette":waveform_palette.name(),"waveform_color_revision":2,"waveform_style_revision":1,"matrix_color_themes":matrix_color_themes,"bare_meter_themes":bare_meter_themes,"bare_fader_themes":bare_fader_themes,"background":super::background::selected()});
     value["daw_sounds"]=serde_json::to_value(sounds).map_err(|e|e.to_string())?;
-    if let Some(old)=std::fs::read(path).ok().and_then(|bytes|serde_json::from_slice::<Value>(&bytes).ok()) {
-        for key in ["onboarding_sfx_configured", "onboarding_version", "onboarding_preferences", "onboarding_skip_new_worlds", "panel_animations","theme_appearances"] { if let Some(v)=old.get(key) {value[key]=v.clone();} }
-    }
+    let old=std::fs::read(path).ok().and_then(|bytes|serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or(Value::Null);
+    target.persist(&old,&mut value);
+    for key in ["onboarding_sfx_configured", "onboarding_version", "onboarding_preferences", "onboarding_skip_new_worlds", "panel_animations","edge_hover","theme_appearances"] { if let Some(v)=old.get(key) {value[key]=v.clone();} }
     if let Some(map)=appearances {value["theme_appearances"]=map.clone();}
     let color=super::cardinal_theme::load_choice(&super::cardinal_theme::root(),theme).ok().map(|t|theme_clip_color(&t.document["clip_color"])).unwrap_or(LIQUID_INK_BASE_COLOR);
     value["liquid_ink_color"]=json!(format!("#{color:06X}"));
@@ -226,15 +268,16 @@ impl Settings {
         if self.loaded {
             return;
         }
-        self.loaded = true;let _=super::track_handles::square();let _=super::piano_appearance::config();
+        self.loaded = true;let _=super::track_handles::small();let _=super::piano_appearance::config();
         self.font_percent=130;self.draft_font_percent=130;set_font_percent(130);
         self.applied_theme=super::cardinal_theme::label(&super::cardinal_theme::root());
         self.draft_theme=self.applied_theme.clone();
         self.path = self.path.take().or_else(preferences_path);
+        self.midi.load(self.path.as_deref());
         if let Some(path) = &self.path {
             match std::fs::read(path) {
                 Ok(bytes) => {
-                    let result = (|| {
+                    let result = (|| -> Result<_, String> {
                         if bytes.len() > 1024*1024 {
                             return Err("settings file exceeds 1 MiB".to_string());
                         }
@@ -257,6 +300,7 @@ impl Settings {
                         self.bare_meter_themes=serde_json::from_value(value["bare_meter_themes"].clone()).unwrap_or_default();
                         self.bare_fader_themes=serde_json::from_value(value["bare_fader_themes"].clone()).unwrap_or_default();
                         self.panel_animations_disabled=value["panel_animations"]==false;
+                        self.edge_hover_off=value["edge_hover"]==false;
                         self.finish=ClipFinish::parse(value["clip_finish"].as_str().unwrap_or("liquid-ink"));
                         if value["waveform_style_revision"].as_u64().unwrap_or(0)<1&&self.finish==ClipFinish::LiquidInk{self.waveform_palette=WaveformPalette::LiquidInk;self.draft_waveform_palette=self.waveform_palette;}
                         // Older profiles wrote Aluminum as an implicit default. Upgrade that
@@ -272,11 +316,17 @@ impl Settings {
         self.draft_waveform_clips=self.waveform_clips;
                         self.panel_placement = serde_json::from_value(value["panel_placement"].clone()).ok();
                         if let Some(theme)=value["theme"].as_str(){super::cardinal_theme::select_preference(&super::cardinal_theme::root(),theme)?;self.applied_theme=super::cardinal_theme::label(&super::cardinal_theme::root());self.draft_theme=self.applied_theme.clone();if let Some(t)=super::cardinal_theme::selected(&super::cardinal_theme::root())?{if let Some(c)=t.document["clip_color"].as_str().and_then(|s|super::cardinal_theme::color_hex(s).ok()){self.legacy_ink_color=Some(((c[0]*255.).round()as u32)<<16|((c[1]*255.).round()as u32)<<8|(c[2]*255.).round()as u32);}}}
-                        Rig::parse(&value["lightbox"]).map(|rig|(rig,value["passthrough"]==true))
+                        // Onboarding can save a background before lighting has been configured.
+                        let rig = if value["lightbox"].is_null() {
+                            Rig::default()
+                        } else {
+                            Rig::parse(&value["lightbox"])?
+                        };
+                        Ok((rig, value["passthrough"] != false))
                     })();
                     match result {
                         Ok((rig,passthrough)) => {
-                            self.applied_background=value_background_from_path(self.path.as_deref(),passthrough);self.draft_background=self.applied_background.clone();
+                            self.applied_background=self.saved_backdrop(passthrough);self.draft_background=self.applied_background.clone();
                             if let Err(e)=super::background::select(&self.applied_background){self.notice=Some(e);self.applied_background="plain".into();self.draft_background="plain".into();let _=super::background::select("plain");}
                             self.applied_background=super::background::selected();self.applied_passthrough=self.applied_background=="passthrough";self.draft_passthrough=self.applied_passthrough;self.draft_background=self.applied_background.clone();
                             self.applied = rig.clone();
@@ -309,6 +359,7 @@ impl Settings {
         if modeled { "3d" } else { "2d" }
     }
     fn complete_legacy_theme_snapshot(&self)->Result<(),String>{
+        if self.backdrop()!=Backdrop::Computer {return Ok(());}
         let Some(directory)=self.path.as_ref().and_then(|p|p.parent()).map(|p|p.join("Themes"))else{return Ok(());};
         let path=Path::new(&self.applied_theme);
         if self.applied_background.is_empty()||path.parent()!=Some(directory.as_path())||!path.is_file(){return Ok(());}
@@ -341,7 +392,7 @@ impl Settings {
         let palette=WaveformPalette::parse(selected.document["waveform_palette"].as_str().unwrap_or("liquid-ink"));
         if persist {
             let path=self.path.as_ref().ok_or("Settings location is unavailable")?;
-            save(path,&self.applied,self.applied_passthrough,self.panel_placement.unwrap_or([false;2]),theme,self.waveform_clips,finish,palette,self.font_percent,&self.matrix_color_themes,&self.bare_meter_themes,&self.bare_fader_themes,&self.sounds,None)?;
+            save(self.backdrop(),path,&self.applied,self.applied_passthrough,self.panel_placement.unwrap_or([false;2]),theme,self.waveform_clips,finish,palette,self.font_percent,&self.matrix_color_themes,&self.bare_meter_themes,&self.bare_fader_themes,&self.sounds,None)?;
         }
         super::cardinal_theme::select(&root,theme)?;
         self.edison_3d = if persist { self.saved_edison_3d(theme,&selected.document) }
@@ -351,22 +402,34 @@ impl Settings {
         self.finish=finish;self.draft_finish=finish;self.waveform_palette=palette;self.draft_waveform_palette=palette;self.legacy_ink_color=Some(theme_clip_color(&selected.document["clip_color"]));self.live_ink_color=None;self.live_appearance=None;Ok(())
     }
     fn appearance_fields(&self) -> Value {
-        json!({
+        let mut fields = json!({
             "clip_finish":self.draft_finish.name(),
             "edison_style":if self.draft_edison_3d { "3d" } else { "2d" },
             "waveform_palette":self.draft_waveform_palette.name(),
-            "workspace_background":self.draft_background,
-            "background_parameters":super::background::parameters(),
+
             "font_percent":self.draft_font_percent,
-            "square_handles":super::track_handles::square()
-        })
+            "small_handles":super::track_handles::small()
+        });
+        let key=super::cardinal_theme::canonical_name(&self.draft_theme);
+        let saved=&self.draft_appearances[key];
+        for (target,id,params) in [(Backdrop::Computer,"workspace_background","background_parameters"),
+                                  (Backdrop::Vr,"vr_background","vr_background_parameters")] {
+            if self.backdrop()==target {
+                fields[id]=json!(self.draft_background);
+                fields[params]=json!(super::background::parameters());
+            } else if saved[id].is_string() {
+                fields[id]=saved[id].clone();
+                fields[params]=saved[params].clone();
+            }
+        }
+        fields
     }
     fn remember_appearance(&mut self) {
         let key=super::cardinal_theme::canonical_name(&self.draft_theme);
         self.draft_appearances[key]=self.appearance_fields();
     }
     fn theme_section(&self)->bool {
-        !(self.accessibility_page || self.piano_page || self.page_mapping || self.audio.open
+        !(self.midi_page || self.performance.is_some() || self.accessibility_page || self.piano_page || self.page_mapping || self.audio.open
             || self.sounds_page || self.trash_page || self.routing_page || self.controls || self.layout_page)
     }
     fn preview_theme(&mut self,name:&str,reset:bool)->Result<(),String>{
@@ -377,22 +440,26 @@ impl Settings {
         self.remember_appearance();
         if !reset {
             if let Some(fields)=self.draft_appearances[key].as_object() {
-                for field in ["clip_finish","waveform_palette","workspace_background","background_parameters","font_percent","square_handles","edison_style"] {
+                for field in ["clip_finish","waveform_palette","workspace_background","background_parameters","vr_background","vr_background_parameters","font_percent","small_handles","edison_style"] {
                     if let Some(v)=fields.get(field){theme.document[field]=v.clone();}
                 }
             }
         }
         // A removed user shader or disconnected VR headset must not lock
         // the entire theme out of the picker.
-        let background=theme.document["workspace_background"].as_str().unwrap_or("plain");
+        let (background,params)=match self.backdrop() {
+            Backdrop::Computer => (theme.document["workspace_background"].as_str().unwrap_or("passthrough"),"background_parameters"),
+            Backdrop::Vr => (theme.document["vr_background"].as_str().unwrap_or("passthrough"),"vr_background_parameters"),
+            Backdrop::Ar => ("passthrough","background_parameters"),
+        };
         let piano=&theme.document["piano_appearance"];
-        let piano_background=piano["background"].as_str().unwrap_or("plain");
+        let piano_background=piano["background"].as_str().unwrap_or("passthrough");
         if piano_background!="workspace"{super::background::read_source(piano_background)?;}
         if self.choose_background(background).is_err() {
             self.choose_background("plain")?;
             self.notice=Some("Theme background unavailable. Showing the plain backdrop.".into());
         }
-        else if let Ok(values)=serde_json::from_value::<[f32;3]>(theme.document["background_parameters"].clone()){super::background::set_parameters(values);}
+        else if let Ok(values)=serde_json::from_value::<[f32;3]>(theme.document[params].clone()){super::background::set_parameters(values);}
         super::piano_appearance::preview_background(piano_background)?;
         super::piano_appearance::remember_palette(&self.draft_theme);
         super::piano_appearance::theme_palette(name,serde_json::from_value::<super::piano_appearance::Config>(piano.clone()).unwrap_or_default());
@@ -403,7 +470,7 @@ impl Settings {
         self.draft_edison_3d=theme.document["edison_style"]!="2d";
         self.draft_font_percent=theme.document["font_percent"].as_u64().filter(|n|(100..=180).contains(n)).unwrap_or(130) as u16;
         set_font_percent(self.draft_font_percent);
-        super::track_handles::preview(theme.document["square_handles"]==true);
+        super::track_handles::preview_small(theme.document["small_handles"]==true);
         self.draft_finish=ClipFinish::parse(theme.document["clip_finish"].as_str().unwrap_or("porcelain"));
         self.draft_waveform_palette=WaveformPalette::parse(theme.document["waveform_palette"].as_str().unwrap_or("liquid-ink"));
         self.draft_waveform_clips=theme.document["spectral_clips"]==false;
@@ -421,13 +488,43 @@ impl Settings {
     }
     pub fn restore_preview(&mut self)->Result<(),String>{
         self.live_appearance=None;self.live_ink_color=None;
-        let _=super::background::select(if self.applied_background.is_empty(){"plain"}else{&self.applied_background});
+        let _=super::background::select(if self.applied_background.is_empty(){"passthrough"}else{&self.applied_background});
         if !self.applied_theme.is_empty(){super::cardinal_theme::select(&super::cardinal_theme::root(),&self.applied_theme)?;}Ok(())
     }
+    fn backdrop(&self) -> Backdrop {
+        if self.ar_backdrop { Backdrop::Ar }
+        else if super::background::vr_available() { Backdrop::Vr }
+        else { Backdrop::Computer }
+    }
+
+    fn saved_backdrop(&self, passthrough: bool) -> String {
+        let saved = self.path.as_deref().and_then(|p|std::fs::read(p).ok())
+            .and_then(|bytes|serde_json::from_slice::<Value>(&bytes).ok())
+            .unwrap_or_else(||json!({"passthrough":passthrough}));
+        self.backdrop().choice(&saved).to_owned()
+    }
+
+    // Called on every entry, including Resume when load() is already complete.
+    pub(crate) fn enter_backdrop(&mut self, standalone: bool) {
+        let id = self.saved_backdrop(true);
+        let id = if standalone && id == "passthrough" { "plain" } else { &id };
+        if self.applied_background==id && super::background::selected()==id {
+            // Same shader in both views can still have different parameters.
+            super::background::load_parameters(id);
+            return;
+        }
+        if let Err(error) = self.choose_background(id) {
+            self.notice = Some(error);
+            let _ = self.choose_background(if self.backdrop()==Backdrop::Vr { "passthrough" } else { "plain" });
+        }
+        self.applied_background = self.draft_background.clone();
+        self.applied_passthrough = self.draft_passthrough;
+    }
+
     pub fn enable_camera_passthrough(&mut self){if super::background::selected()!="passthrough"{let _=super::background::select("passthrough");}self.applied_background="passthrough".into();self.draft_background="passthrough".into();self.applied_passthrough=true;self.draft_passthrough=true;}
     pub fn use_plain_backdrop(&mut self){if super::background::selected()=="passthrough"{let _=super::background::select("plain");self.applied_background="plain".into();self.draft_background="plain".into();}self.applied_passthrough=false;self.draft_passthrough=false;}
     pub(crate) fn choose_background(&mut self,id:&str)->Result<(),String>{super::background::select(id)?;self.draft_background=super::background::selected();self.draft_passthrough=self.draft_background=="passthrough";Ok(())}
-    pub(crate) fn save_background(&mut self,id:&str)->Result<(),String>{self.choose_background(id)?;let path=self.path.as_ref().ok_or("Settings unavailable")?;save(path,&self.applied,self.draft_passthrough,self.panel_placement.unwrap_or([false;2]),&self.applied_theme,self.waveform_clips,self.finish,self.waveform_palette,self.font_percent,&self.matrix_color_themes,&self.bare_meter_themes,&self.bare_fader_themes,&self.sounds,None)?;self.applied_background=id.into();self.applied_passthrough=self.draft_passthrough;Ok(())}
+    pub(crate) fn save_background(&mut self,id:&str)->Result<(),String>{self.choose_background(id)?;let path=self.path.as_ref().ok_or("Settings unavailable")?;save(self.backdrop(),path,&self.applied,self.draft_passthrough,self.panel_placement.unwrap_or([false;2]),&self.applied_theme,self.waveform_clips,self.finish,self.waveform_palette,self.font_percent,&self.matrix_color_themes,&self.bare_meter_themes,&self.bare_fader_themes,&self.sounds,None)?;self.applied_background=id.into();self.applied_passthrough=self.draft_passthrough;Ok(())}
     // Timeline spectral display is temporarily disabled, including saved preferences.
     pub fn spectral_clips(&self)->bool{false}
     pub fn matrix_colors(&self)->bool {self.matrix_color_themes.contains(super::cardinal_theme::canonical_name(&self.applied_theme))}
@@ -446,8 +543,22 @@ impl Settings {
     pub(crate) fn onboarding_panel_defaults(&mut self) {
         self.panel_placement = Some([false; 2]);
         self.panel_animations_disabled = false;
+        self.edge_hover_off = false;
+    }
+    #[cfg(test)]
+    pub(crate) fn enable_edge_hover_fixture(&mut self) { self.edge_hover_off = false; }
+    pub fn edge_hover(&self)->bool { !self.edge_hover_off }
+    pub fn set_edge_hover(&mut self,enabled:bool)->Result<(),String> {
+        self.save_panel_flag("edge_hover",enabled)?;
+        self.edge_hover_off=!enabled;
+        Ok(())
     }
     pub fn set_panel_animations(&mut self, enabled:bool)->Result<(),String> {
+        self.save_panel_flag("panel_animations",enabled)?;
+        self.panel_animations_disabled=!enabled;
+        Ok(())
+    }
+    fn save_panel_flag(&self,key:&str,enabled:bool)->Result<(),String> {
         let path=self.path.as_ref().ok_or("Settings location is unavailable")?;
         let mut value=match std::fs::read(path) {
             Ok(bytes)=>serde_json::from_slice::<Value>(&bytes).map_err(|e|e.to_string())?,
@@ -464,12 +575,11 @@ impl Settings {
             Err(e)=>return Err(e.to_string()),
         };
         if !value.is_object(){return Err("Invalid settings file".into());}
-        value["panel_animations"]=json!(enabled);
+        value[key]=json!(enabled);
         std::fs::create_dir_all(path.parent().ok_or("Settings directory unavailable")?).map_err(|e|e.to_string())?;
         let temporary=path.with_extension(format!("motion.{}.tmp",crate::platform_runtime::process_id()));
         std::fs::write(&temporary,serde_json::to_vec_pretty(&value).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         std::fs::rename(temporary,path).map_err(|e|e.to_string())?;
-        self.panel_animations_disabled=!enabled;
         Ok(())
     }
     pub fn waveform_palette(&self)->&'static str{self.live_appearance.map(|v|v.1).unwrap_or(if self.open{self.draft_waveform_palette}else{self.waveform_palette}).name()}
@@ -529,7 +639,8 @@ impl Settings {
     }
     fn cancel_sound_import(&mut self){if let Some((_,_,cancel))=self.sound_import.take(){cancel.store(true,std::sync::atomic::Ordering::Release);}}
     pub fn cancel(&mut self) {
-        self.studio.close();
+        self.midi_page=false;self.midi.learn=None;
+        self.performance=None;
         self.binding_capture=None;
         self.cancel_sound_import();self.sound_picker.close();self.sound_picking=None;self.sound_preview=None;super::piano_appearance::restore();super::track_handles::restore();super::panel_pages::restore();
         publish_feedback(&self.sounds);self.draft_sounds=self.sounds.clone();
@@ -552,7 +663,9 @@ impl Settings {
 
     }
     pub fn show_audio(&mut self){self.show();self.audio.show();}
-    fn show(&mut self) {
+    pub(crate) fn show(&mut self) {
+        self.midi_page=false;self.midi.learn=None;
+        self.performance=None;
         // On first launch there may be no preferences file. Applying an
         // unrelated change must never try to save an empty shader identifier.
         if self.applied_background.is_empty(){
@@ -613,7 +726,7 @@ impl Settings {
             .path
             .as_ref()
             .ok_or_else(|| "Settings location is unavailable".to_string())
-            .and_then(|p| {if !super::cardinal_theme::is_default_selection(&self.draft_theme)&&super::user_style::selected()?.is_some(){return Err("Select July when a custom model style is active".into());}super::cardinal_theme::validate_selection(&super::cardinal_theme::root(),&self.draft_theme)?;save(p, &self.applied,self.draft_passthrough,self.draft_placement,&self.draft_theme,self.draft_waveform_clips,self.draft_finish,self.draft_waveform_palette,self.draft_font_percent,&self.draft_matrix_color_themes,&self.draft_bare_meter_themes,&self.draft_bare_fader_themes,&self.draft_sounds,Some(&self.draft_appearances))});
+            .and_then(|p| {if !super::cardinal_theme::is_default_selection(&self.draft_theme)&&super::user_style::selected()?.is_some(){return Err("Select July when a custom model style is active".into());}super::cardinal_theme::validate_selection(&super::cardinal_theme::root(),&self.draft_theme)?;save(self.backdrop(),p, &self.applied,self.draft_passthrough,self.draft_placement,&self.draft_theme,self.draft_waveform_clips,self.draft_finish,self.draft_waveform_palette,self.draft_font_percent,&self.draft_matrix_color_themes,&self.draft_bare_meter_themes,&self.draft_bare_fader_themes,&self.draft_sounds,Some(&self.draft_appearances))});
         match result {
             Ok(()) => {
                 if let Err(e)=super::cardinal_theme::select(&super::cardinal_theme::root(),&self.draft_theme){self.notice=Some(e);return true;}
@@ -657,7 +770,9 @@ impl Settings {
         if self.theme_section() {
             buttons.push((r(254.,76.,120.,30.),"Presets".into(),Action::ThemeLibrary));
             buttons.push((r(382.,76.,148.,30.),"Appearance".into(),Action::Page(false)));
-            buttons.push((r(538.,76.,154.,30.),"Theme Studio".into(),Action::ThemeStudio));
+            if crate::platform_profile::CURRENT.native_desktop() {
+                buttons.push((r(538.,76.,208.,30.),"Create via onboarding".into(),Action::CreateTheme));
+            }
             buttons.push((r(856.,76.,105.,30.),"Edison 2D".into(),Action::Edison3d(false)));
             buttons.push((r(969.,76.,105.,30.),"Edison 3D".into(),Action::Edison3d(true)));
             let colored=self.draft_matrix_color_themes.contains(super::cardinal_theme::canonical_name(&self.draft_theme));
@@ -669,6 +784,19 @@ impl Settings {
         }
         buttons.push((r(24.,502. ,190.,44.),"Audio device".into(),Action::Audio));
         buttons.push((r(24.,558. ,190.,36.),"Piano appearance".into(),Action::PianoAppearance));
+        let midi_available=super::external_midi::AVAILABLE;
+        buttons.push((r(24.,600.,if midi_available{118.}else{190.},32.),"Performance".into(),Action::Performance));
+        if midi_available{buttons.push((r(148.,600.,66.,32.),"MIDI".into(),Action::MidiPage));}
+        if self.midi_page{
+            for i in 0..3{
+                let y=264.+i as f64*72.;
+                buttons.push((r(744.,y,176.,42.),if self.midi.learn==Some(i){"Cancel learn"}else{"Learn"}.into(),Action::MidiLearn(i)));
+                buttons.push((r(936.,y,120.,42.),"Clear".into(),Action::MidiClear(i)));
+            }
+            buttons.push((r(272.,506.,224.,44.),"All notes off".into(),Action::MidiPanic));
+            return Layout{rect:r(0.,0.,1100.,700.),buttons,scale};
+        }
+        if self.performance.is_some() {return Layout {rect:r(0.,0.,1100.,700.),buttons,scale};}
         if self.controls {
             for (i,c) in super::controls::COMMANDS.iter().enumerate().skip(self.binding_page*8).take(8) {
                 let y=116.+(i%8) as f64*45.;
@@ -760,8 +888,8 @@ impl Settings {
                     }
                 }
             } else {
-                buttons.push((r(254.,488.,390.,34.),"Thin track handles".into(),Action::SquareHandles(false)));
-                buttons.push((r(658.,488.,412.,34.),"Fixed square track handles".into(),Action::SquareHandles(true)));
+                buttons.push((r(254.,488.,208.,34.),"Small handles".into(),Action::SmallHandles(true)));
+                buttons.push((r(470.,488.,228.,34.),"Large handles".into(),Action::SmallHandles(false)));
                 for (i,n) in [100u16,115,130,150,180].into_iter().enumerate(){buttons.push((r(254.+i as f64*164.,532.,158.,40.),format!("Text {n}%"),Action::FontSize(n)));}
                 for (i,p) in [WaveformPalette::Pcm24Rgb,WaveformPalette::Rainbow,WaveformPalette::Cardinal,WaveformPalette::LiquidInk].into_iter().enumerate() {
                     buttons.push((r(254.+i as f64*132.,142.,124.,78.),p.label().into(),Action::Palette(p)));
@@ -783,52 +911,6 @@ impl Settings {
     fn routing_rect(&self,l:&Layout)->Rect {
         [l.rect[0]+240.*l.scale,l.rect[1]+12.*l.scale,700.*l.scale,520.*l.scale]
     }
-    // Returns whether this frame owns input, including opening/closing clicks.
-    fn gear_rect(view: Viewport) -> Rect {
-        if crate::platform_profile::CURRENT.touch() {
-            [view.width - 96., 56., 44., 44.]
-        } else {
-            [view.width - 34., 4., 30., 30.]
-        }
-    }
-
-    pub(crate) fn gear_hit(view: Viewport, pointer: [f64; 2]) -> bool {
-        let [x, y, w, h] = Self::gear_rect(view);
-        pointer[0] >= x && pointer[0] < x + w && pointer[1] >= y && pointer[1] < y + h
-    }
-
-    pub(crate) fn gear_surface(view: Viewport) -> Value {
-        let [x, y, w, h] = Self::gear_rect(view);
-        let cx = x + w * 0.5;
-        let cy = y + h * 0.5;
-        // Draw the gear with the shared unlit overlay primitives on Mac and iOS.
-        const GEAR: [u16; 16] = [
-            0x0180, 0x1188, 0x37ec, 0x7ffe, 0x1ff8, 0x3e7c, 0x3c3c, 0xf81f,
-            0xf81f, 0x3c3c, 0x3e7c, 0x1ff8, 0x7ffe, 0x37ec, 0x1188, 0x0180,
-        ];
-        let mut faces = vec![json!({
-            "rect":[cx-11.,cy-11.,22.,22.],"color":[28,23,32],"radius":11.,"alpha":0.8
-        })];
-        for (row, mask) in GEAR.into_iter().enumerate() {
-            let mut column = 0;
-            while column < 16 {
-                if mask & (1 << column) == 0 {
-                    column += 1;
-                    continue;
-                }
-                let start = column;
-                while column < 16 && mask & (1 << column) != 0 {
-                    column += 1;
-                }
-                faces.push(json!({
-                    "rect":[cx-8.+start as f64,cy-8.+row as f64,(column-start) as f64,1.],
-                    "color":[247,241,231],"radius":0.,"alpha":1.
-                }));
-            }
-        }
-        json!({"clip":[0.,0.,view.width,view.height],"labels":[],"browser_faces":faces})
-    }
-
     pub(crate) fn capture_shortcut(&mut self,editor:&Value)->bool {
         let Some(i)=self.binding_capture else{return false;};
         if !self.open||!self.controls||editor["focused"]==false {self.binding_capture=None;return false;}
@@ -852,43 +934,7 @@ impl Settings {
         blocked: bool,
         focused: bool,
     ) -> bool {
-        if self.studio.open {
-            if !focused {return true;}
-            self.studio.update(input,view);
-            if self.studio.save_requested {
-                self.studio.save_requested=false;
-                let result=(||->Result<(),String>{let mut theme=super::cardinal_theme::load_choice(&super::cardinal_theme::root(),&self.draft_theme)?;
-                    self.studio.write_theme(&mut theme.document);
-                    if let Value::Object(fields)=self.appearance_fields(){
-                        for (key,value) in fields {theme.document[key]=value;}
-                    }
-                    let mut piano=super::piano_appearance::config();
-                    piano.rgb_themes.clear();
-                    theme.document["piano_appearance"]=json!(piano);
-                    if theme.document["artwork_source"].is_null(){theme.document["artwork_source"]=json!(theme.name);}
-                    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_millis();
-                    theme.document["name"]=json!(format!("My Design {stamp}"));
-                    let path=self.path.as_ref().and_then(|p|p.parent().map(|p|p.join("Themes").join(format!("My-Design-{stamp}.json")))).ok_or("Settings path unavailable")?;
-                    std::fs::create_dir_all(path.parent().ok_or("Missing theme directory")?).map_err(|e|e.to_string())?;
-                    if serde_json::to_vec_pretty(&theme.document).map_err(|e|e.to_string())?.len()>1024*1024{return Err("This theme exceeds 1 MiB; simplify or remove some sticker geometry before saving.".into());}
-                    theme.save_copy(&path)?;
-                    let copy=path.to_str().ok_or("Invalid theme path")?;
-                    let source=super::cardinal_theme::canonical_name(&self.draft_theme);
-                    for (draft,saved) in [
-                        (&mut self.draft_matrix_color_themes,&self.matrix_color_themes),
-                        (&mut self.draft_bare_meter_themes,&self.bare_meter_themes),
-                        (&mut self.draft_bare_fader_themes,&self.bare_fader_themes)
-                    ] {
-                        if draft.remove(source){draft.insert(copy.to_owned());}
-                        if saved.contains(source){draft.insert(source.to_owned());}
-                    }
-                    self.draft_theme=copy.into();
-                    self.live_ink_color=Some(theme_clip_color(&theme.document["clip_color"]));
-                    Ok(())})();
-                match result{Ok(())=>{self.studio.close();return self.apply_changes();},Err(e)=>self.studio.notice=Some(e)}
-            }
-            return true;
-        }
+        if let Some(live)=self.performance.as_mut(){live.refresh();}
         let pressed = input.left && !self.previous_down;
         let released = !input.left && self.previous_down;
         self.previous_down = input.left;
@@ -958,8 +1004,24 @@ impl Settings {
             if matches!(action,Some(Action::Audio|Action::Sounds|Action::Trash|Action::Themes|Action::Layout|Action::Page(_)|Action::Routing|Action::Backgrounds)){self.piano_page=false;}
             if matches!(action,Some(Action::Audio|Action::Sounds|Action::Trash|Action::Themes|Action::Layout|Action::Page(_)|Action::Routing|Action::Backgrounds|Action::PianoAppearance)){self.page_mapping=false;}
             if matches!(action,Some(Action::Audio|Action::Sounds|Action::Trash|Action::Themes|Action::Layout|Action::Page(_)|Action::Routing|Action::PianoAppearance)){self.accessibility_page=false;}
-            if action.is_some() {self.binding_capture=None;}
+            if action.is_some() {
+                self.binding_capture=None;
+                if !matches!(action,Some(Action::MidiPage|Action::MidiLearn(_)|Action::MidiClear(_)|Action::MidiPanic)){self.midi_page=false;self.midi.learn=None;}
+                if action!=Some(Action::Performance){self.performance=None;}
+            }
             match action {
+                Some(Action::MidiLearn(i))=>self.midi.learn=(self.midi.learn!=Some(i)).then_some(i),
+                Some(Action::MidiClear(i))=>self.midi.clear(i),
+                Some(Action::MidiPanic)=>self.midi.panic(),
+                Some(Action::MidiPage|Action::Performance)=>{
+                    self.audio.open=false; self.routing.cancel(); self.routing_page=false;
+                    self.controls=false; self.accessibility_page=false; self.piano_page=false;
+                    self.trash_page=false; self.sounds_page=false; self.themes_page=false;
+                    self.layout_page=false; self.page_mapping=false; self.background_page=false;
+                    self.notice=None;
+                    self.midi_page=action==Some(Action::MidiPage);
+                    if !self.midi_page{self.performance.get_or_insert_with(crate::host::performance_telemetry::LiveUsage::start);}
+                }
                 Some(Action::Bind(i))=>{self.binding_capture=Some(i);self.notice=Some(format!("Press a shortcut for {} (Escape cancels)",super::controls::COMMANDS[i].label));},
                 Some(Action::DefaultBinding(i))=>{self.notice=Some(match super::controls::restore(i){Ok(())=>"Default shortcut restored and saved.".into(),Err(e)=>e});},
                 Some(Action::ClearBinding(i))=>{self.notice=Some(match super::controls::set(i,None){Ok(())=>"Shortcut cleared and saved.".into(),Err(e)=>e});},
@@ -972,7 +1034,6 @@ impl Settings {
                 Some(Action::Keyboard)=>{let c=super::localization::config();if let Err(e)=super::localization::set_keyboard(!c.keyboard_navigation){self.notice=Some(e);}},
                 Some(Action::Reader)=>{let c=super::localization::config();if let Err(e)=super::localization::set(None,Some(!c.screen_reader),None,None){self.notice=Some(e);}},
                 Some(Action::Speech)=>{let c=super::localization::config();if let Err(e)=super::localization::set(None,None,Some(!c.spoken_guidance),None){self.notice=Some(e);}},
-                Some(Action::ThemeStudio)=>{match super::cardinal_theme::load_choice(&super::cardinal_theme::root(),&self.draft_theme){Ok(t)=>self.studio.begin(&t.document),Err(e)=>self.notice=Some(e)}},
                 Some(Action::CursorAppearance)=>{self.cursor_request=self.cursor_request.wrapping_add(1);},
                 Some(Action::PageMap)=>self.page_mapping=true,
                 Some(Action::PageLocation(page))=>super::panel_pages::cycle(page),
@@ -1011,7 +1072,7 @@ impl Settings {
                 Some(Action::CopyBackground)=>{match super::background::duplicate(&self.draft_background){Ok(id)=>{if let Err(e)=self.choose_background(&id){self.notice=Some(e);}},Err(e)=>self.notice=Some(e)}},
                 Some(Action::Themes)=>{self.background_page=false;self.themes_page=true;self.layout_page=false;self.controls=false;self.routing_page=false;self.routing.cancel();},
                 Some(Action::Layout)=>{self.background_page=false;self.themes_page=false;self.layout_page=true;self.controls=false;self.routing_page=false;self.routing.cancel();},
-                Some(Action::SquareHandles(enabled))=>super::track_handles::preview(enabled),
+                Some(Action::SmallHandles(enabled))=>super::track_handles::preview_small(enabled),
                 Some(Action::FontSize(n))=>{self.draft_font_percent=n;set_font_percent(n);},
                 Some(Action::Palette(p))=>self.draft_waveform_palette=p,
                 Some(Action::Finish(v))=>self.draft_finish=v,
@@ -1051,6 +1112,10 @@ impl Settings {
                     else if self.layout_page {self.draft_placement=[false;2];}
                     else {self.draft_font_percent=130;set_font_percent(130);self.draft_waveform_palette=WaveformPalette::Cardinal;self.draft_finish=ClipFinish::default();self.draft_waveform_clips=false;if !self.ar_backdrop{self.draft_passthrough=false;}}
                 },
+                Some(Action::CreateTheme) => {
+                    self.cancel();
+                    self.create_theme=true;
+                },
                 Some(Action::RedoOnboarding) => {
                     self.cancel();
                     self.redo_onboarding=true;
@@ -1066,7 +1131,6 @@ impl Settings {
         if !self.open {
             return Value::Null;
         }
-        if self.studio.open{return self.studio.surface(view);}
         if self.sound_picker.open {return self.sound_picker.surface(view);}
         let l = self.layout(view);
         let s = l.scale;
@@ -1082,9 +1146,9 @@ impl Settings {
         faces.push(face(r(0.,0.,234.,700.),[42,59,68]));
         faces.push(face(r(234.,620.,866.,80.),[42,59,68]));
         labels.push(label(r(24.,30.,200.,40.),"DAW Settings",24.*s,false));
-        let title=if self.accessibility_page{"Language & accessibility"}else if self.piano_page{"Piano appearance"}else if self.background_page{"Themes"}else if self.page_mapping{"Panel pages"}else if self.audio.open{"Audio device"}else if self.sounds_page{"DAW SFX"}else if self.trash_page{"Sample trash"}else if self.themes_page{"Themes"}else if self.routing_page{"Audio routing"}else if self.controls{"Controls"}else if self.layout_page{"Panel layout"}else{"Themes"};
+        let title=if self.midi_page{"External MIDI"}else if self.performance.is_some(){"Performance"}else if self.accessibility_page{"Language & accessibility"}else if self.piano_page{"Piano appearance"}else if self.background_page{"Themes"}else if self.page_mapping{"Panel pages"}else if self.audio.open{"Audio device"}else if self.sounds_page{"DAW SFX"}else if self.trash_page{"Sample trash"}else if self.themes_page{"Themes"}else if self.routing_page{"Audio routing"}else if self.controls{"Controls"}else if self.layout_page{"Panel layout"}else{"Themes"};
         labels.push(label(r(254.,32.,if self.theme_section(){156.}else{800.},36.),title,25.*s,false));
-        let hint=if self.piano_page{"Piano note styles and backgrounds are independent of the arrangement. Preview, then Apply to keep them."}else if self.background_page{"Choose a background. Edit shader opens your editable copy; save it, then Reload shader. Apply keeps your choice."}else if self.audio.open{"Choose your input and output, then select Apply devices & return."}else if self.sounds_page{"Choose a ChucK sound script, set volume or mute, and preview. Apply to keep changes."}else if self.trash_page{"Removed samples stay here until you explicitly empty the trash. No automatic deletion."}else if self.routing_page{"Routing changes take effect immediately. Use content Undo to restore a route."}else if self.controls{"Click a command, then press a shortcut. Changes and resets save immediately."}else{"Preview your choices, then Apply & return to keep them."};
+        let hint=if self.midi_page{"Arm an instrument track to play. Choose Learn, then move a slider or button."}else if self.performance.is_some(){"Live usage updates once a second while this page is open."}else if self.piano_page{"Piano note styles and backgrounds are independent of the arrangement. Preview, then Apply to keep them."}else if self.background_page{"Choose a background. Edit shader opens your editable copy; save it, then Reload shader. Apply keeps your choice."}else if self.audio.open{"Choose your input and output, then select Apply devices & return."}else if self.sounds_page{"Choose a ChucK sound script, set volume or mute, and preview. Apply to keep changes."}else if self.trash_page{"Removed samples stay here until you explicitly empty the trash. No automatic deletion."}else if self.routing_page{"Routing changes take effect immediately. Use content Undo to restore a route."}else if self.controls{"Click a command, then press a shortcut. Changes and resets save immediately."}else{"Preview your choices, then Apply & return to keep them."};
         if self.theme_section() {
             let name=super::cardinal_theme::canonical_name(&self.draft_theme);
             let title=Path::new(name).file_stem().and_then(|n|n.to_str()).unwrap_or(name);
@@ -1092,7 +1156,47 @@ impl Settings {
         } else {
             labels.push(label(r(254.,78.,820.,28.),hint,13.*s,false));
         }
-        if self.page_mapping {labels.push(label(r(254.,566.,816.,24.),"Click a page to move it. Waveform and drum editors stay on horizontal panels.",13.*s,false));}
+        if self.midi_page{
+            faces.push(face(r(254.,122.,820.,108.),[49,72,84]));
+            labels.push(label(r(272.,134.,780.,34.),&self.midi.status.chars().take(74).collect::<String>(),18.*s,false));
+            labels.push(label(r(272.,178.,780.,30.),if self.midi.last.is_empty(){"Listening on all channels"}else{&self.midi.last},15.*s,false));
+            for (i,name) in ["Track volume","Mute","Solo"].iter().enumerate(){
+                let y=264.+i as f64*72.;
+                let binding=if self.midi.learn==Some(i){"Move a control…".into()}else{self.midi.mapping[i].map(|n|format!("CC {n}")).unwrap_or_else(||"Unassigned".into())};
+                labels.push(label(r(272.,y,230.,42.),name,18.*s,false));
+                labels.push(label(r(528.,y,210.,42.),&binding,16.*s,false));
+            }
+            labels.push(label(r(510.,506.,550.,44.),"CC 1 controls modulation. CC 64 holds sustain.",14.*s,false));
+            if let Some(err)=&self.midi.error{labels.push(label(r(272.,564.,780.,26.),err,14.*s,false));}
+        }else if let Some(live)=&self.performance {
+            let rows=[
+                ("GUI","Workstation interface · CPU use relative to one core"),
+                ("DSP","Audio processing · share of the buffer deadline used"),
+                ("Game rendering","Scene rendering · CPU use relative to one core"),
+                ("Overall GPU","Device activity across all apps · busiest GPU"),
+            ];
+            for (i,(name,detail)) in rows.iter().enumerate(){
+                let y=126.+i as f64*108.;
+                faces.push(face(r(254.,y,820.,96.),[49,72,84]));
+                labels.push(label(r(272.,y+7.,510.,30.),name,19.*s,false));
+                labels.push(label(r(272.,y+36.,588.,24.),detail,13.*s,false));
+                let value=live.percentages[i];
+                let text=match value {
+                    Some(v)=>format!("{v:.1}%"),
+                    None if !live.ready=>"Measuring…".into(),
+                    None if i==1=>"No audio callbacks".into(),
+                    None=>"Unavailable".into(),
+                };
+                labels.push(label(r(864.,y+12.,194.,42.),&text,if value.is_some(){23.*s}else{14.*s},true));
+                faces.push(face(r(272.,y+70.,784.,10.),[15,30,39]));
+                if let Some(v)=value.filter(|v|*v>0.) {
+                    let color=if i==1 && v>=100. {[255,144,91]}else{[100,213,194]};
+                    let mut bar=face(r(272.,y+70.,(7.84*v.min(100.)).max(1.),10.),color);
+                    bar["alpha"]=json!(1.);faces.push(bar);
+                }
+            }
+            labels.push(label(r(254.,562.,820.,26.),"DSP above 100% means processing took longer than the available audio buffer.",14.*s,false));
+        } else if self.page_mapping {labels.push(label(r(254.,566.,816.,24.),"Click a page to move it. Waveform and drum editors stay on horizontal panels.",13.*s,false));}
         else if self.audio.open {
             for (rect,text) in self.audio.labels(){labels.push(label(r(rect[0],rect[1],rect[2],rect[3]),&text,14.*s,false));}
         } else if self.sounds_page {
@@ -1129,7 +1233,7 @@ impl Settings {
                 labels.push(label(r(254.,y,510.,28.),text,16.*s,false));
             }
             if self.ar_backdrop {labels.push(label(r(254.,438.,500.,30.),"AR view is controlled by your current session",13.*s,false));}
-            if self.notice.is_none(){labels.push(label(r(254.,578.,810.,30.),"Apply keeps changes for this theme. Save a new copy in Theme Studio.",13.*s,false));}
+            if self.notice.is_none(){labels.push(label(r(254.,578.,810.,30.),"Apply saves these settings for the selected theme.",13.*s,false));}
             faces.push(face(r(790.,112.,284.,364.),[52,71,81]));
             labels.push(label(r(808.,120.,250.,30.),"APPEARANCE PREVIEW",14.*s,false));
             labels.push(label(r(808.,440.,250.,32.),if self.preview_ready(){"Actual soundtrack / clip artwork"}else{"Loading soundtrack waveform..."},12.*s,false));
@@ -1144,6 +1248,9 @@ impl Settings {
         for (r, text, action) in &l.buttons {
             let hovered = pointer.is_some_and(|p| contains(*r, p));
             let selected=match action {
+                Action::MidiPage=>self.midi_page,
+                Action::MidiLearn(i)=>self.midi.learn==Some(*i),
+                Action::Performance=>self.performance.is_some(),
                 Action::Sounds=>self.sounds_page,
                 Action::SoundMute(i)=>self.draft_sounds[*i].muted,
                 Action::Audio=>self.audio.open,
@@ -1154,7 +1261,7 @@ impl Settings {
                 Action::ThemeLibrary=>self.themes_page,
                 Action::Layout=>!self.trash_page&&self.layout_page,
                 Action::Routing=>self.routing_page,
-                Action::SquareHandles(enabled)=>*enabled==super::track_handles::square(),
+                Action::SmallHandles(enabled)=>*enabled==super::track_handles::small(),
                 Action::FontSize(n)=>*n==self.draft_font_percent,
                 Action::Palette(p)=>*p==self.draft_waveform_palette,
                 Action::Finish(v)=>*v==self.draft_finish,
@@ -1249,6 +1356,36 @@ mod tests {
         }
     }
     #[test]
+    fn settings_midi_learn_is_cancelled_on_exit(){
+        if !super::super::external_midi::AVAILABLE{return;}
+        let mut s=Settings::default();s.show();
+        click(&mut s,Action::MidiPage);
+        assert!(s.midi_page);
+        click(&mut s,Action::MidiLearn(0));
+        assert_eq!(s.midi.learn,Some(0));
+        assert!(s.surface(view(),None)["labels"].as_array().unwrap().iter().any(|v|v["text"]=="Move a control…"));
+        click(&mut s,Action::Performance);
+        assert!(!s.midi_page && s.midi.learn.is_none());
+    }
+    #[test]
+    fn settings_performance_is_live_only_on_its_page() {
+        let mut s=Settings::default();s.show();
+        click(&mut s,Action::Performance);
+        let live=s.performance.as_mut().unwrap();
+        live.ready=true;
+        live.percentages=[Some(12.5),Some(107.5),Some(0.),None];
+        let surface=s.surface(view(),None);
+        for text in ["GUI","DSP","Game rendering","Overall GPU","12.5%","107.5%","0.0%","Unavailable"] {
+            assert!(surface["labels"].as_array().unwrap().iter().any(|item|item["text"]==text),"{text}");
+        }
+        assert!(!s.layout(view()).buttons.iter().any(|b|b.2==Action::Reset));
+        click(&mut s,Action::Layout);
+        assert!(s.performance.is_none());
+        click(&mut s,Action::Performance);
+        click(&mut s,Action::Cancel);
+        assert!(s.performance.is_none()&&!s.open);
+    }
+    #[test]
     fn piano_independent_camera_buttons_fit_preview_and_restore() {
         let mut s=Settings::default();s.show();
         let initial=super::super::piano_appearance::config();
@@ -1337,7 +1474,7 @@ mod tests {
     #[test]
     fn legacy_aluminum_migrates_but_new_explicit_choices_survive_reload() {
         let path = std::env::temp_dir().join(format!("wormwood-finish-migration-{}.json", crate::platform_runtime::process_id()));
-        save(&path, &Rig::default(), false, [false; 2], "ruby-3d", false,
+        save(Backdrop::Computer,&path, &Rig::default(), false, [false; 2], "ruby-3d", false,
             ClipFinish::Aluminum, WaveformPalette::Cardinal, 130, &Default::default(), &Default::default(), &Default::default(),&Default::default(),None).unwrap();
         let mut revisioned = Settings { path: Some(path.clone()), ..Default::default() };
         revisioned.load();
@@ -1430,12 +1567,12 @@ mod tests {
         let mut rig = Rig::default();
         rig.lights[1][0] = 35.;
         rig.lights[1][5] = 0.4;
-        save(&path, &rig,false,[true, false],"ruby-3d",false,ClipFinish::Aluminum,WaveformPalette::Pcm24Rgb,130,&Default::default(),&Default::default(),&Default::default(),&Default::default(),None).unwrap();
+        save(Backdrop::Computer,&path, &rig,false,[true, false],"ruby-3d",false,ClipFinish::Aluminum,WaveformPalette::Pcm24Rgb,130,&Default::default(),&Default::default(),&Default::default(),&Default::default(),None).unwrap();
         let v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(Rig::parse(&v["lightbox"]).unwrap(), rig);
         assert_eq!(v["panel_placement"], json!([true, false]));
         assert_eq!(v["spectral_clips"],true);
-        save(&path,&rig,false,[true,false],"ruby-3d",true,ClipFinish::Aluminum,WaveformPalette::Pcm24Rgb,130,&Default::default(),&Default::default(),&Default::default(),&Default::default(),None).unwrap();
+        save(Backdrop::Computer,&path,&rig,false,[true,false],"ruby-3d",true,ClipFinish::Aluminum,WaveformPalette::Pcm24Rgb,130,&Default::default(),&Default::default(),&Default::default(),&Default::default(),None).unwrap();
         let v:Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(v["spectral_clips"],false);
         std::fs::remove_file(path).unwrap();
@@ -1499,20 +1636,6 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
-    fn gear_opens_settings_on_click() {
-        let view = view();
-        let [x, y, w, h] = Settings::gear_rect(view);
-        let pointer = [x + w / 2., y + h / 2.];
-        let mut settings = Settings::default();
-        let mut input = Input { pointer: Some(pointer), left: true, ..Default::default() };
-        assert!(super::super::plugin_surface::valid(&json!({"groups":[Settings::gear_surface(view)]})));
-        assert!(settings.update(&input, view, Settings::gear_hit(view, pointer), false, true));
-        assert!(!settings.open);
-        input.left = false;
-        assert!(settings.update(&input, view, Settings::gear_hit(view, pointer), false, true));
-        assert!(settings.open);
-    }
-    #[test]
     fn edison_styles_follow_preset_apply_cancel_and_onboarding() {
         let root = super::super::cardinal_theme::root();
         let path = std::env::temp_dir().join(format!("mirror-edison-{}.json",crate::platform_runtime::process_id()));
@@ -1549,37 +1672,14 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
-    fn studio_copy_uses_preview_and_keeps_source_appearance() {
-        let folder=std::env::temp_dir().join(format!("mirror-studio-copy-{}",crate::platform_runtime::process_id()));
-        let mut s=Settings{path:Some(folder.join("prefs.json")),theme_supported:true,..Default::default()};
-        s.load();
-        s.show();
-        s.preview_theme("January",false).unwrap();
-        let original=s.draft_finish;
-        click(&mut s,Action::Edison3d(false));
-        click(&mut s,Action::Finish(ClipFinish::BlackAluminum));
-        click(&mut s,Action::FontSize(150));
-        click(&mut s,Action::ThemeStudio);
-        assert!(s.studio.open);
-        s.studio.save_requested=true;
-        s.update(&Input::default(),view(),false,false,true);
-        assert!(!s.open,"{:?} {:?}",s.notice,s.studio.notice);
-        let copy=s.applied_theme.clone();
-        let root=super::super::cardinal_theme::root();
-        let saved=super::super::cardinal_theme::load_choice(&root,&copy).unwrap();
-        let source=super::super::cardinal_theme::load_choice(&root,"January").unwrap();
-        assert!(saved.matches_artwork(&source.document));
-        assert_eq!(saved.document["edison_style"],"2d");
-        assert_eq!(saved.document["clip_finish"],ClipFinish::BlackAluminum.name());
-        assert_eq!(saved.document["font_percent"],150);
-        s.show();
-        s.preview_theme("January",false).unwrap();
-        assert_eq!(s.draft_finish,original);
-        assert_eq!(s.edison_style(),"3d");
-        s.cancel();
-        super::super::cardinal_theme::select(&root,"July").unwrap();
-        std::fs::remove_file(copy).unwrap();
-        std::fs::remove_file(folder.join("prefs.json")).unwrap();
+    fn theme_creation_is_routed_to_onboarding() {
+        let settings = Settings { theme_supported: true, ..Default::default() };
+        let buttons = settings.layout(view()).buttons;
+        assert!(buttons.iter().all(|(_, title, _)| title != "Theme Studio"));
+        if crate::platform_profile::CURRENT.native_desktop() {
+            assert!(buttons.iter().any(|(_, title, action)| title == "Create via onboarding"
+                && matches!(action, Action::CreateTheme)));
+        }
     }
     #[test]
     fn theme_appearance_round_trip_and_cancel() {
@@ -1592,7 +1692,7 @@ mod tests {
         click(&mut s,Action::Palette(WaveformPalette::Rainbow));
         click(&mut s,Action::Finish(ClipFinish::BlackAluminum));
         click(&mut s,Action::FontSize(150));
-        click(&mut s,Action::SquareHandles(true));
+        click(&mut s,Action::SmallHandles(true));
         click(&mut s,Action::ThemeLibrary);
         click(&mut s,Action::ThemeChoice(1));
         click(&mut s,Action::Page(false));
@@ -1608,6 +1708,7 @@ mod tests {
         assert_eq!(restored.draft_finish,ClipFinish::BlackAluminum);
         assert_eq!(restored.draft_waveform_palette,WaveformPalette::Rainbow);
         assert!(super::super::track_handles::square());
+        assert!(super::super::track_handles::small());
         click(&mut restored,Action::FontSize(180));
         restored.cancel();
         restored.show();
@@ -1682,7 +1783,7 @@ mod tests {
 
         let path=std::env::temp_dir().join(format!("wormwood-meter-housing-{}.json",crate::platform_runtime::process_id()));
         let bare=std::collections::BTreeSet::from(["July".to_owned()]);
-        save(&path,&Rig::default(),false,[false;2],"July",false,ClipFinish::default(),
+        save(Backdrop::Computer,&path,&Rig::default(),false,[false;2],"July",false,ClipFinish::default(),
             WaveformPalette::default(),130,&Default::default(),&bare,&Default::default(),&Default::default(),None).unwrap();
         let mut loaded=Settings{path:Some(path.clone()),..Default::default()};loaded.load();
         assert!(!loaded.meter_housing());
@@ -1737,7 +1838,7 @@ mod tests {
     fn onboarding_opt_out_survives_normal_settings_save(){
         let path=std::env::temp_dir().join(format!("mirror-onboarding-opt-out-{}.json",crate::platform_runtime::process_id()));
         std::fs::write(&path,serde_json::to_vec(&json!({"version":2,"onboarding_version":1,"onboarding_skip_new_worlds":true})).unwrap()).unwrap();
-        save(&path,&Rig::default(),false,[false;2],"July",false,ClipFinish::default(),WaveformPalette::default(),130,&Default::default(),&Default::default(),&Default::default(),&Default::default(),None).unwrap();
+        save(Backdrop::Computer,&path,&Rig::default(),false,[false;2],"July",false,ClipFinish::default(),WaveformPalette::default(),130,&Default::default(),&Default::default(),&Default::default(),&Default::default(),None).unwrap();
         let value:Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();assert_eq!(value["onboarding_skip_new_worlds"],true);assert_eq!(value["onboarding_version"],1);std::fs::remove_file(path).unwrap();
     }
     #[test]
@@ -1746,12 +1847,15 @@ mod tests {
         let mut settings=Settings{path:Some(path.clone()),..Default::default()};
         assert!(settings.panel_animations());
         std::fs::write(&path,serde_json::to_vec(&json!({"version":2,"author_preference":{"retain":true}})).unwrap()).unwrap();
+        assert!(settings.edge_hover());
+        settings.set_edge_hover(false).unwrap();
         settings.set_panel_animations(false).unwrap();assert!(!settings.panel_animations());
         let value:Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(value["author_preference"],json!({"retain":true}));
-        save(&path,&Rig::default(),false,[false;2],"July",false,ClipFinish::default(),
+        save(Backdrop::Computer,&path,&Rig::default(),false,[false;2],"July",false,ClipFinish::default(),
             WaveformPalette::default(),130,&Default::default(),&Default::default(),&Default::default(),&Default::default(),None).unwrap();
         let mut loaded=Settings{path:Some(path.clone()),..Default::default()};loaded.load();
+        assert!(!loaded.edge_hover());
         assert!(!loaded.panel_animations());loaded.set_panel_animations(true).unwrap();
         assert!(loaded.panel_animations());
         std::fs::remove_file(&path).unwrap();
@@ -1759,6 +1863,9 @@ mod tests {
         loaded.path=Some(path.join("unavailable"));
         std::fs::write(&path,b"file, not a directory").unwrap();
         assert!(loaded.set_panel_animations(false).is_err());assert!(loaded.panel_animations());
+        assert!(loaded.set_edge_hover(true).is_err());assert!(!loaded.edge_hover());
+        loaded.onboarding_panel_defaults();
+        assert!(loaded.edge_hover());
         std::fs::remove_file(path).unwrap();
     }
     #[test]
@@ -1868,4 +1975,58 @@ fn set_font_percent(n:u16){FONT_PERCENT.store(n.clamp(100,180),std::sync::atomic
 pub(crate) fn font_scale()->f64{FONT_PERCENT.load(std::sync::atomic::Ordering::Relaxed) as f64/100.}
 pub(crate) fn font_size()->f64{16.8*font_scale()}
 
-fn value_background_from_path(path:Option<&Path>,passthrough:bool)->String{path.and_then(|p|std::fs::read(p).ok()).and_then(|v|serde_json::from_slice::<Value>(&v).ok()).and_then(|v|v["background"].as_str().map(str::to_owned)).unwrap_or_else(||if passthrough{"passthrough"}else{"plain"}.into())}
+
+#[test]
+fn independent_backdrops_survive_goggles_computer_and_ar() {
+    let mut saved=json!({"background":"pinwheel"});
+    assert_eq!(Backdrop::Vr.choice(&saved),"passthrough");
+    for (target,selection,computer,vr) in [
+        (Backdrop::Vr,"passthrough-vr","pinwheel","passthrough-vr"),
+        (Backdrop::Computer,"passthrough","passthrough","passthrough-vr"),
+        (Backdrop::Vr,"plain","passthrough","plain"),
+        (Backdrop::Computer,"pinwheel","pinwheel","plain"),
+        (Backdrop::Ar,"passthrough","pinwheel","plain"),
+    ] {
+        let mut next=json!({"background":selection,"passthrough":selection=="passthrough"});
+        target.persist(&saved,&mut next);
+        assert_eq!(Backdrop::Computer.choice(&next),computer);
+        assert_eq!(Backdrop::Vr.choice(&next),vr);
+        assert_eq!(Backdrop::Ar.choice(&next),"passthrough");
+        assert_eq!(next["passthrough"],computer=="passthrough");
+        saved=next;
+    }
+    let legacy=json!({"background":"passthrough-vr"});
+    assert_eq!(Backdrop::Vr.choice(&legacy),"passthrough-vr");
+    assert_eq!(Backdrop::Computer.choice(&legacy),"plain");
+}
+
+#[test]
+fn vr_scene_reopens_while_computer_keeps_its_background() {
+    use super::background;
+    let path=std::env::temp_dir().join(format!("mirror-goggles-{}.json",std::process::id()));
+    let mut settings=Settings{path:Some(path.clone()),..Default::default()};
+    settings.load();
+    settings.save_background("pinwheel").unwrap();
+    background::set_vr_available(true);
+    settings.enter_backdrop(false);
+    assert_eq!(background::selected(),"passthrough");
+    settings.save_background("passthrough-vr").unwrap();
+    background::set_parameters([1.,0.5,1.]);
+    background::save_parameters("passthrough-vr").unwrap();
+    background::set_vr_available(false);
+    settings.enter_backdrop(false);
+    assert_eq!(background::selected(),"pinwheel");
+    settings.save_background("plain").unwrap();
+    for _ in 0..2 {
+        background::set_vr_available(true);
+        settings.enter_backdrop(false);
+        assert!(background::vr_active());
+        assert_eq!(background::parameters(),[1.,0.5,1.]);
+        background::set_vr_available(false);
+        settings=Settings{path:Some(path.clone()),..Default::default()};
+        settings.load();
+        settings.enter_backdrop(false);
+        assert_eq!(background::selected(),"plain");
+    }
+    std::fs::remove_file(path).unwrap();
+}

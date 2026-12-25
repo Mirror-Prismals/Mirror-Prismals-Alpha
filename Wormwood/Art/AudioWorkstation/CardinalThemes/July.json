@@ -5,15 +5,11 @@
   "builtin": true,
   "month": 7,
   "gem_name": "Ruby",
-  "description": "Original red gem artwork with classic minimal track handles; the default theme.",
+  "description": "Original red gem artwork with lane-colored gem handles; the default theme.",
   "presentation": "3d",
   "edison_style": "2d",
-  "element_dimensions": {
-    "surface:track:*": "2d"
-  },
-  "element_shapes": {
-    "surface:track:*": "classic"
-  },
+  "element_dimensions": {},
+  "element_shapes": {},
   "background": "008080D9",
   "piano_roll": "001F1FFF",
   "piano_roll_accent": "003333FF",

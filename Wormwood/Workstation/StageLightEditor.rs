@@ -91,7 +91,7 @@ impl Editor {
   self.stage.presets.clear();
   let root=super::super::cardinal_theme::root();
   let bundled=root.join("Art/AudioWorkstation/LightRigs");
-  let user=super::super::settings::preferences_path().and_then(|p|p.parent().map(|p|p.join("LightRigs")));
+  let user=super::super::settings::library_path().and_then(|p|p.parent().map(|p|p.join("LightRigs")));
   for folder in std::iter::once(bundled).chain(user){if let Ok(files)=std::fs::read_dir(folder){for p in files.flatten().map(|f|f.path()).take(128){
    if p.extension().is_none_or(|e|e!="json"){continue;}let Ok(bytes)=std::fs::read(&p)else{continue};if bytes.len()>65536{continue;}
    let Ok(v)=serde_json::from_slice::<Value>(&bytes)else{continue};let name=p.file_stem().unwrap_or_default().to_string_lossy().to_string();
@@ -100,7 +100,7 @@ impl Editor {
   self.stage.presets.sort_by(|a,b|a.0.cmp(&b.0));self.stage.preset=self.stage.presets.iter().position(|p|p.0==self.design.light_preset).unwrap_or(0);
  }
  fn save_light_preset(&mut self)->Result<(),String>{
-  let folder=super::super::settings::preferences_path().and_then(|p|p.parent().map(|p|p.join("LightRigs"))).ok_or("Settings unavailable")?;
+  let folder=super::super::settings::library_path().and_then(|p|p.parent().map(|p|p.join("LightRigs"))).ok_or("Settings unavailable")?;
   std::fs::create_dir_all(&folder).map_err(|e|e.to_string())?;
   let name=save_rig(&folder,&self.rig_value())?;
   self.design.light_preset=name;self.reload_light_presets();Ok(())

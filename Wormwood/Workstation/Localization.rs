@@ -56,3 +56,9 @@ pub(crate) fn input(raw:&Value)->Value{let mut v=raw.clone();if let Some(tap)=IN
 pub(crate) fn clear_input(){INPUT.lock().unwrap().clear();}
 pub(crate) fn button(id:impl AsRef<str>,label:impl AsRef<str>,rect:[f64;4])->Value{json!({"id":id.as_ref(),"label":label.as_ref(),"rect":rect,"role":"button","enabled":true})}
 pub(crate) fn slider(id:impl AsRef<str>,label:impl AsRef<str>,rect:[f64;4],value:f64,horizontal:bool)->Value{json!({"id":id.as_ref(),"label":label.as_ref(),"rect":rect,"role":"slider","value":value.clamp(0.,1.),"horizontal":horizontal,"enabled":true})}
+
+pub(crate) fn fresh_session(){
+ let mut s=state().lock().unwrap();
+ s.config=Config::default();s.strings=strings(&s.config.language);s.revision+=1;
+ clear_input();
+}

@@ -123,12 +123,9 @@ impl State {
         self.live[slot].event = Some(e.clone());
         let result = (|| {
             activate(host, &e);
-            let visual = host.invoke(
-                "EntitySystem.Create",
-                crate::base_system::layer_four::cardinal_rig::spec(),
-            )?["entity"]
-                .as_u64()
-                .ok_or("bird visual Entity missing")?;
+            let visual = host.create_material_instance(
+                crate::base_system::layer_four::cardinal_rig::template()?,
+            )?;
             self.live[slot].visual = Some(visual);
             let sound = host.invoke(
                 "EntitySystem.Create",

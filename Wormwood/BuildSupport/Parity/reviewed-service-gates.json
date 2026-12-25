@@ -2,6 +2,27 @@
   "meaning": "Reviewed native service boundaries; no application or presentation exclusions. See Platform/PARITY.md Desktop audio capture.",
   "gates": [
     {
+      "path": "Platform/NativeServices.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 1,
+      "justification": "The macOS package verifier reads app bundle resources, account preferences and CommonCrypto via the native adapter. Dependency selection and activation remain in the shared mod manager."
+    },
+    {
+      "path": "Platform/StockPanel.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 1,
+      "justification": "Only the installed panel.dylib ABI loader and its unavailable fallback differ. Shared insert selection, parameter editing, layout and generic controls remain in Workstation."
+    },
+    {
+      "path": "Platform/StockPanel.rs",
+      "kind": "attribute",
+      "expression": "not(target_os=\"macos\")",
+      "count": 1,
+      "justification": "Only the installed panel.dylib ABI loader and its unavailable fallback differ. Shared insert selection, parameter editing, layout and generic controls remain in Workstation."
+    },
+    {
       "path": "Audio/DesktopAudio.rs",
       "kind": "attribute",
       "expression": "target_os=\"macos\"",
@@ -168,6 +189,55 @@
       "expression": "any(unix,windows)",
       "count": 1,
       "justification": "Only private temporary file creation, immutable mappings and release use OS APIs. Shared audio code preserves project format and capture behavior, with bounded in-memory backing on hosts without mappings."
+    },
+    {
+      "path": "Platform/WorldLoading.rs",
+      "kind": "attribute",
+      "expression": "windows",
+      "count": 2,
+      "justification": "Isolate user32.dll and its timer imports in the Windows loading-window adapter. The shared profile already selects this service only on Windows. WASI has no dynamic OS library loader."
+    },
+    {
+      "path": "Platform/WorldLoading.rs",
+      "kind": "attribute",
+      "expression": "not(windows)",
+      "count": 1,
+      "justification": "Isolate user32.dll and its timer imports in the Windows loading-window adapter. The shared profile already selects this service only on Windows. WASI has no dynamic OS library loader."
+    },
+    {
+      "path": "Platform/Vst2Compat/Stock.rs",
+      "kind": "attribute",
+      "expression": "not(target_arch=\"wasm32\")",
+      "count": 1,
+      "justification": "Only release native C++ device pointers where the library can be linked. The browser never constructs these devices and uses its own remote plugin adapter."
+    },
+    {
+      "path": "Platform/CoreMidi.rs",
+      "kind": "expression",
+      "expression": "target_arch=\"aarch64\"",
+      "count": 1,
+      "justification": "CoreMIDI packet traversal follows native packet alignment on Apple Silicon."
+    },
+    {
+      "path": "Workstation/ExternalMidi.rs",
+      "kind": "attribute",
+      "expression": "any(test,target_os=\"macos\")",
+      "count": 1,
+      "justification": "Compile MIDI byte decoder with the CoreMIDI service or for portable decoder tests."
+    },
+    {
+      "path": "Workstation/ExternalMidi.rs",
+      "kind": "attribute",
+      "expression": "target_os=\"macos\"",
+      "count": 4,
+      "justification": "Only native MIDI imports, driver module and device polling depend on CoreMIDI. Mapping and recording remain shared. The same service reports whether a native input backend is available."
+    },
+    {
+      "path": "Workstation/ExternalMidi.rs",
+      "kind": "attribute",
+      "expression": "not(target_os=\"macos\")",
+      "count": 2,
+      "justification": "No native packet source is connected yet on other platforms. Return an empty input batch. The same service reports whether a native input backend is available."
     }
   ]
 }

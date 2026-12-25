@@ -517,6 +517,9 @@ pub(crate) fn set_view_numeric(host: &mut Host, input: &Value, triangles: &[[f32
         Some(serde_json::from_value::<Vec<[f32;4]>>(input["workstation"].clone())
             .map_err(|e| format!("invalid workstation optical frame: {e}"))?)
     };
+    // Raw callers can supply or modify arbitrary vertex and index arrays.
+    // Only a sealed scene may skip this work on the presentation thread.
+    let plants = plants.map(crate::vegetation::packet::ValidatedPacket::check).transpose()?;
     set_view_packet(host, input, triangles, plants, workstation.as_deref(),None)
 }
 
@@ -527,11 +530,11 @@ pub(crate) fn set_workstation_view_numeric(host: &mut Host, input: &Value,
     set_view_packet(host, input, triangles, None, Some(rows),None)
 }
 
-pub(crate) fn set_workstation_scene_numeric(host:&mut Host,input:&Value,triangles:&[[f32;24]],plants:Option<crate::vegetation::packet::Packet>,rows:&[[f32;4]],water:&[crate::water::presentation::Packet])->Result<Value,String> {
+pub(crate) fn set_workstation_scene_numeric(host:&mut Host,input:&Value,triangles:&[[f32;24]],plants:Option<crate::vegetation::packet::ValidatedPacket>,rows:&[[f32;4]],water:&[crate::water::presentation::Packet])->Result<Value,String> {
     set_view_packet(host,input,triangles,plants,Some(rows),Some(water))
 }
 
-pub(crate) fn set_view_water_numeric(host:&mut Host,input:&Value,triangles:&[[f32;24]],plants:Option<crate::vegetation::packet::Packet>,water:&[crate::water::presentation::Packet])->Result<Value,String>{
+pub(crate) fn set_view_water_numeric(host:&mut Host,input:&Value,triangles:&[[f32;24]],plants:Option<crate::vegetation::packet::ValidatedPacket>,water:&[crate::water::presentation::Packet])->Result<Value,String>{
     set_view_packet(host,input,triangles,plants,None,Some(water))
 }
 
@@ -546,12 +549,12 @@ pub(crate) fn prepare_computer_camera(host:&mut Host,scene:crate::base_system::l
     session.set_audio_overlay(&[])?;
     session.set_world_batch(&scene.triangles,&[],&crate::base_system::layer_four::workstation_panel_system::fullscreen())?;
     session.set_water_numeric(&root,&scene.water,&scene.view,&scene.triangles)?;
-    session.set_vegetation(&root,scene.vegetation)?;
+    session.set_vegetation(&root,scene.vegetation.map(|p| p.into_packet()))?;
     session.capture_camera_feed()
 }
 
 fn set_view_packet(host: &mut Host, input: &Value, triangles: &[[f32;24]],
-    plants: Option<crate::vegetation::packet::Packet>, workstation: Option<&[[f32;4]]>, numeric_water:Option<&[crate::water::presentation::Packet]>) -> Result<Value,String> {
+    plants: Option<crate::vegetation::packet::ValidatedPacket>, workstation: Option<&[[f32;4]]>, numeric_water:Option<&[crate::water::presentation::Packet]>) -> Result<Value,String> {
     let id = input["entity"].as_u64().filter(|id| *id > 0).ok_or("Entity ID required")?;
     if host.graphics.entity != Some(id) && host.graphics.resident.as_ref().map(|r|r.0)!=Some(id) { return Err("view Entity is not prepared".into()); }
     if let Err(error)=crate::scene_limits::validate(triangles,input["world_backdrop"]==true) {
@@ -562,7 +565,6 @@ fn set_view_packet(host: &mut Host, input: &Value, triangles: &[[f32;24]],
     let water=if let Some(water)=numeric_water{water}else{parsed_water=crate::water::presentation::parse_collection(&input["water"])?;&parsed_water};
     if water.len()>8{return Err("water packet collection exceeds budget".into());}
     for packet in water{crate::water_render_data::validate_numeric(packet)?;}
-    if let Some(p)=&plants { p.validate()?; }
     if let Some(rows)=workstation { renderer::validate_workstation_frame(rows)?; }
     let reuse_world=input["reuse_world"]==true;
     if reuse_world&&(workstation.is_none()||input["world_backdrop"]!=true||!triangles.is_empty()||plants.is_some()){
@@ -576,6 +578,7 @@ fn set_view_packet(host: &mut Host, input: &Value, triangles: &[[f32;24]],
     }
     let root = host.root().to_path_buf();
     let session = if host.graphics.entity==Some(id){host.graphics.session.as_mut()}else{host.graphics.resident.as_mut().filter(|r|r.0==id).and_then(|r|r.1.as_mut())}.ok_or("native session missing")?;
+    let plants = plants.map(|p| p.into_packet());
     if input["capture"] == true { session.capture_next(); }
     if let Some(rows)=workstation {
         session.set_validated_workstation(rows)?;

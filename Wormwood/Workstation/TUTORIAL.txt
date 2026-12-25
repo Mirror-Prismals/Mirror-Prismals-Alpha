@@ -17,13 +17,10 @@ Plain. Audio visualizations take DAW output or an audio file; Video loops a
 chosen file. The in-app shader editor saves and compiles the selected source. Pinwheel
 Classic and Pinwheel Modern expose visibility plus separate sky and hill hue
 parameters. Binary Waterfall has been removed.
-The workstation setup presents Fit Timeline and input-control visibility one
-at a time. Input Controls is the INPUT ON/OFF button on right-panel page two;
-it reveals track controls without enabling microphone monitoring. Follow
-Playhead remains a normal DAW control, outside onboarding. Each step has looping Off/On examples assembled from
-the default Ruby thumbnail. Continue saves that choice; Skip keeps its prior
-value without discarding earlier choices. Back revisits the preceding setting.
-After workstation preferences, choose the piano note style and its independent
+Fit Timeline starts on and Origami starts in Fixed Top without a setup step.
+Both can still be changed through the ordinary workstation controls. INPUT
+ON/OFF and Follow Playhead remain normal DAW controls, outside onboarding.
+After theme selection, choose the piano note style and its independent
 background. Bubbles, Gem, Classic Minimal, Modern Minimal, Cardinal Candy and
 Pill share the same note-editing coordinates. Skip keeps the saved piano choices.
 Use Settings > Piano appearance to revise them later, including while the piano
@@ -47,10 +44,9 @@ Unapplied Settings edits are discarded as with Back to workstation.
 LEARN reopens this flow when
 no lesson is open; with a lesson open it hides the card.
 
-Cardinal's title-screen track, Komiku - Morning's chill, is bundled as practice
-material. It plays automatically through the audio preview path once native
-audio is ready, repeats while setup is open, and fades out over 1.5 seconds when leaving onboarding. It is listed in the Audio browser
-under Wormwood Tutorial and never inserted into the user's project automatically.
+Cardinal's title-screen track, Komiku - Morning's chill, is bundled for onboarding.
+It plays automatically through the audio preview path once native audio is ready,
+repeats while setup is open, and fades out over 1.5 seconds when leaving onboarding.
 
 BUILT-IN HANDS-ON LESSONS
 
@@ -111,10 +107,10 @@ Custom themes: the Indicators and holograms step independently colors the playhe
 
 Shape your workspace offers Brushed aluminum and Black brushed aluminum separately for the top, bottom, left and right panels and for buttons. These keep their baked metal finish; gradient and colored-light editing remains for Classic, Modern and Pill styles.
 
-Track handles: workstation setup offers Thin or Fixed square with a Ruby resizing example. Square handles stay fixed when the lane resizes. Appearance settings also expose this preference. Choose Track handles separately on the custom theme Shape your workspace page to set their material.
+Track handles: presets use fixed squares by default. Choose Track handles on the custom theme Shape & material page to select Thin or Fixed square alongside material and geometry. The shape is saved in the theme itself. Square handles stay fixed when the lane resizes; Appearance settings retain the independent Small/Large size control.
 
 Arrange your pages: choose Default, Mixer left or Mixer right, then click page destinations to customize. Tabs at each panel open its assigned pages. Side mixers use horizontal faders and meters; browser and properties can occupy different panels. Waveform, capture and drum editors are restricted to horizontal panels. Settings → Panel layout → Choose pages reopens these choices.
 
 CandyShell uses the same Gem / base color picker as Ruby. Brushed metal panel grain stays at fixed density when panels are resized.
 
-Onboarding previews the workspace itself. Background selection closes the panels; panel and control choices open their target and dim the rest. Piano appearance shows the piano roll and a phrase. Fit Timeline opens and closes the real side panels. Exiting setup restores the earlier workspace navigation without discarding accepted appearance preferences.
+Onboarding previews the workspace itself. Background selection closes the panels; panel and control choices open their target and dim the rest. Piano appearance shows the piano roll and a phrase. Exiting setup restores the earlier workspace navigation without discarding accepted appearance preferences.

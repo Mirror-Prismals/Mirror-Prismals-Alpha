@@ -82,7 +82,7 @@ impl Setup{
   labels.push(json!({"rect":[origin[0]+36.*scale,origin[1]+503.*scale,578.*scale,24.*scale],"text":caption,"size":12.*scale,"color":[217,228,232],"center":true}));(faces,labels)
  }
 }
-fn sound_directory()->Result<PathBuf,String>{super::settings::preferences_path().and_then(|p|p.parent().map(|p|p.join("Sounds"))).ok_or("Custom sound folder is unavailable".into())}
+fn sound_directory()->Result<PathBuf,String>{super::settings::library_path().and_then(|p|p.parent().map(|p|p.join("Sounds"))).ok_or("Custom sound folder is unavailable".into())}
 pub(crate) use crate::native_services::open_sound_editor as open_editor;
 
 pub(crate) fn create_script(cue:&str,source:&str)->Result<PathBuf,String>{if source.len()>262144{return Err("Sound script exceeds 256 KiB".into());}let dir=sound_directory()?;std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();let path=dir.join(format!("{cue}-{stamp}.ck"));std::fs::write(&path,source).map_err(|e|e.to_string())?;Ok(path)}

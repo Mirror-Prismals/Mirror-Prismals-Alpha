@@ -3,7 +3,6 @@
 // existing control/render-ahead owner, never the device callback.
 #include "Host/Vst3Host.h"
 #include "StockEqAutomation.h"
-#include "pluginterfaces/base/ustring.h"
 #include "json.hpp"
 #include <algorithm>
 #include <cctype>
@@ -14,19 +13,46 @@ namespace CardinalAutomation {
 using Json=nlohmann::json;
 inline std::string compact(const std::string& raw,size_t limit=10){
     std::string result;
-    for(unsigned char byte:raw){
-        char c=static_cast<char>(byte);
+    for(size_t i=0;i<raw.size()&&result.size()<limit;){
+        const auto byte=static_cast<unsigned char>(raw[i]);
+        if(byte>=0x80){
+            // Keep the byte budget without cutting a UTF-8 character in half.
+            size_t end=i+1;
+            while(end<raw.size()&&(static_cast<unsigned char>(raw[end])&0xc0)==0x80)++end;
+            if(end-i>limit-result.size())break;
+            result.append(raw,i,end-i);
+            i=end;
+            continue;
+        }
+        char c=raw[i++];
         if(c=='\n'||c=='\r'||c=='\t')c=' ';
         if(c==' '&&!result.empty()&&result.back()==' ')continue;
         result.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
-        if(result.size()>=limit)break;
     }
     while(!result.empty()&&result.back()==' ')result.pop_back();
     return result.empty()?"NONE":result;
 }
 inline std::string title(const Steinberg::Vst::TChar* text,int size){
-    char ascii[256]{};Steinberg::UString(const_cast<Steinberg::Vst::TChar*>(text),size).toAscii(ascii,sizeof(ascii));
-    std::string result(ascii);
+    std::string result;
+    // VST3 strings are bounded UTF-16 buffers. Narrowing code units to
+    // char turns characters such as U+2194 into invalid JSON bytes.
+    for(int i=0;i<size&&text[i];++i){
+        uint32_t code=text[i];
+        if(code>=0xd800&&code<=0xdbff&&i+1<size&&text[i+1]>=0xdc00&&text[i+1]<=0xdfff){
+            code=0x10000+((code-0xd800)<<10)+(text[++i]-0xdc00);
+        }else if(code>=0xd800&&code<=0xdfff){
+            code=0xfffd;
+        }
+        if(code<0x80){
+            result.push_back(static_cast<char>(code));
+            continue;
+        }
+        const int continuation=code<0x800?1:code<0x10000?2:3;
+        const unsigned char prefix=continuation==1?0xc0:continuation==2?0xe0:0xf0;
+        result.push_back(static_cast<char>(prefix|(code>>(6*continuation))));
+        for(int shift=6*(continuation-1);shift>=0;shift-=6)
+            result.push_back(static_cast<char>(0x80|((code>>shift)&0x3f)));
+    }
     while(!result.empty()&&std::isspace(static_cast<unsigned char>(result.front())))result.erase(result.begin());
     while(!result.empty()&&std::isspace(static_cast<unsigned char>(result.back())))result.pop_back();
     return result;

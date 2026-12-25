@@ -145,7 +145,6 @@ pub(crate) fn append(
         let selected_page = c["active"] == true && (packet["page"] == 3 || packet["page"] == 2 || c["id"].as_str().is_some_and(|id| id.starts_with("SelectPage(") || id.starts_with("SelectPluginTrack(")));
         // Same persistent colorless ruby artwork as latched mute; no live optics.
         if selected_page { mesh[2] = 12704; }
-        if c["id"]=="ClipOutput" {mesh[2]=match c["label"].as_str(){Some("TO L")=>12743+index,Some("TO FF")=>12783+index,Some("TO S")=>12823+index,_=>mesh[2]};}
         let scale = (r[2] * mpp / (max[0] - min[0])).min(r[3] * mpp / (max[1] - min[1]));
         let center = world(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
         let pressure = c["pressure"]
@@ -620,14 +619,17 @@ pub(crate) fn append_full_preview(
 
 #[cfg(test)]mod clip_output_art_tests {
  use super::*;use serde_json::json;
- #[test]fn waveform_output_gem_selects_existing_matrix_colors(){
-  let assets=[([256,257,258],[[0.,0.,0.],[1.,1.,1.]]);2];
-  let view=Viewport{width:1280.,height:720.,canvas_scale:1.};
-  for (label,material) in [("TO L",12743.),("TO S",12823.),("TO FF",12783.),("TO R",258.)]{
-   let mut rows=vec![[0.;4];super::super::engraving::BASE+super::super::engraving::ROWS];
-   let packet=json!({"page":3,"editor_tab":"Waveform","panel":[0.,0.,800.,200.],"view":[100.,80.,600.,100.],"controls":[{"id":"ClipOutput","label":label,"rect":[100.,10.,100.,28.],"active":false,"enabled":true}]});
-   append(&mut rows,view,&packet,assets,0.05).unwrap();assert_eq!(rows[POSES+1][2],material);
-  }
+ #[test]
+ fn waveform_output_uses_hologram_instead_of_a_gem() {
+    let packet=json!({"page":3,"editor_tab":"Waveform","panel":[0.,0.,800.,200.],
+        "view":[100.,80.,600.,100.],"controls":[{"id":"ClipOutput","label":"TO L",
+        "rect":[100.,10.,100.,28.],"active":false,"enabled":true}]});
+    let mut rows=vec![[0.;4];super::super::engraving::BASE+super::super::engraving::ROWS];
+    let assets=[([256,257,258],[[0.,0.,0.],[1.,1.,1.]]);2];
+    append(&mut rows,Viewport{width:1280.,height:720.,canvas_scale:1.},&packet,assets,0.05).unwrap();
+    assert_eq!(rows[255][2],0.);
+    let overlay=super::super::bottom_overlay::surface(&packet,None);
+    assert!(overlay["labels"].as_array().unwrap().iter().any(|l| l["text"]=="TO L"));
  }
 }
 

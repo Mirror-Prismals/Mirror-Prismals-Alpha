@@ -37,11 +37,15 @@ test('surface bounds raw input and clears it when hidden',()=>{
 });
 test('surface renders supplied rows instead of maintaining a browser-specific menu',()=>{
   const f=fixture();try{
-    const clip=f.surface.element.children.find(e=>e.style.overflow==='hidden');
+    const clip=f.surface.element.children.find(e=>e.children.some(child=>child.tag==='button'));
+    const offset=f.surface.strips[0].style.left;
+    f.surface.set(true,{...frame,animation_seconds:1});
+    assert.notEqual(f.surface.strips[0].style.left,offset);
+    assert.ok(f.surface.element.children.includes(clip));
     assert.equal(clip.children[0].textContent,'BACK TO WORKSTATION');
     assert.equal(clip.children[0].attributes['aria-disabled'],'false');
     f.surface.set(true,{...frame,rows:[{...frame.rows[0],label:'A DIFFERENT SHARED ROW',enabled:false}]});
-    const changed=f.surface.element.children.find(e=>e.style.overflow==='hidden');
+    const changed=f.surface.element.children.find(e=>e.children.some(child=>child.tag==='button'));
     assert.equal(changed.children[0].textContent,'A DIFFERENT SHARED ROW');
     assert.equal(changed.children[0].attributes['aria-disabled'],'true');
   }finally{f.restore();}

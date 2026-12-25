@@ -34,7 +34,7 @@ pub(crate) fn option_rect(panel: Rect, slot: usize) -> Rect {
 }
 pub(crate) fn visible(panel:Rect, r:Rect)->bool { r.y >= panel.y && r.y+r.height <= panel.y+panel.height }
 /// Both input owners must use the same visible sequence. Never reserve
-/// space for a missing scene control or for the global settings gear.
+/// space for a missing scene control.
 #[derive(Default,Clone,Copy)]
 pub(crate) struct OptionsGrid {
     pub theatre:bool,
@@ -44,8 +44,8 @@ impl OptionsGrid {
     fn keys(self)->impl Iterator<Item=&'static str> {
         ["follow","learn","loop","drum_rack","audio_rays","keyboard",
          "input_monitoring","meters","faders","arming","theatre","headset_view",
-         "load","save","origami","fit_panels","noise_canceling","panel_animations",
-         "lane_layout"].into_iter().filter(move |key| match *key {
+         "settings","load","save","origami","fit_panels","noise_canceling","panel_animations",
+         "edge_hover","lane_layout"].into_iter().filter(move |key| match *key {
              "theatre"=>self.theatre,
              "headset_view"=>self.headset,
              _=>true,
@@ -78,7 +78,7 @@ enum Action {
 pub(crate) struct Ui {
     pub grid: OptionsGrid,
     pub chord_mode: bool,
-    pub window_open: bool,
+    pub input_allowed: bool,
     pub ui_scale: f64,
     page: usize,
     pub scroll: f64,
@@ -203,7 +203,7 @@ impl Ui {
         }
         let step = (0.5 / 0.15 * dt.clamp(0., 1.)) as f32;
         for i in 0..7 {
-            let target = if (i == 2 && !self.timeline_unfitted) || (i == 3 && self.window_open) || (i >= 4 && self.timeline[i-4])
+            let target = if (i == 2 && !self.timeline_unfitted) || (i == 3 && self.input_allowed) || (i >= 4 && self.timeline[i-4])
                 || self.hold[i]
                 || (down && self.captured.is_some_and(|a| a as usize == i))
             {
@@ -228,7 +228,7 @@ impl Ui {
             "pressure":self.pressure,"page":self.page,
             "controls":self.targets.iter().map(|(action,rect)|json!({"rect":[rect.x,rect.y,rect.width,rect.height],
                 "text":match action{Action::FitPanels=>"FIT PANELS",Action::Keyboard=>"KEYBOARD",Action::Meters=>"LANE METERS",Action::Faders=>"LANE FADERS",Action::Arming=>"LANE ARMING"},
-                "active":if *action==Action::Keyboard{self.window_open}else if *action==Action::FitPanels{!self.timeline_unfitted}else if *action as usize>=4{self.timeline[*action as usize-4]}else{false},
+                "active":if *action==Action::Keyboard{self.input_allowed}else if *action==Action::FitPanels{!self.timeline_unfitted}else if *action as usize>=4{self.timeline[*action as usize-4]}else{false},
                 "pressure":self.pressure[*action as usize]})).collect::<Vec<_>>()})
     }
 }
@@ -440,7 +440,7 @@ mod tests {
         for (width,height) in [(256.,680.),(320.,900.),(384.,1100.)] {
             let panel=Rect{x:0.,y:0.,width,height};
             let mut rects:Vec<_>=(0..10).map(|i|option_rect(panel,i)).collect();
-            for text in ["LOAD","SAVE","ORIGAMI"] {
+            for text in ["SETTINGS","LOAD","SAVE","ORIGAMI"] {
                 let rect=settings_rect(panel,text).expect("visible settings button");
                 for other in &rects {
                     assert!(rect.x+rect.width<=other.x || other.x+other.width<=rect.x || rect.y+rect.height<=other.y || other.y+other.height<=rect.y);

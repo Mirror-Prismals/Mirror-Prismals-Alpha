@@ -28,8 +28,14 @@ export class PauseSurface {
     if(!visible){this.events.length=0;this.signature='';this.canvas.focus();return;}
     const bounds=this.canvas.getBoundingClientRect();
     Object.assign(this.element.style,{left:`${bounds.left}px`,top:`${bounds.top}px`,width:`${bounds.width}px`,height:`${bounds.height}px`});
-    const signature=JSON.stringify([bounds.width,bounds.height,frame]);
+    // Animation must not replace the controls underneath a pointer or focus.
+    const {animation_seconds=0,...menu}=frame;
+    const signature=JSON.stringify([bounds.width,bounds.height,this.canvas.clientWidth,this.canvas.clientHeight,menu]);
     if(signature!==this.signature){this.signature=signature;this.paint(frame);}
+    const amplitude=8*bounds.width/Math.max(1,this.canvas.clientWidth);
+    for(let i=0;i<this.strips.length;i++){
+      this.strips[i].style.left=Math.sin(i/this.strips.length*18+animation_seconds*1.1)*amplitude+'px';
+    }
     if(opened)this.element.focus();
   }
   paint(frame){
@@ -45,10 +51,11 @@ export class PauseSurface {
     };
     const logo=document.createElement('div');place(logo,frame.logo);Object.assign(logo.style,{overflow:'hidden',pointerEvents:'none'});this.element.append(logo);
     const mirrorUrl=`url("${new URL('./assets/Procedures/Title/mirror.png',import.meta.url).href}")`;
+    this.strips=[];
     for(let i=0;i<72;i++){
       const t=i/72,strip=document.createElement('div');
-      Object.assign(strip.style,{position:'absolute',left:`${Math.sin(t*18+frame.animation_seconds*1.1)*8*scaleX}px`,top:`${frame.logo[3]*t*scaleY}px`,width:`${frame.logo[2]*scaleX}px`,height:`${(frame.logo[3]/72+.5)*scaleY}px`,backgroundImage:mirrorUrl,backgroundSize:`${frame.logo[2]*scaleX}px ${frame.logo[3]*scaleY}px`,backgroundPosition:`0 -${frame.logo[3]*t*scaleY}px`,backgroundRepeat:'no-repeat'});
-      logo.append(strip);
+      Object.assign(strip.style,{position:'absolute',top:`${frame.logo[3]*t*scaleY}px`,width:`${frame.logo[2]*scaleX}px`,height:`${(frame.logo[3]/72+.5)*scaleY}px`,backgroundImage:mirrorUrl,backgroundSize:`${frame.logo[2]*scaleX}px ${frame.logo[3]*scaleY}px`,backgroundPosition:`0 -${frame.logo[3]*t*scaleY}px`,backgroundRepeat:'no-repeat'});
+      this.strips.push(strip);logo.append(strip);
     }
     if(frame.show_prismals)text('prismals',frame.brand,28).style.color='#2eff52';text(frame.heading,frame.title,26);
     const clip=document.createElement('div');place(clip,frame.clip);clip.style.overflow='hidden';this.element.append(clip);

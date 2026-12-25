@@ -14,7 +14,7 @@ for folder in ['Systems','Procedures','BaseSystem','Art/AudioWorkstation','Theme
                 # Raw authoring exports and per-frame image previews aren't runtime data.
                 if any(x in p.parts for x in ['frames','node_modules','native','vendor']):continue
                 files.add(p)
-for name in ['BaseSystem/circuit_breaker.json','Mods/enabled.json','Procedures/Assets/PauseMenu/title_logo.png']:
+for name in ['BaseSystem/circuit_breaker.json','Mods/enabled.json','Procedures/Assets/PauseMenu/title_logo.png','Procedures/Title/mirror.png']:
     if (root/name).exists():files.add(root/name)
 entries=[]
 for p in sorted(files):

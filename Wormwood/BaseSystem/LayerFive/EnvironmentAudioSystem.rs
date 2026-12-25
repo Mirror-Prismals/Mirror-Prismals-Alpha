@@ -6,6 +6,7 @@ use crate::{
         vector,
     },
     host::Host,
+    workstation::TransportSnapshot,
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -37,42 +38,35 @@ struct BrowserLookahead {
 /// Both implementations retain the named WorkstationDataSystem boundary.
 trait DocumentAccess {
     fn invoke(&mut self, target: &str, input: Value) -> Result<Value, String>;
-    fn document_revision(&mut self) -> Result<u64, String> {
-        self.invoke("WorkstationDataSystem.Snapshot", Value::Null)?["revision"].as_u64().ok_or_else(||"workstation revision required".into())
+    fn accept_capture(&mut self, input:&Value) -> Result<Value, String> {
+        self.invoke("WorkstationDataSystem.CaptureInput", input.clone())
     }
+    fn transport_snapshot(&mut self, cached: Option<TransportSnapshot>) -> Result<TransportSnapshot, String>;
 }
 impl DocumentAccess for Host {
     fn invoke(&mut self, target: &str, input: Value) -> Result<Value, String> { Host::invoke(self, target, input) }
+    fn transport_snapshot(&mut self, cached: Option<TransportSnapshot>) -> Result<TransportSnapshot, String> {
+        Host::transport_snapshot(self, cached)
+    }
 }
 impl DocumentAccess for crate::host::AudioPreparationTransaction<'_> {
+    fn accept_capture(&mut self, input:&Value) -> Result<Value, String> {
+        self.invoke_borrowed("WorkstationDataSystem.CaptureInput", input)
+    }
     fn invoke(&mut self, target: &str, input: Value) -> Result<Value, String> { self.invoke(target, input) }
-    fn document_revision(&mut self) -> Result<u64, String> { self.document_revision() }
+    fn transport_snapshot(&mut self, cached: Option<TransportSnapshot>) -> Result<TransportSnapshot, String> {
+        self.transport_snapshot(cached)
+    }
 }
 
 const VISUALIZATION_PACKETS: usize = 128;
+// These objects belong to the world update. The PCM preparation worker
+// never needs them. Move the box out for a frame, including its live workers,
+// so scene traversal and destruction of old geometry cannot stall the mixer.
 #[derive(Default)]
-pub(crate) struct State {
-    desktop_capture:crate::audio::desktop_audio::Capture,
-    desktop_error:Option<String>,
-    desktop_available:bool,
-    desktop_revision:Option<u64>,
-    desktop_requested:bool,
-    // The outer application owner holds this proxy; its inner State never does.
-    worker: Option<preparation::Worker>,
-    preparation_active: bool,
-    preparation_ready: bool,
-    preparation_block_frames: usize,
-    preparation_ticks: u64,
-    preparation_max_us: u64,
-    preparation_qos: Option<i32>,
+struct Spatial {
     ambience: ambience::State,
     noise_cancellation: f64,
-    event: Option<Value>,
-    sound: Option<Value>,
-    rate: u64,
-    time: f64,
-    source_count_max: usize,
-    report: Value,
     geometry: Option<std::sync::Arc<Value>>,
     geometry_worker: Option<crate::base_system::layer_two::terrain_geometry_system::Worker>,
     geometry_batch_active: bool,
@@ -81,6 +75,49 @@ pub(crate) struct State {
     microphone_geometry_worker: Option<crate::base_system::layer_two::terrain_geometry_system::Worker>,
     microphone_batch_active: bool,
     next_microphone_geometry_capture: f64,
+    cabinets: Vec<Cabinet>,
+    plate_air: [crate::audio::acoustic::State; 2],
+    room_reflections: crate::audio::reflection_routing::Worker,
+    microphone_room_reflections: crate::audio::reflection_routing::Worker,
+    ambient_reflections: crate::audio::reflection_routing::Worker,
+    microphone_ambient_reflections: crate::audio::reflection_routing::Worker,
+}
+
+struct RigRoutes {
+    listener: Routes,
+    microphone: Routes,
+    plate: crate::audio::plate_room::RoutesPair,
+    reflections: crate::audio::transport::ReflectionRoutes,
+    segments: Vec<Value>,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    desktop_capture:crate::audio::desktop_audio::Capture,
+    desktop_error:Option<String>,
+    desktop_available:bool,
+    playback_document: Option<TransportSnapshot>,
+    // Remember the primed transport generation. Recheck live-source eligibility
+    // on every changed document, including gain edits made while playing.
+    primed_playback: Option<u64>,
+    // The outer application owner holds this proxy; its inner State never does.
+    worker: Option<preparation::Worker>,
+    preparation_active: bool,
+    preparation_ready: bool,
+    preparation_block_frames: usize,
+    preparation_ticks: u64,
+    preparation_max_us: u64,
+    preparation_wait_max_us: u64,
+    preparation_detail: preparation::Timing,
+    preparation_qos: Option<i32>,
+    spatial: Option<Box<Spatial>>,
+    event: Option<Value>,
+    sound: Option<Value>,
+    rate: u64,
+    time: f64,
+    source_count_max: usize,
+    source_check: Option<ambience::SourceCheck>,
+    report: Value,
     transport: Option<Producer>,
     browser_preview:crate::workstation::audio_preview::Preview,
     capture: Option<crate::audio::input_capture::Reader>,
@@ -95,9 +132,7 @@ pub(crate) struct State {
     retrospective: Option<crate::workstation::retrospective_runtime::Service>,
     retrospective_error: Option<String>,
     midi_pending: VecDeque<Value>,
-    cabinets: Vec<Cabinet>,
     render_revision: Option<u64>,
-    varispeed_revision:Option<u64>,
     varispeed_enabled:bool,
     #[cfg(target_os = "wasi")]
     browser_lookahead: Option<BrowserLookahead>,
@@ -113,33 +148,46 @@ pub(crate) struct State {
     instrument_connected: bool,
     playback_error: Option<String>,
     theatre_audio: Value,
-    plate_air: [crate::audio::acoustic::State; 2],
-    room_reflections: crate::audio::reflection_routing::Worker,
-    microphone_room_reflections: crate::audio::reflection_routing::Worker,
-    ambient_reflections: crate::audio::reflection_routing::Worker,
-    microphone_ambient_reflections: crate::audio::reflection_routing::Worker,
+
 }
 
 fn enqueue_capture_render(
     transport: &mut Producer, visualizations: &mut VecDeque<(u64, Value)>,
     audio_complete: &mut bool, instrument_connected: &mut bool, revision: Option<u64>,
-    rate: u64, rendered: Value, frames: usize, playing: bool,
+    rate: u64, mut rendered: Value, frames: usize, playing: bool,
 ) -> Result<(), String> {
-    let pcm:Vec<[f32;4]>=serde_json::from_value(rendered["matrix_pcm"].clone()).map_err(|_|"capture render needs four-bus PCM")?;
+    let pcm:Vec<[f32;4]>=serde_json::from_value(rendered["matrix_pcm"].take()).map_err(|_|"capture render needs four-bus PCM")?;
     if pcm.len()!=frames{return Err("capture output frame count mismatch".into());}
-    let monitor:Vec<[f32;2]>=serde_json::from_value(rendered["master_stereo"].clone()).map_err(|_|"capture monitor needs stereo PCM")?;
-    let plate_send:Vec<f32>=serde_json::from_value(rendered["plate_send"].clone()).map_err(|_|"capture plate send requires mono PCM")?;
+    let monitor:Vec<[f32;2]>=serde_json::from_value(rendered["master_stereo"].take()).map_err(|_|"capture monitor needs stereo PCM")?;
+    let plate_send:Vec<f32>=serde_json::from_value(rendered["plate_send"].take()).map_err(|_|"capture plate send requires mono PCM")?;
     crate::workstation::host_audio::push(&monitor);
-    let speeds:Vec<f64>=serde_json::from_value(rendered["varispeed_rates"].clone()).map_err(|_|"varispeed rates required")?;
+    let speeds:Vec<f64>=serde_json::from_value(rendered["varispeed_rates"].take()).map_err(|_|"varispeed rates required")?;
     transport.enqueue_varispeed_outputs(&pcm,Some(&monitor),Some(&plate_send),Some(&speeds),true,playing)?;
     *audio_complete=rendered["audio_complete"]==true;
     *instrument_connected=rendered["midi_instrument_connected"]==true;
     let status=transport.snapshot();
-    let mut observation=rendered["visualization"].clone();
+    let mut observation=rendered["visualization"].take();
     if observation.is_object(){observation["transport_end_sequence"]=status["queued_sequence"].clone();}
     visualizations.push_back((transport.generation(),observation));
     prune_visualizations(visualizations,&status,revision,rate);
     Ok(())
+}
+
+fn fade_ambient_returns(snapshot:&mut crate::audio::reflection_routing::Snapshot, cancellation:f64) {
+    for route in &mut snapshot.routes {
+        route.gain *= (1. - cancellation) as f32;
+    }
+}
+
+#[test]
+fn noise_canceling_fades_cricket_and_bird_reflections_without_changing_cached_routes() {
+    let mut cached=crate::audio::reflection_routing::Snapshot::default();
+    for route in &mut cached.routes { route.gain=0.8; }
+    for (fade,expected) in [(0.,0.8),(0.5,0.4),(1.,0.)] {
+        let mut published=cached;
+        fade_ambient_returns(&mut published,fade);
+        assert!(published.routes.iter().all(|route|route.gain==expected));
+    }
 }
 
 fn reflected_emitters(rows: &Value, active: &[Value], ambience: &[Value])
@@ -280,6 +328,8 @@ impl State {
             value["preparation_ready"]=json!(self.preparation_ready);
             value["preparation_ticks"]=json!(self.preparation_ticks);
             value["preparation_max_us"]=json!(self.preparation_max_us);
+            value["preparation_wait_max_us"]=json!(self.preparation_wait_max_us);
+            value["preparation_detail"]=json!(self.preparation_detail);
             value["preparation_scheduling"]=crate::audio::worker_scheduling::status(self.preparation_qos.unwrap_or(crate::audio::worker_scheduling::NOT_REQUESTED));
             value["processing_quantum_frames"]=json!(self.render_quantum());
             #[cfg(target_os = "wasi")]
@@ -523,32 +573,36 @@ impl State {
         }
         self.render_calls_last_pump=0;
         if let Some(transport)=self.transport.as_mut(){self.browser_preview.pump(transport);}
-        let revision=host.document_revision()?;
-        if self.varispeed_revision!=Some(revision){
-            let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
-            if let Some(zero) = snapshot["timeline_zero_seconds"].as_f64() {
-                self.align_document_zero(zero)?;
-            }
-            self.varispeed_enabled=crate::workstation::varispeed::ENABLED && snapshot["tracks"].as_array().is_some_and(|tracks|tracks.iter().any(|t|
-                t["cc_target_lane"]["kind"]=="varispeed"&&snapshot["clips"].as_array().is_some_and(|clips|clips.iter().any(|c|
-                    c["track"]==t["id"]&&(c["kind"]=="cc3d"||c["points"].as_array().is_some_and(|points|points.iter().any(|p|p["value"].as_f64().is_some_and(|v|v!=0.5))))))));
-            self.varispeed_revision=Some(revision);
+        // Read the document once per preparation transaction. Never ask for
+        // clip previews or plugin UI data while holding the producer lock.
+        let document = host.transport_snapshot(self.playback_document)?;
+        if self.playback_document != Some(document) {
+            self.align_document_zero(document.timeline_zero_seconds)?;
+            self.varispeed_enabled = document.varispeed;
+            self.playback_document = Some(document);
         }
         let speed_playback=self.varispeed_enabled&&!self.recording&&self.transport.as_ref().is_some_and(|t|t.playing());
-        if self.capture.is_some() {
-            if !speed_playback{return self.pump_capture(host,true);}
-            // Capture stays on the device clock. Song playback must prepare
-            // independently: 4x needs four source frames per captured frame.
-            self.pump_capture(host,false)?;
+        let mut revision = document.revision;
+        let independent = self.capture.is_some() && self.preparation_active && !self.recording
+            && document.can_prime_playback && self.transport.as_ref().is_some_and(|t|
+                t.playing() && self.primed_playback == Some(t.generation()));
+        if self.capture.is_some() && !independent {
+            self.primed_playback = None;
+            if !speed_playback { return self.pump_capture_document(host, true, document); }
+            self.pump_capture_document(host, false, document)?;
+            revision = host.transport_snapshot(Some(document))?.revision;
+        }
+        if independent {
+            // A fader is not a seek. Honor edits in the next uncommitted block
+            // without throwing away the sound already queued for this device.
+            // A real seek, new monitor or recording drops into the branch above.
+            let transport = self.transport.as_mut().unwrap();
+            transport.catch_up();
+            if transport.batch_needed() == 0 {
+                return self.pump_capture_document(host, false, document);
+            }
         }
         let quantum = self.render_quantum();
-        let revision=host.document_revision()?;
-        if self.desktop_revision!=Some(revision){
-            let document=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
-            self.desktop_requested=document["tracks"].as_array().is_some_and(|tracks|tracks.iter().any(|t|t["desktop_audio"]==true));
-            self.desktop_revision=Some(revision);
-        }
-        let desktop_enabled=self.desktop_requested;
         let Some(transport) = self.transport.as_mut() else {
             return Ok(());
         };
@@ -556,8 +610,7 @@ impl State {
             return Ok(());
         }
         if speed_playback{transport.set_monitoring(false);}
-        let revision = host.document_revision()?;
-        if self.render_revision.is_some_and(|old| old != revision) {
+        if !independent && self.render_revision.is_some_and(|old| old != revision) {
             transport.seek(transport.position())?;
         }
         self.render_revision = Some(revision);
@@ -575,51 +628,50 @@ impl State {
             let mut request=json!({"document_revision":revision,"sample_rate":self.rate,"start_frame":transport.next_frame(),"frames":frames,"instrument":"cardinal_sine","metronome_live":true,"publish_visualization":true});
             request.as_object_mut().unwrap().extend(transport.render_clock().as_object().unwrap().clone());
             self.render_calls_last_pump+=1;
-            let rendered=host.invoke("WorkstationDataSystem.RenderRange",request)?;
+            let mut rendered=host.invoke("WorkstationDataSystem.RenderRange",request)?;
             self.audio_complete = rendered["audio_complete"] == true;
             self.instrument_connected = rendered["midi_instrument_connected"] == true;
-            let rows = rendered["matrix_pcm"]
-                .as_array()
-                .filter(|r| r.len() == frames)
-                .ok_or("four-bus render frame count mismatch")?;
-            let mut pcm = Vec::with_capacity(frames);
-            for row in rows {
-                let frame: [f32; 4] = serde_json::from_value(row.clone())
-                    .map_err(|_| "four-bus render frame required")?;
-                pcm.push(frame);
-            }
-            let monitor:Vec<[f32;2]>=serde_json::from_value(rendered["master_stereo"].clone()).map_err(|_|"monitor render requires stereo PCM")?;
-            let plate_send:Vec<f32>=serde_json::from_value(rendered["plate_send"].clone()).map_err(|_|"plate send render requires mono PCM")?;
+            let pcm: Vec<[f32; 4]> = serde_json::from_value(rendered["matrix_pcm"].take())
+                .map_err(|_| "four-bus render frame required")?;
+            if pcm.len() != frames { return Err("four-bus render frame count mismatch".into()); }
+            let monitor:Vec<[f32;2]>=serde_json::from_value(rendered["master_stereo"].take()).map_err(|_|"monitor render requires stereo PCM")?;
+            let plate_send:Vec<f32>=serde_json::from_value(rendered["plate_send"].take()).map_err(|_|"plate send render requires mono PCM")?;
             crate::workstation::host_audio::push(&monitor);
-            let speeds:Vec<f64>=serde_json::from_value(rendered["varispeed_rates"].clone()).map_err(|_|"varispeed rates required")?;
+            let speeds:Vec<f64>=serde_json::from_value(rendered["varispeed_rates"].take()).map_err(|_|"varispeed rates required")?;
             transport.enqueue_varispeed_outputs(&pcm,Some(&monitor),Some(&plate_send),Some(&speeds),true,true)?;
             budget-=frames;
             let status = transport.snapshot();
             let generation = status["generation"].as_u64().ok_or("transport generation required")?;
-            let mut observation=rendered["visualization"].clone();
+            let mut observation=rendered["visualization"].take();
             if observation.is_object() {observation["transport_end_sequence"]=status["queued_sequence"].clone();}
             self.visualizations.push_back((generation, observation));
             prune_visualizations(&mut self.visualizations, &status, self.render_revision, self.rate);
         }
         prune_visualizations(&mut self.visualizations, &transport.snapshot(), self.render_revision, self.rate);
+        if independent {
+            // Song playback has no live dependency here. Give output its deadline
+            // first, then still accept all device input in this same transaction.
+            self.pump_capture_document(host, false, document)?;
+        }
         Ok(())
     }
     /// The callback is the sole input producer. The preparation worker drains bounded
     /// blocks, records their consumed timeline, then renders the next output.
     /// No document, JSON, allocation, plugin host, or file write enters JACK.
     fn pump_capture(&mut self, host:&mut impl DocumentAccess, render:bool)->Result<(),String> {
+        let document = host.transport_snapshot(self.playback_document)?;
+        self.pump_capture_document(host, render, document)
+    }
+
+    fn pump_capture_document(&mut self, host: &mut impl DocumentAccess, render: bool,
+                             document: TransportSnapshot) -> Result<(), String> {
         let quantum = self.render_quantum();
-        let revision=host.document_revision()?;
-        if self.desktop_revision!=Some(revision){
-            let document=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
-            self.desktop_requested=document["tracks"].as_array().is_some_and(|tracks|tracks.iter().any(|t|t["desktop_audio"]==true));
-            self.desktop_revision=Some(revision);
-        }
-        let desktop_enabled=self.desktop_requested;
+        let mut revision = document.revision;
+        let desktop_enabled = document.desktop_audio;
         let Some(transport)=self.transport.as_mut() else{return Ok(());};
         let reader=self.capture.as_mut().ok_or("native capture reader missing")?;
         if reader.sample_rate() as u64!=self.rate{return Err("capture rate differs from output rate".into());}
-        self.capture_pending.extend(reader.drain(8192usize.saturating_sub(self.capture_pending.len())));
+        reader.drain_into(&mut self.capture_pending, 8192);
         let speed_capture=self.varispeed_enabled&&!self.recording&&transport.playing();
         transport.set_monitoring(!speed_capture);
         if !speed_capture{transport.catch_up();}
@@ -688,7 +740,9 @@ impl State {
                 (speed_capture||f.playback_position==capture_clock.at(*i))
             ).count();
             if count==0 {break;}
-            let frames:Vec<_>=self.capture_pending.iter().take(count).copied().collect();
+            // Drain only after CaptureInput accepts this slice. Reuse the pending
+            // storage rather than copying every 32-channel device frame again.
+            let frames=&self.capture_pending.make_contiguous()[..count];
             let physical:Vec<Vec<f32>>=(0..first.physical_count as usize).map(|ch|frames.iter().map(|f|f.physical[ch]).collect()).collect();
             self.virtual_mic_available=first.virtual_mic_available;
             let virtual_mic=first.virtual_mic_available.then(||frames.iter().map(|f|f.virtual_mic).collect::<Vec<_>>());
@@ -698,7 +752,6 @@ impl State {
             let capture_end=first.device_frame+count as u64;
             let midi:Vec<Value>=self.midi_pending.iter().take_while(|e|e["capture_frame"].as_u64().unwrap_or(0)<capture_end)
                 .map(|event|{let mut event=event.clone();if event["capture_frame"].as_u64().unwrap_or(0)<first.device_frame{event["capture_frame"]=json!(first.device_frame);}event}).collect();
-            let revision=host.document_revision()?;
             let mut capture=json!({"document_revision":revision,"sample_rate":self.rate,
                 "capture_start_frame":first.device_frame,"timeline_start_frame":first.playback_position,"frames":count,
                 "playing":first.playing,"recording":first.recording,"live_inputs":live,
@@ -710,10 +763,13 @@ impl State {
                 // never present it as a one-song-frame-per-device-frame take.
                 capture["playing"]=json!(false);capture["recording"]=json!(false);
             }else{capture_clock.annotate(&mut capture);}
-            let accepted=host.invoke("WorkstationDataSystem.CaptureInput",capture.clone())?;
+            let accepted=host.accept_capture(&capture)?;
+            // A capture can commit a take. Even a skipped monitor block must
+            // carry the accepted revision into the next block in this pump.
+            revision = accepted["revision"].as_u64().ok_or("capture revision required")?;
             self.midi_pending.drain(..midi.len());
             self.capture_pending.drain(..count);
-            capture["capture_status"]=accepted.clone();
+            capture["capture_status"]=accepted;
             // The bottom history sees the same accepted native block once,
             // even while the DAW/UI is closed. It is not another recorder.
             if let Some(history)=self.retrospective.as_mut(){self.retrospective_error=history.observe(&capture).err();}
@@ -727,7 +783,6 @@ impl State {
                 continue;
             }
             if !render {continue;}
-            let revision=accepted["revision"].as_u64().ok_or("capture revision required")?;
             self.render_revision=Some(revision);
             let mut request=json!({"document_revision":revision,"sample_rate":self.rate,
                 "start_frame":transport.next_frame(),"frames":count,"instrument":"cardinal_sine","metronome_live":true,"publish_visualization":true,
@@ -750,9 +805,11 @@ impl State {
     }
     fn capture_transition_with_tail(&mut self,host:&mut Host,playing:bool,recording:bool,position:u64,preserve_plate_tail:bool)->Result<(),String>{
         if self.capture.is_none(){return Ok(());}
-        let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+        let document = host.transport_snapshot(self.playback_document)?;
+        let revision = document.revision;
+        let quantum = self.render_quantum();
         let clock=self.capture.as_ref().map_or(0,|r|r.next_device_frame());
-        let mut request=json!({"document_revision":snapshot["revision"],"sample_rate":self.rate,
+        let mut request=json!({"document_revision":revision,"sample_rate":self.rate,
             "capture_start_frame":clock,"timeline_start_frame":position,"frames":0,"playing":playing,"recording":recording,"live_inputs":null});
         let status=self.transport.as_ref().ok_or("capture transport missing")?.snapshot();
         if playing&&status["loop_enabled"]==true&&status["loop_end_frame"].as_u64().is_some_and(|end|position<end){request["loop_start_frame"]=status["loop_start_frame"].clone();request["loop_end_frame"]=status["loop_end_frame"].clone();}
@@ -761,13 +818,34 @@ impl State {
         self.recording=recording;
         let transport=self.transport.as_mut().ok_or("transport missing during capture transition")?;
         transport.set_recording(recording);
-        transport.set_playing(playing);
         let count=if playing{
             host.workstation.with(|d|Ok(d.start_clicks(position,self.rate as u32,recording)))?
         }else{None};
+        self.render_revision=None;
+        self.primed_playback=None;
+        if self.preparation_active && playing && !recording && !transport.playing()
+            && preserve_plate_tail && count.is_none() && document.can_prime_playback
+            && transport.capacity_frames() >= quantum {
+            // One real block of song audio, inside the existing two-block
+            // budget. With no live source, there is no reason to wait for
+            // the first input callback and lose the song's attack.
+            transport.start_primed(position, |producer| {
+                let frames = producer.batch_needed().min(quantum);
+                let mut request = json!({"document_revision":revision,"sample_rate":self.rate,
+                    "start_frame":position,"frames":frames,"instrument":"cardinal_sine",
+                    "metronome_live":true,"publish_visualization":true,"live_inputs":{"physical":[]}});
+                request.as_object_mut().unwrap().extend(producer.render_clock().as_object().unwrap().clone());
+                let rendered = host.invoke("WorkstationDataSystem.RenderRange", request)?;
+                enqueue_capture_render(producer, &mut self.visualizations, &mut self.audio_complete,
+                    &mut self.instrument_connected, Some(revision), self.rate, rendered, frames, true)
+            })?;
+            self.render_revision = Some(revision);
+            self.primed_playback = Some(transport.generation());
+            return Ok(());
+        }
+        transport.set_playing(playing);
         if let Some(plan)=count { transport.seek_with_count_in(position,plan)?; }
         else if preserve_plate_tail {transport.seek_preserving_plate_tail(position)?;}else{transport.seek(position)?;}
-        self.render_revision=None;
         Ok(())
     }
     fn control_capture(&mut self,host:&mut Host,action:&str,start:Option<u64>)->Result<Value,String>{
@@ -822,101 +900,18 @@ impl State {
         self.capture=None;self.transport=None;self.recording=false;
         Ok(())
     }
-    fn update_rig(
-        &mut self,
-        host: &Host,
-        position: [f64; 3],
-        forward: [f64; 3],
-        up: [f64; 3],
-    ) -> Result<(), String> {
-        let Some(transport) = self.transport.as_mut() else {
-            return Ok(());
-        };
-        let mut routes = Routes::default();
-        let mut segments = Vec::new();
-        let right = crate::audio::cross(forward, up);
-        // Speaker mute gates the callback, not the prepared spatial routes, so
-        // re-enabling while the computer owns input can use the current pose.
-        if transport.world() {
-            // The worker and synchronous adapter publish the same typed
-            // observations. A late result from another rig must never drive
-            // a new cabinet with a matching array index.
-            let rig = &host.ray_audio.engine.rig;
-            for (cabinet, response) in self.cabinets.iter().zip(rig) {
-                if !response.matches(cabinet) { continue; }
-                routes.voices[routes.count] = cabinet.route(position, right, response.pre_falloff);
-                routes.count += 1;
-                let kind = if response.obstruction.is_some() { "blocked" } else { "visible" };
-                segments.push(json!({"from":position,"to":response.obstruction.unwrap_or(cabinet.position),
-                    "source":cabinet.id,"kind":kind}));
-            }
-        }
-        // Full publication queues retain the previous complete routing snapshot.
-        let _ = transport.routes(routes)?;
-        let mut mic_routes=Routes::default();
-        if let Some(listener)=host.theatre.microphone_listener() {
-            let position=vector(&listener["position"])?;
-            let forward=vector(&listener["forward"])?;
-            if let Some(state)=host.ray_audio.microphone_terrain.as_ref() {
-                for (cabinet,response) in self.cabinets.iter().zip(&state.engine.rig) {
-                    if !response.matches(cabinet) { continue; }
-                    mic_routes.voices[mic_routes.count] =
-                        cabinet.microphone(position,forward,response.pre_falloff);
-                    mic_routes.count += 1;
-                }
-            }
-        }
-        let _=transport.microphone_routes(mic_routes)?;
-        let mut plate_routes=crate::audio::plate_room::RoutesPair::default();
-        if transport.world() && host.theatre.venue.is_some() {
-            let radiators=crate::theatre::basement::PLATE_RADIATORS.map(|p|host.theatre.world(p));
-            if let Some(geometry)=host.ray_audio.terrain_geometry.as_ref() {
-                plate_routes.listener=if host.ray_audio.terrain_worker.is_some(){host.ray_audio.terrain_plate.clone()}else{crate::audio::plate_room::routes(&mut self.plate_air[0],geometry.as_ref(),
-                    crate::audio::acoustic::Listener{position,forward,up},radiators,self.time,false)?};
-            }
-            if let Some(listener)=host.theatre.microphone_listener() {
-                if let Some(state)=host.ray_audio.microphone_terrain.as_ref() {if let Some(geometry)=state.terrain_geometry.as_ref() {
-                    plate_routes.microphone=if state.terrain_worker.is_some(){
-                        state.terrain_plate.clone()
-                    }else{crate::audio::plate_room::routes(&mut self.plate_air[1],geometry.as_ref(),
-                        crate::audio::acoustic::Listener{position:vector(&listener["position"])?,forward:vector(&listener["forward"])?,up:vector(&listener["up"])?},radiators,self.time,true)?};
-                }}
-            }
-        }
-        let _=transport.plate_routes(plate_routes)?;
-        // The dry routes above remain untouched. Material-aware paths are
-        // prepared separately and added by independent callback mixers.
-        let mut reflected=crate::audio::transport::ReflectionRoutes {right:crate::audio::unit(right),
-            ..Default::default()};
-        if transport.world() {
-            let mut emitters=self.cabinets.iter().map(crate::audio::reflection_routing::Emitter::cabinet)
-                .collect::<Vec<_>>();
-            if host.theatre.venue.is_some() {
-                for (i,position) in crate::theatre::basement::PLATE_RADIATORS.map(|p|host.theatre.world(p)).into_iter().enumerate() {
-                    // Same half-weighted radiation convention as PlateRoom.
-                    emitters.push(crate::audio::reflection_routing::Emitter::omni(position,4+i,0.125));
-                }
-            }
-            if let Some(geometry)=host.ray_audio.terrain_geometry.as_ref() {
-                if let Some(snapshot)=self.room_reflections.update(geometry.clone(),
-                    crate::audio::acoustic::Listener{position,forward,up},emitters.clone(),false,self.time)? {
-                    reflected.listener.copy_from_slice(&snapshot.routes[..6]);
-                }
-            }
-            if let Some(listener)=host.theatre.microphone_listener() {
-                if let Some(geometry)=host.ray_audio.microphone_terrain.as_ref().and_then(|s|s.terrain_geometry.as_ref()) {
-                    if let Some(snapshot)=self.microphone_room_reflections.update(geometry.clone(),
-                        crate::audio::acoustic::Listener {position:vector(&listener["position"])?,
-                            forward:vector(&listener["forward"])?,up:vector(&listener["up"])?},
-                        emitters,true,self.time)? {
-                        reflected.microphone.copy_from_slice(&snapshot.routes[..6]);
-                    }
-                }
-            }
-        }
-        let _=transport.reflection_routes(reflected)?;
+    fn publish_rig(&mut self, host: &Host, rig: RigRoutes) -> Result<(), String> {
+        let Some(transport) = self.transport.as_mut() else { return Ok(()) };
+        let scene = self.spatial.as_ref().ok_or("spatial state missing")?;
+        // Retain the same ordered, single-producer queues. A full queue
+        // keeps the last complete snapshot, exactly as in the callback.
+        let _ = transport.routes(rig.listener)?;
+        let _ = transport.microphone_routes(rig.microphone)?;
+        let _ = transport.plate_routes(rig.plate)?;
+        let _ = transport.reflection_routes(rig.reflections)?;
+        let segments = rig.segments;
         let peaks = transport.peaks();
-        self.theatre_audio = json!({"plate":{"destination":"plate","radiators":crate::theatre::basement::PLATE_RADIATORS.map(|p|host.theatre.world(p)),"microphone":host.theatre.microphone_listener(),"model":"kirchhoff_love_modal","mode_budget":crate::audio::plate::MODE_BUDGET},"enabled":transport.world()&&transport.speakers(),"playing":transport.playing(),"cabinets":self.cabinets.iter().map(|c|json!({"id":c.id,"bus":c.bus,"position":c.position,"forward":c.forward,"up":c.up,"horizontal":c.horizontal,"vertical":c.vertical,"omni":c.bus==1,"peak":peaks[c.bus],"gain":c.gain*c.band_gain[if c.bus==1{0}else{1}]})).collect::<Vec<_>>(),"segments":segments});
+        self.theatre_audio = json!({"plate":{"destination":"plate","radiators":crate::theatre::basement::PLATE_RADIATORS.map(|p|host.theatre.world(p)),"microphone":host.theatre.microphone_listener(),"model":"kirchhoff_love_modal","mode_budget":crate::audio::plate::MODE_BUDGET},"enabled":transport.world()&&transport.speakers(),"playing":transport.playing(),"cabinets":scene.cabinets.iter().map(|c|json!({"id":c.id,"bus":c.bus,"position":c.position,"forward":c.forward,"up":c.up,"horizontal":c.horizontal,"vertical":c.vertical,"omni":c.bus==1,"peak":peaks[c.bus],"gain":c.gain*c.band_gain[if c.bus==1{0}else{1}]})).collect::<Vec<_>>(),"segments":segments});
         Ok(())
     }
     fn close(&mut self, host: &mut Host, failure: Option<&str>) -> Result<(), String> {
@@ -931,7 +926,7 @@ impl State {
             transport.set_playing(false);
             transport.set_recording(false);
         }
-        let mut first = self.ambience.close(host).err();
+        let mut first = self.spatial.as_mut().and_then(|scene| scene.ambience.close(host).err());
         if let Err(e)=host.invoke("BirdSystem.Close", Value::Null) { first.get_or_insert(e); }
         if let Some(sound) = self.sound.clone() {
             let id = sound["entity"].as_u64().ok_or("sound Entity required")?;
@@ -951,6 +946,9 @@ impl State {
                 Ok(Value::Null)
             };
             self.report = json!({"native":native.unwrap_or_else(|error|json!({"error":error})),"vm":vm.unwrap_or_else(|error|json!({"error":error})),"transport":self.playback_status(),"source_count_max":self.source_count_max,"simulated_seconds":self.time});
+            if let Some(check) = &self.source_check {
+                self.report["source_check"] = check.report();
+            }
             // Preserve all ownership on failure; never drop a VM while the
             // native callback might still be using its transferred output.
             if native_owned {
@@ -977,25 +975,15 @@ impl State {
             if self.capture.is_none(){self.transport=None;self.capture_pending.clear();}
             self.recording=false;
             self.virtual_mic_available=false;
-            self.cabinets.clear();
             self.theatre_audio = Value::Null;
-            self.plate_air=Default::default();
-            self.room_reflections=Default::default();
-            self.microphone_room_reflections=Default::default();
-            self.ambient_reflections=Default::default();
-            self.microphone_ambient_reflections=Default::default();
         } else if let Err(error)=self.finish_capture_close(host) {
             first.get_or_insert(error);
         }
         self.desktop_capture=Default::default();
         self.desktop_available=false;
         self.desktop_error=None;
-        self.desktop_revision=None;
-        self.geometry_worker=None;
-        self.microphone_geometry_worker=None;
-        self.microphone_geometry=None;
-        self.microphone_batch_active=false;
-        self.next_microphone_geometry_capture=0.;
+        self.playback_document=None;
+        self.primed_playback=None;
         if let Err(error) = host.invoke("RayTracedAudioSystem.Invalidate", Value::Null) {
             first.get_or_insert(error);
         }
@@ -1013,12 +1001,249 @@ impl State {
             }
             self.event = None;
         }
-        self.geometry = None;
-        self.geometry_batch_active = false;
-        self.next_geometry_capture = 0.;
+        self.spatial = None;
         Ok(())
     }
 }
+
+impl Spatial {
+    fn prepare_rig(
+        &mut self, host: &Host, world: bool, time: f64,
+        position: [f64; 3], forward: [f64; 3], up: [f64; 3],
+    ) -> Result<RigRoutes, String> {
+        let mut routes = Routes::default();
+        let mut segments = Vec::new();
+        let right = crate::audio::cross(forward, up);
+        // Speaker mute gates the callback, not the prepared spatial routes, so
+        // re-enabling while the computer owns input can use the current pose.
+        if world {
+            // The worker and synchronous adapter publish the same typed
+            // observations. A late result from another rig must never drive
+            // a new cabinet with a matching array index.
+            let rig = &host.ray_audio.engine.rig;
+            for (cabinet, response) in self.cabinets.iter().zip(rig) {
+                if !response.matches(cabinet) { continue; }
+                routes.voices[routes.count] = cabinet.route(position, right, response.pre_falloff);
+                routes.count += 1;
+                let kind = if response.obstruction.is_some() { "blocked" } else { "visible" };
+                segments.push(json!({"from":position,"to":response.obstruction.unwrap_or(cabinet.position),
+                    "source":cabinet.id,"kind":kind}));
+            }
+        }
+        let mut mic_routes=Routes::default();
+        if let Some(listener)=host.theatre.microphone_listener() {
+            let position=vector(&listener["position"])?;
+            let forward=vector(&listener["forward"])?;
+            if let Some(state)=host.ray_audio.microphone_terrain.as_ref() {
+                for (cabinet,response) in self.cabinets.iter().zip(&state.engine.rig) {
+                    if !response.matches(cabinet) { continue; }
+                    mic_routes.voices[mic_routes.count] =
+                        cabinet.microphone(position,forward,response.pre_falloff);
+                    mic_routes.count += 1;
+                }
+            }
+        }
+        let mut plate_routes=crate::audio::plate_room::RoutesPair::default();
+        if world && host.theatre.venue.is_some() {
+            let radiators=crate::theatre::basement::PLATE_RADIATORS.map(|p|host.theatre.world(p));
+            if let Some(geometry)=host.ray_audio.terrain_geometry.as_ref() {
+                plate_routes.listener=if host.ray_audio.terrain_worker.is_some(){host.ray_audio.terrain_plate.clone()}else{crate::audio::plate_room::routes(&mut self.plate_air[0],geometry.as_ref(),
+                    crate::audio::acoustic::Listener{position,forward,up},radiators,time,false)?};
+            }
+            if let Some(listener)=host.theatre.microphone_listener() {
+                if let Some(state)=host.ray_audio.microphone_terrain.as_ref() {if let Some(geometry)=state.terrain_geometry.as_ref() {
+                    plate_routes.microphone=if state.terrain_worker.is_some(){
+                        state.terrain_plate.clone()
+                    }else{crate::audio::plate_room::routes(&mut self.plate_air[1],geometry.as_ref(),
+                        crate::audio::acoustic::Listener{position:vector(&listener["position"])?,forward:vector(&listener["forward"])?,up:vector(&listener["up"])?},radiators,time,true)?};
+                }}
+            }
+        }
+        // The dry routes above remain untouched. Material-aware paths are
+        // prepared separately and added by independent callback mixers.
+        let mut reflected=crate::audio::transport::ReflectionRoutes {right:crate::audio::unit(right),
+            ..Default::default()};
+        if world {
+            let mut emitters=self.cabinets.iter().map(crate::audio::reflection_routing::Emitter::cabinet)
+                .collect::<Vec<_>>();
+            if host.theatre.venue.is_some() {
+                for (i,position) in crate::theatre::basement::PLATE_RADIATORS.map(|p|host.theatre.world(p)).into_iter().enumerate() {
+                    // Same half-weighted radiation convention as PlateRoom.
+                    emitters.push(crate::audio::reflection_routing::Emitter::omni(position,4+i,0.125));
+                }
+            }
+            if let Some(geometry)=host.ray_audio.terrain_geometry.as_ref() {
+                if let Some(snapshot)=self.room_reflections.update(geometry.clone(),
+                    crate::audio::acoustic::Listener{position,forward,up},emitters.clone(),false,time)? {
+                    reflected.listener.copy_from_slice(&snapshot.routes[..6]);
+                }
+            }
+            if let Some(listener)=host.theatre.microphone_listener() {
+                if let Some(geometry)=host.ray_audio.microphone_terrain.as_ref().and_then(|s|s.terrain_geometry.as_ref()) {
+                    if let Some(snapshot)=self.microphone_room_reflections.update(geometry.clone(),
+                        crate::audio::acoustic::Listener {position:vector(&listener["position"])?,
+                            forward:vector(&listener["forward"])?,up:vector(&listener["up"])?},
+                        emitters,true,time)? {
+                        reflected.microphone.copy_from_slice(&snapshot.routes[..6]);
+                    }
+                }
+            }
+        }
+        Ok(RigRoutes { listener: routes, microphone: mic_routes, plate: plate_routes,
+            reflections: reflected, segments })
+    }
+
+    fn prepare(
+        &mut self, host: &mut Host, event: Value,
+        position: [f64; 3], forward: [f64; 3], up: [f64; 3],
+        dt: f64, time: f64, rate: u64, world: bool,
+        check: Option<&mut ambience::SourceCheck>,
+    ) -> Result<(Value, Value, RigRoutes, usize), String> {
+        // Fade direct ambient beds and birds; speaker and microphone routing stay independent.
+        self.noise_cancellation = if host.audio_workstation.noise_canceling_active() {
+            (self.noise_cancellation + dt / 0.35).min(1.)
+        } else { 0. };
+        let birds = host.invoke(
+            "BirdSystem.Step",
+            json!({"position":position,"up":up,"dt":dt,"time":time}),
+        )?;
+        host.invoke("AudicleSystem.Resume", event)?;
+        let ambient = self.ambience.step(host, position, up, time)?;
+        let mut sources = birds["sources"].as_array().ok_or("bird sources required")?.clone();
+        sources.extend(ambient.iter().cloned());
+        host.audio_visualizer.sources=json!(sources);
+        let source_count = sources.len();
+        let async_geometry=crate::platform_profile::CURRENT.scene_workers() && !cfg!(test)
+            && std::env::var("WORMWOOD_GAME_ACOUSTICS_SYNC").as_deref()!=Ok("1");
+        if async_geometry && self.geometry_worker.is_none(){
+            self.geometry_worker=Some(crate::base_system::layer_two::terrain_geometry_system::Worker::start()?);
+        }
+        // A batch keeps its immutable geometry until publication, including
+        // while a newer accepted snapshot is constructed in the background.
+        if !self.geometry_batch_active {
+            if let Some(worker)=self.geometry_worker.as_mut(){
+                if let Some(geometry)=worker.poll()?{self.geometry=Some(std::sync::Arc::new(geometry));}
+            }
+        }
+        if self.geometry.is_none() {
+            self.geometry=Some(std::sync::Arc::new(host.invoke("TerrainGeometrySystem.Capture",json!({"position":position,"time":time}))?));
+            self.next_geometry_capture=time+0.4;
+        } else if !self.geometry_batch_active && time>=self.next_geometry_capture {
+            if let Some(worker)=self.geometry_worker.as_mut(){
+                if !worker.busy {
+                    worker.submit(host.acoustic_capture_inputs(&json!({"position":position,"time":time}))?)?;
+                    self.next_geometry_capture=time+0.4;
+                }
+            } else {
+                self.geometry=Some(std::sync::Arc::new(host.invoke("TerrainGeometrySystem.Capture",json!({"position":position,"time":time}))?));
+                self.next_geometry_capture=time+0.4;
+            }
+        }
+        let geometry = self
+            .geometry
+            .as_ref()
+            .ok_or("environment geometry missing")?;
+        let listener = json!({"position":position,"forward":forward,"up":up});
+        let rays=host.advance_terrain_audio(geometry,&listener,&Value::Array(sources.clone()),time,&self.cabinets)?;
+        let mic_listener=host.theatre.microphone_listener();
+        if let Some(mic)=mic_listener.as_ref() {
+            // Listener-relative invisible wind/insect sources are duplicated
+            // at the capsule, never inserted into the player's source list.
+            let mic_ambient=self.ambience.microphone_sources(host,vector(&mic["position"])?,vector(&mic["up"])?,time)?;
+            let mut mic_sources=birds["sources"].as_array().ok_or("bird sources required")?.clone();
+            mic_sources.extend(mic_ambient.iter().cloned());
+            // The receiver keeps geometry around its own capsule even when
+            // the player walks beyond the theatre's capture radius.
+            if async_geometry && self.microphone_geometry_worker.is_none() {
+                self.microphone_geometry_worker=Some(crate::base_system::layer_two::terrain_geometry_system::Worker::start()?);
+            }
+            if !self.microphone_batch_active {
+                if let Some(worker)=self.microphone_geometry_worker.as_mut() {
+                    if let Some(g)=worker.poll()? {self.microphone_geometry=Some(std::sync::Arc::new(g));}
+                }
+            }
+            if self.microphone_geometry.is_none() {
+                self.microphone_geometry=Some(std::sync::Arc::new(host.invoke("TerrainGeometrySystem.Capture",json!({"position":mic["position"],"time":time}))?));
+                self.next_microphone_geometry_capture=time+0.4;
+            } else if !self.microphone_batch_active && time>=self.next_microphone_geometry_capture {
+                if let Some(worker)=self.microphone_geometry_worker.as_mut() {
+                    if !worker.busy {worker.submit(host.acoustic_capture_inputs(&json!({"position":mic["position"],"time":time}))?)?;self.next_microphone_geometry_capture=time+0.4;}
+                } else {
+                    self.microphone_geometry=Some(std::sync::Arc::new(host.invoke("TerrainGeometrySystem.Capture",json!({"position":mic["position"],"time":time}))?));
+                    self.next_microphone_geometry_capture=time+0.4;
+                }
+            }
+            let mic_rays=host.advance_terrain_microphone(self.microphone_geometry.as_ref().unwrap(),mic,&Value::Array(mic_sources.clone()),time,&self.cabinets)?;
+            self.microphone_batch_active=mic_rays["batch_active"].as_bool().ok_or("microphone batch state required")?;
+            let mut mic_routes=host.invoke("SoundPhysicsSystem.ApplyMicrophone",json!({"listener":mic,"sources":mic_rays["sources"],"sample_rate":rate}))?;
+            if let Some(rows)=mic_routes["sources"].as_array_mut() {
+                rows.retain(|r|mic_sources.iter().any(|s|s["id"]==r["id"]));
+                for row in rows {
+                    if let Some(source)=mic_ambient.iter().find(|s|s["id"]==row["id"]) {
+                        row["gain"]=json!(row["gain"].as_f64().unwrap_or(0.)*source["ambient_gain"].as_f64().unwrap_or(0.));
+                    }
+                }
+            }
+            host.invoke("ChuckConnectionSystem.SetMicrophoneRoutes",mic_routes)?;
+            if let Some(geometry)=host.ray_audio.microphone_terrain.as_ref().and_then(|s|s.terrain_geometry.as_ref()).cloned() {
+                let emitters=reflected_emitters(&mic_rays["sources"],&mic_sources,&mic_ambient)?;
+                if let Some(snapshot)=self.microphone_ambient_reflections.update(geometry,
+                    crate::audio::acoustic::Listener {position:vector(&mic["position"])?,
+                        forward:vector(&mic["forward"])?,up:vector(&mic["up"])?},
+                    emitters,true,time)? {
+                    host.chuck.set_reflection_routes(snapshot,true)?;
+                }
+            }
+        } else {
+            host.invoke("ChuckConnectionSystem.SetMicrophoneRoutes",json!({"sources":[],"available":false}))?;
+            host.chuck.set_reflection_routes(crate::audio::reflection_routing::Snapshot::default(),true)?;
+        }
+        let batch_active = rays["batch_active"]
+            .as_bool()
+            .ok_or("ray batch state required")?;
+        if self.geometry_batch_active && !batch_active {
+            self.next_geometry_capture = time + 0.4;
+        }
+        self.geometry_batch_active = batch_active;
+        let rig = self.prepare_rig(host, world, time, position, forward, up)?;
+        let mut routes = host.invoke(
+            "SoundPhysicsSystem.Apply",
+            json!({"listener":listener,"sources":rays["sources"],"sample_rate":rate}),
+        )?;
+        // Filter stale ray publications immediately when a water source leaves.
+        if let Some(rows)=routes["sources"].as_array_mut() {
+            rows.retain(|r| sources.iter().any(|s|s["id"]==r["id"]));
+            for row in rows {
+                if self.ambience.submerged() && row["channel"] != 11 {
+                    row["hf_alpha"]=json!(1. - (-2. * std::f64::consts::PI * 600. / rate as f64).exp());
+                }
+                if let Some(source)=ambient.iter().find(|s|s["id"]==row["id"]) {
+                    row["gain"]=json!(row["gain"].as_f64().unwrap_or(0.) * source["ambient_gain"].as_f64().unwrap_or(0.) * (1. - self.noise_cancellation));
+                } else if birds["sources"].as_array().unwrap().iter().any(|source|source["id"]==row["id"]) {
+                    row["gain"]=json!(row["gain"].as_f64().unwrap_or(0.) * (1. - self.noise_cancellation));
+                }
+            }
+        }
+        if let Some(check) = check {
+            check.observe(&self.ambience, &birds, &sources, &routes);
+        }
+        host.invoke("ChuckConnectionSystem.SetRoutes", routes)?;
+        if let Some(geometry)=host.ray_audio.terrain_geometry.as_ref().cloned() {
+            let emitters=reflected_emitters(&rays["sources"],&sources,&ambient)?;
+            if let Some(mut snapshot)=self.ambient_reflections.update(geometry,
+                crate::audio::acoustic::Listener{position,forward,up},emitters,false,time)? {
+                snapshot.right=crate::audio::unit(crate::audio::cross(forward,up));
+                // This snapshot contains only listener ambience and birds.
+                // Apply the same fade to every return, including insects. The
+                // worker cache, microphone and theatre speakers stay untouched.
+                fade_ambient_returns(&mut snapshot,self.noise_cancellation);
+                host.chuck.set_reflection_routes(snapshot,false)?;
+            }
+        }
+        Ok((birds, rays["version"].clone(), rig, source_count))
+    }
+}
+
 pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Value, String> {
     host.flush_audio_preparation_events()?;
     let parent = host.active_audicle;
@@ -1029,13 +1254,17 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
         Some(state) => Some(state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)),
         None => None,
     };
-    let state = guard.as_deref_mut().unwrap_or(&mut owner);
-    let was_active = state.event.is_some() || state.sound.is_some();
+    let was_active = {
+        let state = guard.as_deref().unwrap_or(&owner);
+        state.event.is_some() || state.sound.is_some()
+    };
     let mut deferred_view = None;
     let mut deferred_native_start = None;
-    let result: Result<Value, String> = (|| match hook {
+    let result: Result<Value, String> = (|| {
+        let state = guard.as_deref_mut().unwrap_or(&mut owner);
+        match hook {
         "Status" => Ok(
-            json!({"active":state.event.is_some(),"ambient":state.ambience.snapshot(),"sample_rate":state.rate,"transport":state.playback_status(),"theatre_audio":state.theatre_audio(),"physical_input_ports":state.physical_input_ports,"desktop_audio_available":state.desktop_available,"desktop_audio_error":state.desktop_error,"virtual_mic_available":state.capture.is_some()&&state.virtual_mic_available,"virtual_microphone":host.theatre.microphone_listener(),"browser_preview":state.transport.as_ref().map(|t|state.browser_preview.status(t))}),
+            json!({"active":state.event.is_some(),"ambient":state.spatial.as_ref().map_or_else(|| ambience::State::default().snapshot(), |scene| scene.ambience.snapshot()),"sample_rate":state.rate,"transport":state.playback_status(),"theatre_audio":state.theatre_audio(),"physical_input_ports":state.physical_input_ports,"desktop_audio_available":state.desktop_available,"desktop_audio_error":state.desktop_error,"virtual_mic_available":state.capture.is_some()&&state.virtual_mic_available,"virtual_microphone":host.theatre.microphone_listener(),"browser_preview":state.transport.as_ref().map(|t|state.browser_preview.status(t))}),
         ),
         "PreviewAudio" => {
             let transport=state.transport.as_mut().ok_or("Audio preview requires an active audio device")?;
@@ -1067,8 +1296,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             let tuning_cents=crate::workstation::piano_tuning::cents(&input["tuning_cents"],pitch as u8)?;
             json!({"track":id,"pitch":pitch,"tuning_cents":tuning_cents,"velocity":velocity,"source":source})
             };
-            let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
-            if !snapshot["tracks"].as_array().is_some_and(|tracks|tracks.iter().any(|t|t["id"]==id&&t["kind"]=="midi")){return Err("MIDI input target must be an existing MIDI track".into());}
+            if !host.has_midi_track(id)?{return Err("MIDI input target must be an existing MIDI track".into());}
             if state.midi_pending.len()>=8192{return Err("MIDI input queue capacity reached".into());}
             let frame=reader.next_device_frame();
             event["capture_frame"]=json!(frame);
@@ -1094,10 +1322,9 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             state.time = 0.;
             state.rate = 0;
             state.source_count_max = 0;
+            state.source_check = (world && host.verify_session && host.close_after_frames().is_some())
+                .then(ambience::SourceCheck::default);
             state.report = Value::Null;
-            state.geometry = None;
-            state.geometry_batch_active = false;
-            state.next_geometry_capture = 0.;
             let event = host.invoke("AudicleSystem.Create", Value::Null)?;
             state.event = Some(event.clone());
             let sound = host.invoke(
@@ -1146,15 +1373,15 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             transport.set_monitoring(true);
             transport.set_world(world);
             if host.system_enabled("WorkstationDataSystem"){
-                let document=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
-                let zero=document["timeline_zero_seconds"].as_f64().unwrap_or(0.);
+                let zero = host.transport_snapshot(None)?.timeline_zero_seconds;
                 transport.initialize_origin((zero*state.rate as f64).round()as u64)?;
             }
-            state.cabinets = host.theatre.cabinets();
-            if state.cabinets.len() > crate::audio::line_array::MAX_CABINETS {
+            let scene = state.spatial.insert(Box::default());
+            scene.cabinets = host.theatre.cabinets();
+            if scene.cabinets.len() > crate::audio::line_array::MAX_CABINETS {
                 return Err("theatre cabinet budget exceeded".into());
             }
-            for cabinet in &state.cabinets {
+            for cabinet in &scene.cabinets {
                 cabinet.validate()?;
             }
             state.transport = Some(transport);
@@ -1323,16 +1550,12 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 .event
                 .clone()
                 .ok_or("environment audio not prepared")?;
-            host.invoke("AudicleSystem.Resume", event)?;
+            host.invoke("AudicleSystem.Resume", event.clone())?;
             let dt = input["dt"]
                 .as_f64()
                 .filter(|n| n.is_finite() && (0.0..=0.1).contains(n))
                 .ok_or("bounded audio frame time required")?;
             state.time += dt;
-            // Fade direct ambient beds and birds; speaker and microphone routing stay independent.
-            state.noise_cancellation = if host.audio_workstation.noise_canceling_active() {
-                (state.noise_cancellation + dt / 0.35).min(1.)
-            } else { 0. };
             let position = vector(&input["position"])?;
             let forward = vector(&input["forward"])?;
             let up = vector(&input["up"])?;
@@ -1343,149 +1566,30 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             if host.invoke(&format!("{}.RouteChanged", backend()), sound)? == true {
                 return Err("native audio route changed".into());
             }
-            let birds = host.invoke(
-                "BirdSystem.Step",
-                json!({"position":position,"up":up,"dt":dt,"time":state.time}),
-            )?;
-            host.invoke("AudicleSystem.Resume", state.event.clone().unwrap())?;
-            let ambient = state.ambience.step(host, position, up, state.time)?;
-            let mut sources = birds["sources"].as_array().ok_or("bird sources required")?.clone();
-            sources.extend(ambient.iter().cloned());
-            host.audio_visualizer.sources=json!(sources);
-            state.source_count_max = state.source_count_max.max(sources.len());
-            let async_geometry=crate::platform_profile::CURRENT.scene_workers() && !cfg!(test)
-                && std::env::var("WORMWOOD_GAME_ACOUSTICS_SYNC").as_deref()!=Ok("1");
-            if async_geometry && state.geometry_worker.is_none(){
-                state.geometry_worker=Some(crate::base_system::layer_two::terrain_geometry_system::Worker::start()?);
-            }
-            // A batch keeps its immutable geometry until publication, including
-            // while a newer accepted snapshot is constructed in the background.
-            if !state.geometry_batch_active {
-                if let Some(worker)=state.geometry_worker.as_mut(){
-                    if let Some(geometry)=worker.poll()?{state.geometry=Some(std::sync::Arc::new(geometry));}
-                }
-            }
-            if state.geometry.is_none() {
-                state.geometry=Some(std::sync::Arc::new(host.invoke("TerrainGeometrySystem.Capture",json!({"position":position,"time":state.time}))?));
-                state.next_geometry_capture=state.time+0.4;
-            } else if !state.geometry_batch_active && state.time>=state.next_geometry_capture {
-                if let Some(worker)=state.geometry_worker.as_mut(){
-                    if !worker.busy {
-                        worker.submit(host.acoustic_capture_inputs(&json!({"position":position,"time":state.time}))?)?;
-                        state.next_geometry_capture=state.time+0.4;
-                    }
-                } else {
-                    state.geometry=Some(std::sync::Arc::new(host.invoke("TerrainGeometrySystem.Capture",json!({"position":position,"time":state.time}))?));
-                    state.next_geometry_capture=state.time+0.4;
-                }
-            }
-            let geometry = state
-                .geometry
-                .as_ref()
-                .ok_or("environment geometry missing")?;
-            let listener = json!({"position":position,"forward":forward,"up":up});
-            let rays=host.advance_terrain_audio(geometry,&listener,&Value::Array(sources.clone()),state.time,&state.cabinets)?;
-            let mic_listener=host.theatre.microphone_listener();
-            if let Some(mic)=mic_listener.as_ref() {
-                // Listener-relative invisible wind/insect sources are duplicated
-                // at the capsule, never inserted into the player's source list.
-                let mic_ambient=state.ambience.microphone_sources(host,vector(&mic["position"])?,vector(&mic["up"])?,state.time)?;
-                let mut mic_sources=birds["sources"].as_array().ok_or("bird sources required")?.clone();
-                mic_sources.extend(mic_ambient.iter().cloned());
-                // The receiver keeps geometry around its own capsule even when
-                // the player walks beyond the theatre's capture radius.
-                if async_geometry && state.microphone_geometry_worker.is_none() {
-                    state.microphone_geometry_worker=Some(crate::base_system::layer_two::terrain_geometry_system::Worker::start()?);
-                }
-                if !state.microphone_batch_active {
-                    if let Some(worker)=state.microphone_geometry_worker.as_mut() {
-                        if let Some(g)=worker.poll()? {state.microphone_geometry=Some(std::sync::Arc::new(g));}
-                    }
-                }
-                if state.microphone_geometry.is_none() {
-                    state.microphone_geometry=Some(std::sync::Arc::new(host.invoke("TerrainGeometrySystem.Capture",json!({"position":mic["position"],"time":state.time}))?));
-                    state.next_microphone_geometry_capture=state.time+0.4;
-                } else if !state.microphone_batch_active && state.time>=state.next_microphone_geometry_capture {
-                    if let Some(worker)=state.microphone_geometry_worker.as_mut() {
-                        if !worker.busy {worker.submit(host.acoustic_capture_inputs(&json!({"position":mic["position"],"time":state.time}))?)?;state.next_microphone_geometry_capture=state.time+0.4;}
-                    } else {
-                        state.microphone_geometry=Some(std::sync::Arc::new(host.invoke("TerrainGeometrySystem.Capture",json!({"position":mic["position"],"time":state.time}))?));
-                        state.next_microphone_geometry_capture=state.time+0.4;
-                    }
-                }
-                let mic_rays=host.advance_terrain_microphone(state.microphone_geometry.as_ref().unwrap(),mic,&Value::Array(mic_sources.clone()),state.time,&state.cabinets)?;
-                state.microphone_batch_active=mic_rays["batch_active"].as_bool().ok_or("microphone batch state required")?;
-                let mut mic_routes=host.invoke("SoundPhysicsSystem.ApplyMicrophone",json!({"listener":mic,"sources":mic_rays["sources"],"sample_rate":state.rate}))?;
-                if let Some(rows)=mic_routes["sources"].as_array_mut() {
-                    rows.retain(|r|mic_sources.iter().any(|s|s["id"]==r["id"]));
-                    for row in rows {
-                        if let Some(source)=mic_ambient.iter().find(|s|s["id"]==row["id"]) {
-                            row["gain"]=json!(row["gain"].as_f64().unwrap_or(0.)*source["ambient_gain"].as_f64().unwrap_or(0.));
-                        }
-                    }
-                }
-                host.invoke("ChuckConnectionSystem.SetMicrophoneRoutes",mic_routes)?;
-                if let Some(geometry)=host.ray_audio.microphone_terrain.as_ref().and_then(|s|s.terrain_geometry.as_ref()).cloned() {
-                    let emitters=reflected_emitters(&mic_rays["sources"],&mic_sources,&mic_ambient)?;
-                    if let Some(snapshot)=state.microphone_ambient_reflections.update(geometry,
-                        crate::audio::acoustic::Listener {position:vector(&mic["position"])?,
-                            forward:vector(&mic["forward"])?,up:vector(&mic["up"])?},
-                        emitters,true,state.time)? {
-                        host.chuck.set_reflection_routes(snapshot,true)?;
-                    }
-                }
-            } else {
-                host.invoke("ChuckConnectionSystem.SetMicrophoneRoutes",json!({"sources":[],"available":false}))?;
-                host.chuck.set_reflection_routes(crate::audio::reflection_routing::Snapshot::default(),true)?;
-            }
-            let batch_active = rays["batch_active"]
-                .as_bool()
-                .ok_or("ray batch state required")?;
-            if state.geometry_batch_active && !batch_active {
-                state.next_geometry_capture = state.time + 0.4;
-            }
-            state.geometry_batch_active = batch_active;
-            state.update_rig(host, position, forward, up)?;
+            let time = state.time;
+            let world = state.transport.as_ref().is_some_and(Producer::world);
+            let rate = state.rate;
+            let mut scene = state.spatial.take().ok_or("spatial state missing")?;
+            let mut check = state.source_check.take();
+            drop(guard.take());
+            let frame = scene.prepare(host, event, position, forward, up, dt, time, rate, world, check.as_mut());
+            guard = shared.as_ref().map(|state| state.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+            let state = guard.as_deref_mut().unwrap_or(&mut owner);
+            // Restore ownership before propagating errors so close can retire
+            // every Entity, worker and active sound even on a failed frame.
+            state.spatial = Some(scene);
+            state.source_check = check;
+            let (birds, version, rig, source_count) = frame?;
+            state.source_count_max = state.source_count_max.max(source_count);
+            state.publish_rig(host, rig)?;
             state.pump_output(host)?;
-            let mut routes = host.invoke(
-                "SoundPhysicsSystem.Apply",
-                json!({"listener":listener,"sources":rays["sources"],"sample_rate":state.rate}),
-            )?;
-            // Filter stale ray publications immediately when a water source leaves.
-            if let Some(rows)=routes["sources"].as_array_mut() {
-                rows.retain(|r| sources.iter().any(|s|s["id"]==r["id"]));
-                for row in rows {
-                    if state.ambience.submerged() && row["channel"] != 11 {
-                        row["hf_alpha"]=json!(1. - (-2. * std::f64::consts::PI * 600. / state.rate as f64).exp());
-                    }
-                    if let Some(source)=ambient.iter().find(|s|s["id"]==row["id"]) {
-                        row["gain"]=json!(row["gain"].as_f64().unwrap_or(0.) * source["ambient_gain"].as_f64().unwrap_or(0.) * (1. - state.noise_cancellation));
-                    } else if birds["sources"].as_array().unwrap().iter().any(|source|source["id"]==row["id"]) {
-                        row["gain"]=json!(row["gain"].as_f64().unwrap_or(0.) * (1. - state.noise_cancellation));
-                    }
-                }
-            }
-            host.invoke("ChuckConnectionSystem.SetRoutes", routes)?;
-            if let Some(geometry)=host.ray_audio.terrain_geometry.as_ref().cloned() {
-                let emitters=reflected_emitters(&rays["sources"],&sources,&ambient)?;
-                if let Some(mut snapshot)=state.ambient_reflections.update(geometry,
-                    crate::audio::acoustic::Listener{position,forward,up},emitters,false,state.time)? {
-                    snapshot.right=crate::audio::unit(crate::audio::cross(forward,up));
-                    // Scale the published copy, keeping the worker's cached routes unmodified.
-                    for source in birds["sources"].as_array().unwrap() {
-                        if let Some(bus)=source["channel"].as_u64().and_then(|bus|usize::try_from(bus).ok()) {
-                            if let Some(route)=snapshot.routes.get_mut(bus) {
-                                route.gain *= (1. - state.noise_cancellation) as f32;
-                            }
-                        }
-                    }
-                    host.chuck.set_reflection_routes(snapshot,false)?;
-                }
-            }
+            let theatre = state.theatre_audio();
+            let transport = state.playback_status();
+            drop(guard.take());
             if input["view"].is_object() {
                 let mut view = input["view"].clone();
-                view["time"] = json!(state.time);
-                view["theatre_audio"] = state.theatre_audio();
+                view["time"] = json!(time);
+                view["theatre_audio"] = theatre.clone();
                 let mut instances = view["instances"].as_array().cloned().unwrap_or_default();
                 instances.extend(
                     birds["instances"]
@@ -1498,7 +1602,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 deferred_view = Some(view);
             }
             Ok(
-                json!({"instances":birds["instances"],"time":state.time,"audio_version":rays["version"],"transport":state.playback_status(),"theatre_audio":state.theatre_audio()}),
+                json!({"instances":birds["instances"],"time":time,"audio_version":version,"transport":transport,"theatre_audio":theatre}),
             )
         }
         "Close" => {
@@ -1506,6 +1610,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
             Ok(state.report.clone())
         }
         _ => Err("unknown environment audio hook".into()),
+        }
     })();
     // Native graphics submission can block for shader preparation. Release
     // audio ownership before invoking it so the preparation worker continues.
@@ -1631,6 +1736,88 @@ mod source_observation_tests {
         let retained=state.capture.as_ref().unwrap().available()+state.capture_pending.len()+state.playback_status()["queued_frames"].as_u64().unwrap() as usize;
         assert_eq!(retained,1,"the callback frame remains owned for ordinary cleanup");
         drop(state);drop(host);let _=std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn primed_playback_keeps_first_attack_and_bypasses_live_inputs() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let directory = std::env::temp_dir().join(format!("wormwood-primed-playback-{}",crate::platform_runtime::process_id()));
+        let mut host = Host::load_paths(root, &directory).unwrap();
+        let mut edit = |hook: &str, mut request: Value| {
+            request["document_revision"] = json!(host.transport_snapshot(None).unwrap().revision);
+            host.invoke(hook, request).unwrap();
+        };
+        edit("WorkstationDataSystem.PutTrack",json!({"id":"a","name":"Audio","kind":"audio"}));
+        edit("WorkstationDataSystem.SetTrackMix",json!({"id":"a","output_bus_l":"L","output_bus_r":"R"}));
+        let mut samples = vec![0f32;48000];
+        samples[0] = 0.25;
+        edit("WorkstationDataSystem.PutSource",json!({"id":"src","sample_rate":48000,"channels":1,"samples":samples}));
+        edit("WorkstationDataSystem.PutClip",json!({"id":"c","track":"a","kind":"audio","source":"src","start_seconds":0.,"source_offset_seconds":0.,"duration_seconds":1.}));
+        let mut state = State::default();
+        let mut output = state.test_prepare_transport(48000, Value::Null);
+        state.preparation_block_frames = 128;
+        state.preparation_active = true;
+        let mut capture = state.test_attach_capture();
+        let t = state.transport.as_mut().unwrap();
+        t.set_monitoring(true);
+        t.set_preparation_quantum(128);
+        t.set_loop(true, 0, 64).unwrap();
+        state.control_capture(&mut host, "play", Some(0)).unwrap();
+        assert_eq!(state.playback_status()["queued_frames"],128);
+        let generation = state.transport.as_ref().unwrap().generation();
+        // No microphone frames yet. Fill one more block and prove that
+        // repeated pumps cannot advance the song past the normal limit.
+        for _ in 0..2 {
+            state.pump(&mut host, false).unwrap();
+            assert_eq!(state.playback_status()["queued_frames"],256);
+        }
+        // Let two callbacks run before the next producer tick. The two
+        // captured blocks must still be accepted once each, even at a wrap.
+        for _ in 0..2 {
+            output.begin_block();
+            for i in 0..128 {
+                assert!(capture.push(crate::audio::input_capture::Frame {
+                    generation, playing:true, playback_position:output.capture_position().0,
+                    playback_sequence:output.capture_sequence(), ..Default::default()
+                }));
+                let expected = if i % 64 == 0 { 0.25 } else { 0. };
+                assert!((output.frame()[0] - expected).abs() < 1e-5, "sample {i}");
+            }
+            output.end_block(128);
+        }
+        state.pump(&mut host, false).unwrap();
+        assert_eq!(state.capture_blocks.len(), 2);
+        assert_eq!(state.monitor_skipped_frames, 0);
+        assert_eq!(state.playback_status()["queued_frames"],256);
+        assert_eq!(state.playback_status()["underruns"], 0);
+        // Continuous fader changes must leave the song primed. Existing
+        // queued samples play once before the new level reaches the device.
+        for (i, gain) in [0.5, 0.25, 0.75].into_iter().enumerate() {
+            let revision = host.transport_snapshot(None).unwrap().revision;
+            host.invoke("WorkstationDataSystem.SetTrackMix",
+                json!({"document_revision":revision,"id":"a","gain":gain})).unwrap();
+            output.begin_block();
+            let expected_gain = [1., 1., 0.5][i];
+            for sample in 0..128 {
+                let expected=if sample%64==0 {0.25*expected_gain} else {0.};
+                assert!((output.frame()[0]-expected).abs()<1e-5);
+            }
+            output.end_block(128);
+            state.pump(&mut host, false).unwrap();
+            assert_eq!(state.primed_playback, Some(generation));
+            assert_eq!(state.playback_status()["queued_frames"],256);
+            assert_eq!(state.playback_status()["underruns"],0);
+        }
+        let revision = host.transport_snapshot(None).unwrap().revision;
+        host.invoke("WorkstationDataSystem.SetTrackMix",
+            json!({"document_revision":revision,"id":"a","input_monitor_mode":2})).unwrap();
+        state.pump(&mut host, false).unwrap();
+        assert_eq!(state.primed_playback, None);
+        state.control_capture(&mut host, "stop", None).unwrap();
+        state.control_capture(&mut host, "play", Some(0)).unwrap();
+        output.begin_block();
+        assert_eq!(state.playback_status()["queued_frames"],0);
+        drop(state); drop(host); let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

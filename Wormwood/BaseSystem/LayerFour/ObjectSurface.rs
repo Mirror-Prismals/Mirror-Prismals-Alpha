@@ -4,9 +4,13 @@ pub(crate) type Surface=[f32;3]; // u, v, tag (zero retains RGB)
 pub(crate) fn parse(value:&Value,count:usize)->Result<Vec<Surface>,String>{
  if value.is_null(){return Ok(vec![[0.;3];count]);}
  let rows:Vec<Surface>=serde_json::from_value(value.clone()).map_err(|e|format!("object surface UVs: {e}"))?;
+ validate(&rows,count)?;
+ Ok(rows)
+}
+pub(crate) fn validate(rows:&[Surface],count:usize)->Result<(),String>{
  if rows.len()!=count || rows.iter().any(|v|v.iter().any(|x|!x.is_finite()) || !(v[2]==0. || (300.0..324.0).contains(&v[2]))) {return Err("invalid object surface count, UV or image tag".into());}
  for t in rows.chunks_exact(3){if t.iter().any(|v|v[2]!=t[0][2]){return Err("object image tag must be constant on a triangle".into());}}
- Ok(rows)
+ Ok(())
 }
 pub(crate) fn project(vertices:&[[f32;6]],surfaces:&[[f32;4]],view:&Value)->Vec<[f32;24]>{
  debug_assert_eq!(vertices.len(),surfaces.len());

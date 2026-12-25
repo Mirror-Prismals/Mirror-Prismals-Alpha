@@ -18,6 +18,6 @@
   "default_walk_scale": 0.25,
   "direction_double_tap_seconds": 0.28,
   "flight_double_tap_seconds": 0.32,
-  "gravity": 21,
+  "gravity": 23.5,
   "jump_speed": 8
 }

@@ -232,3 +232,27 @@ fn stock_vu_meter_passes_pcm_and_persists_without_audio_history() {
         assert!(host.status()["inserts"].as_array().unwrap().is_empty());
     }
 }
+
+#[test]
+fn parameter_menu_creates_a_bound_curve_and_undo_removes_both() {
+    let mut d=State::default();
+    edit(&mut d,"PutTrack",json!({"id":"audio","kind":"audio","name":"Lane"}));
+    let status=d.plugins.command(&json!({"op":"add","track":"audio","track_kind":"audio","stock":"LShaping","sample_rate":48000})).unwrap();
+    let insert=status["inserts"][0]["id"].as_u64().unwrap();
+    let mut request=json!({"id":"auto","name":"Gain","kind":"cc","insert_index":1,
+        "automation":{"track":"audio","insert":insert,"parameter":0,"clip":"a1","span":[2.,6.]}});
+    request["document_revision"]=json!(d.revision);
+    let mut invalid=request.clone();
+    invalid["automation"]["span"]=json!([2.,1.]);
+    assert!(dispatch(&mut d,"PutTrack",&invalid).is_err());
+    assert!(!d.tracks.contains_key("auto"));
+    edit(&mut d,"PutTrack",request);
+    let t=&d.tracks["auto"];
+    assert_eq!((t.cc_device_slot,t.cc_parameter_slot),(1,0));
+    assert_eq!(d.clips["a1"].start,2.);
+    let snap=dispatch(&mut d,"Snapshot",&json!({})).unwrap();
+    assert_eq!(snap["clips"][0]["points"][1]["offset_seconds"],4.);
+    assert_eq!(snap["clips"][0]["points"][0]["value"],0.5);
+    edit(&mut d,"Undo",json!({}));
+    assert!(!d.tracks.contains_key("auto") && !d.clips.contains_key("a1"));
+}

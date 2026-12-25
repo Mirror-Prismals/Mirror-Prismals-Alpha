@@ -8,7 +8,10 @@ pub(crate) fn presentation(root:&std::path::Path,open:bool,music:bool){
  // Changing the song must not cancel an already requested button cue.
  if !open{GENERATION.fetch_add(1,Ordering::Relaxed);}
  else{for name in ["button_hover","button_click"]{cue(root,format!("Procedures/chuck/daw/{name}.ck"),0.);}}
- if let Err(e)=crate::native_services::native_ui_audio(&serde_json::json!({"onboarding":open,"song":if open&&music{Some(root.join("Procedures/soundtrack/onboarding/Mornings-chill.wav"))}else{None}})){eprintln!("Onboarding audio: {e}");}
+ let song=(open&&music).then(||root.join("Procedures/soundtrack/onboarding/Mornings-chill.wav"));
+ let result=crate::native_services::native_ui_audio(&serde_json::json!({"onboarding":open,"song":&song}));
+ super::background::onboarding_source(if result.is_ok(){song}else{None});
+ if let Err(e)=result{eprintln!("Onboarding audio: {e}");}
 }
 pub(crate) fn cue(root:&std::path::Path,script:String,gain:f64){
  if gain<0.||!gain.is_finite(){return;}

@@ -88,6 +88,7 @@ std::string name;
     std::vector<std::vector<float>> safeBusBuffers;
     int safeBufferFrames = 0;
     std::atomic<bool> realtimeResetRequested{false};
+    std::atomic<uint64_t> editorTouch{0};
     std::atomic<Steinberg::int32> restartFlags{0};
     Steinberg::Vst::EventList eventList;
     Steinberg::Vst::ParameterChanges inputParameterChanges;

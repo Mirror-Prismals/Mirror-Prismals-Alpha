@@ -73,31 +73,52 @@ fn coordinate(i: usize) -> (f64, f64) {
 #[derive(Clone,Copy)]
 struct Geography { wet:bool,bed:f64,shore:f64,direction:V2,dry_distance:f64 }
 thread_local! { static GEOGRAPHY:std::cell::RefCell<std::collections::HashMap<[u64;3],Geography>>=std::cell::RefCell::new(std::collections::HashMap::new()); }
-fn geographic_sample(up:V)->Geography {let wet=crate::terrain::regions::ocean(up);let (shore,direction)=crate::terrain::regions::sea_shore(up);Geography{wet,bed:crate::terrain::height(up),shore,direction,dry_distance:crate::terrain::regions::ocean_distance(up)}}
-fn geography(up:V)->Geography {
- let evaluate=||geographic_sample(up);
+fn geographic_sample(up: V, wet: Option<bool>) -> Geography {
+    let wet = wet.unwrap_or_else(|| crate::terrain::regions::ocean(up));
+    let (shore, direction) = crate::terrain::regions::sea_shore(up);
+    Geography { wet, bed: crate::terrain::height(up), shore, direction,
+        dry_distance: crate::terrain::regions::ocean_distance(up) }
+}
+fn geography(up:V,wet:Option<bool>)->Geography {
+ let evaluate=||geographic_sample(up,wet);
  static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
  if !*ENABLED.get_or_init(||std::env::var("WORMWOOD_OCEAN_GEOGRAPHY_CACHE").as_deref()!=Ok("0")){return evaluate();}
  GEOGRAPHY.with(|cache|{let mut cache=cache.borrow_mut();let key=up.map(f64::to_bits);if let Some(value)=cache.get(&key){return *value;}let value=evaluate();if cache.len()>=16384{cache.clear();}cache.insert(key,value);value})
 }
 
+#[cfg(test)]
+thread_local! { static RING_SAMPLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+struct RingPoint {
+    position: V,
+    up: V,
+    ocean: Option<bool>,
+}
+impl RingPoint {
+    fn outside_ocean(&mut self) -> bool {
+        !*self.ocean.get_or_insert_with(|| crate::terrain::regions::ocean(self.up))
+    }
+}
 struct Ring {
-    positions: Vec<V>,
+    positions: Vec<RingPoint>,
     samples: Vec<Option<(Vertex, f64)>>,
     detailed: bool,
+    skip_redundant: bool,
 }
 impl Ring {
-    fn new(frame: Frame, radius: f64, count: usize, detailed: bool) -> Self {
+    fn new(frame: Frame, radius: f64, count: usize, detailed: bool, skip_redundant: bool) -> Self {
         let positions = (0..count)
             .map(|i| {
                 let (x, z) = coordinate(i * NEAR_SEGMENTS / count);
-                frame.world([x * radius, 0., z * radius])
+                let position = frame.world([x * radius, 0., z * radius]);
+                RingPoint { position, up: unit(position), ocean: None }
             })
             .collect();
         Self {
             positions,
             samples: vec![None; count],
             detailed,
+            skip_redundant,
         }
     }
     fn sample(
@@ -106,43 +127,28 @@ impl Ring {
         chart: Frame,
         anchor: V,
         mean: f64,
-        wave: &ocean::State,
     ) -> (Vertex, f64) {
         if let Some(sample) = self.samples[i] {
             return sample;
         }
-        let p = self.positions[i];
-        let up = unit(p);
-        let uv = chart.local(p);
-        let geo=geography(up);
+        #[cfg(test)]
+        RING_SAMPLES.with(|n| n.set(n.get()+1));
+        let point = &mut self.positions[i];
+        let up = point.up;
+        let uv = chart.local(point.position);
+        let geo = geography(up, point.ocean);
+        point.ocean = Some(geo.wet);
         let wet = geo.wet;
         // Distant dry samples need no terrain or wave evaluation. The signed
         // shore distance still locates the boundary when a triangle is clipped.
         let (height, normal, depth, signed) = if self.detailed || wet {
             let bed = geo.bed;
-            let (h, normal) = if self.detailed {
-                let (shore, direction) = (geo.shore,geo.direction);
-                let h = wave.surface([uv[0], uv[2]], mean, bed, shore);
-                let wn = wave.normal([uv[0], uv[2]], mean, bed, shore, direction.map(|v| -v));
-                (
-                    h,
-                    unit(add(
-                        up,
-                        add(
-                            mul(chart.right, wn[0] / wn[1].max(1e-6)),
-                            mul(chart.forward, wn[2] / wn[1].max(1e-6)),
-                        ),
-                    )),
-                )
-            } else {
-                // Subpixel geometric waves are replaced by mean sea level.
-                // The existing native water shader retains optical ripples.
-                (mean, up)
-            };
-            let depth = h - bed;
+            // These triangles span hundreds of metres. Interpolating individual
+            // wave slopes here stretches their Fresnel reflections across the sea.
+            let depth = mean - bed;
             (
-                h,
-                normal,
+                mean,
+                up,
                 depth.max(0.),
                 if wet { depth } else { -depth.abs() - 1. },
             )
@@ -188,11 +194,11 @@ fn triangle(
     if let Some(view) = view {
         let p = ids.map(|(outside, i)| {
             mul(
-                unit(if outside {
-                    outer.positions[i]
+                if outside {
+                    outer.positions[i].up
                 } else {
-                    inner.positions[i]
-                }),
+                    inner.positions[i].up
+                },
                 crate::terrain::RADIUS + mean,
             )
         });
@@ -206,11 +212,21 @@ fn triangle(
             return;
         }
     }
+    // Both detailed and distant samples assign strictly negative signed
+    // depth outside the ocean. clip_wet_triangle would discard this entire
+    // triangle. At mixed shores we still need all three original samples,
+    // including dry depths for the exact boundary intersections.
+    if inner.skip_redundant && ids.iter().all(|&(outside, i)| {
+        if outside { outer.positions[i].outside_ocean() }
+        else { inner.positions[i].outside_ocean() }
+    }) {
+        return;
+    }
     let source = ids.map(|(outside, i)| {
         if outside {
-            outer.sample(i, chart, anchor, mean, wave)
+            outer.sample(i, chart, anchor, mean)
         } else {
-            inner.sample(i, chart, anchor, mean, wave)
+            inner.sample(i, chart, anchor, mean)
         }
     });
     surface_mesh::clip_wet_triangle(mesh, source);
@@ -223,16 +239,17 @@ pub(super) fn append(
     mean: f64,
     wave: &ocean::State,
     view: Option<&View>,
+    skip_redundant: bool,
 ) {
     if !can_reach_ocean(focus, mean) {
         return;
     }
     let chart = surface_mesh::chart();
     let anchor = chart.local(frame.origin);
-    let mut inner = Ring::new(frame, 240., NEAR_SEGMENTS, true);
-    // Exact original inner rings preserve the local mesh seam and wave detail.
+    let mut inner = Ring::new(frame, 240., NEAR_SEGMENTS, true, skip_redundant);
+    // Exact original inner rings preserve the local mesh seam and shoreline detail.
     for radius in [480., 960., 1920., 3840., 7680., NEAR_EDGE] {
-        let mut outer = Ring::new(frame, radius, NEAR_SEGMENTS, true);
+        let mut outer = Ring::new(frame, radius, NEAR_SEGMENTS, true, skip_redundant);
         join(
             mesh, &mut inner, &mut outer, chart, anchor, mean, wave, view,
         );
@@ -252,6 +269,7 @@ pub(super) fn append(
             crate::terrain::RADIUS * angle.tan(),
             FAR_SEGMENTS,
             false,
+            skip_redundant,
         );
         join(
             mesh, &mut inner, &mut outer, chart, anchor, mean, wave, view,

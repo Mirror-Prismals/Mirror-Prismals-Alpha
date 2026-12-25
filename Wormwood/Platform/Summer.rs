@@ -18,10 +18,11 @@ mod desktop {
     }
     impl Runtime {
         pub fn open() -> Result<Self, String> {
-            let root = ["real-summer", "in-the-box"]
-                .iter()
-                .find_map(|id| crate::modding::active_package_root(id))
+            let (id, root) = ["real-summer", "in-the-box"]
+                .into_iter()
+                .find_map(|id| crate::modding::active_package_root(id).map(|root| (id, root)))
                 .ok_or("Enable Real Summer or In the Box in Mirror Mods")?;
+            crate::native_services::verify_mod_package(id, &root)?;
             let path = root
                 .join("lib/stock.dylib")
                 .canonicalize()
@@ -52,6 +53,7 @@ mod desktop {
 #[derive(Default)]
 pub(crate) struct Summer {
     pending: Value,
+    offline: bool,
     #[cfg(target_os = "macos")]
     runtime: Option<desktop::Runtime>,
     revision: Option<u64>,
@@ -59,6 +61,14 @@ pub(crate) struct Summer {
     last: Option<(u64, u64, u32)>,
 }
 impl Summer {
+    pub fn keep_offline(&mut self) {
+        self.offline = true;
+    }
+    pub fn copy_for_document(&self) -> Self {
+        let mut copy = Self::from_state(self.snapshot());
+        copy.offline = self.offline;
+        copy
+    }
     pub fn from_state(value: Value) -> Self {
         Self {
             pending: value,
@@ -80,6 +90,9 @@ impl Summer {
     }
     #[cfg(target_os = "macos")]
     fn prepare(&mut self) -> Result<&desktop::Runtime, String> {
+        if self.offline {
+            return Err("Timeline Summer is offline. Reopen the project to enable plug-ins.".into());
+        }
         if self.runtime.is_none() {
             let r = desktop::Runtime::open()?;
             if !self.pending.is_null() {
@@ -93,6 +106,7 @@ impl Summer {
         Ok(self.runtime.as_ref().unwrap())
     }
     pub fn enabled(&mut self) -> bool {
+        if self.offline { return false; }
         #[cfg(target_os = "macos")]
         if self.runtime.is_some() || !self.pending.is_null() {
             if let Ok(r) = self.prepare() {

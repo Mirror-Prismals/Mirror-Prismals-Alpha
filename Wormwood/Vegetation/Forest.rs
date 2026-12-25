@@ -3,6 +3,7 @@
 use super::{Site, State, math::*, packet::Geometry};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct Cell {
@@ -27,15 +28,37 @@ impl Crown {
         self.vertices.len() / 3 + self.impostors.len() * 2
     }
 }
+// Only roots need hashing. Children are in the same z-major order as the
+// refinement walk. Centres depend on terrain alone, never wind or foliage.
+#[derive(Default)]
+struct Node {
+    center: Option<V>,
+    children: Option<Box<[Node; 4]>>,
+}
+
+// Cache the accepted draw order, never the animated output vertices.
+struct Selection {
+    view: View,
+    range: f64,
+    budget: usize,
+    replaced: HashSet<u64>,
+    detail: f64,
+    omitted: usize,
+    visible: Vec<Arc<Crown>>,
+}
+
 #[derive(Default)]
 pub(crate) struct Forest {
-    crowns: HashMap<Cell, Option<Crown>>,
-    centers: HashMap<Cell, V>,
+    crowns: HashMap<Cell, Option<Arc<Crown>>>,
+    roots: HashMap<Cell, Node>,
+    centers: usize,
+    selection: Option<Selection>,
     revision: u64,
     season: u64,
 }
 
 /// Conservative frustum common to full trees and canopy envelopes.
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct View {
     pub eye: V,
     forward: V,
@@ -157,38 +180,44 @@ impl Cell {
             && z >= self.z
             && z < self.z + self.size
     }
-    fn candidates(
+    /// Stop at the first over-budget cell on a rejected detail pass.
+    /// Counts only increase, so the unvisited suffix can't alter that decision.
+    fn visit(
         self,
         view: &View,
         range: f64,
         detail: f64,
-        centers: &mut HashMap<Cell, V>,
-        out: &mut Vec<Cell>,
-    ) {
-        let p = *centers.entry(self).or_insert_with(|| {
+        node: &mut Node,
+        centers: &mut usize,
+        accept: &mut impl FnMut(Cell) -> bool,
+    ) -> bool {
+        let p = *node.center.get_or_insert_with(|| {
+            *centers += 1;
             let n = self.normal(0.5, 0.5);
             mul(n, crate::terrain::RADIUS + crate::terrain::height(n))
         });
         let width = self.size as f64 * 14.;
         let distance = length(sub(p, view.eye));
         if distance > range + width * 1.5 || !view.visible(p, width * 1.5 + 32.) {
-            return;
+            return true;
         }
         if self.size > 1 && (distance < width * detail || distance < 192. + width * 1.5) {
             let h = self.size / 2;
-            for z in [self.z, self.z + h] {
-                for x in [self.x, self.x + h] {
-                    Self {
-                        x,
-                        z,
-                        size: h,
-                        ..self
-                    }
-                    .candidates(view, range, detail, centers, out);
+            let children = node.children.get_or_insert_with(Default::default);
+            for (i, child) in children.iter_mut().enumerate() {
+                let cell = Self {
+                    x: self.x + (i % 2) as i64 * h,
+                    z: self.z + (i / 2) as i64 * h,
+                    size: h,
+                    ..self
+                };
+                if !cell.visit(view, range, detail, child, centers, accept) {
+                    return false;
                 }
             }
+            true
         } else {
-            out.push(self);
+            accept(self)
         }
     }
 }
@@ -203,24 +232,6 @@ impl Forest {
         replaced: &HashSet<u64>,
         out: &mut Geometry,
     ) -> Result<(), String> {
-        // A cell is excluded when it contains any already drawn site. Index
-        // the eight possible ancestors once instead of scanning every drawn
-        // site for every candidate at every detail-budget retry.
-        let indexed = std::env::var("WORMWOOD_FOREST_ANCESTORS").as_deref() != Ok("0");
-        let mut blocked = HashSet::with_capacity(if indexed { replaced.len() * 8 } else { 0 });
-        for &id in replaced.iter().filter(|_| indexed) {
-            let face = ((id >> 40) & 7) as usize;
-            let x = ((id >> 20) & ((1 << 20) - 1)) as i64 - (1 << 19);
-            let z = (id & ((1 << 20) - 1)) as i64 - (1 << 19);
-            for size in [1, 2, 4, 8, 16, 32, 64, 128] {
-                blocked.insert(Cell {
-                    face,
-                    x: x.div_euclid(size) * size,
-                    z: z.div_euclid(size) * size,
-                    size,
-                });
-            }
-        }
         let season = input["calendar"]["day_of_year"]
             .as_f64()
             .unwrap_or(180.)
@@ -228,113 +239,22 @@ impl Forest {
             ^ input["calendar"]["year"].as_u64().unwrap_or(0);
         if self.revision != state.revision || self.season != season {
             self.crowns.clear();
+            self.selection = None;
             self.revision = state.revision;
             self.season = season;
         }
-        let normal = unit(view.eye);
-        let maximum = normal.iter().map(|v| v.abs()).fold(0., f64::max);
-        if self.centers.len() > 60000 {
-            self.centers.clear();
+        if !self.selection.as_ref().is_some_and(|s| {
+            s.view == *view && s.range == range && s.budget == budget && s.replaced == *replaced
+        }) {
+            self.select(state, input, view, range, budget, replaced);
         }
-        let mut cells = Vec::new();
-        // Spend the available forest budget on finer, actual rooted sites
-        // before coarsening. The former starting ratio left distant ridges
-        // sparsely sampled even when the packet still had plenty of room.
-        let mut detail = 32.;
-        // Reduce representation uniformly if the view is exceptionally wide;
-        // never spend the budget nearest-first and drop distant hills entirely.
-        loop {
-            cells.clear();
-            for axis in 0..3 {
-                if normal[axis].abs() < maximum - range * 4. / crate::terrain::RADIUS {
-                    continue;
-                }
-                let face = axis * 2 + usize::from(normal[axis] < 0.);
-                let x = (normal[(axis + 1) % 3] / normal[axis].abs() * crate::terrain::RADIUS / 14.)
-                    .floor() as i64;
-                let z = (normal[(axis + 2) % 3] / normal[axis].abs() * crate::terrain::RADIUS / 14.)
-                    .floor() as i64;
-                let root = 128;
-                let reach = (range * 1.8 / (14. * root as f64)).ceil() as i64 + 1;
-                for rz in z.div_euclid(root) - reach..=z.div_euclid(root) + reach {
-                    for rx in x.div_euclid(root) - reach..=x.div_euclid(root) + reach {
-                        Cell {
-                            face,
-                            x: rx * root,
-                            z: rz * root,
-                            size: root,
-                        }
-                        .candidates(
-                            view,
-                            range,
-                            detail,
-                            &mut self.centers,
-                            &mut cells,
-                        );
-                    }
-                }
-            }
-            let mut triangles = 0;
-            for &cell in &cells {
-                if if indexed {
-                    blocked.contains(&cell)
-                } else {
-                    replaced.iter().any(|&id| cell.contains(id))
-                } {
-                    continue;
-                }
-                if let Some(crown) = self
-                    .crowns
-                    .entry(cell)
-                    .or_insert_with(|| build(cell, state, input))
-                {
-                    triangles += crown.triangles();
-                    if triangles > budget {
-                        break;
-                    }
-                }
-            }
-            if triangles <= budget || detail <= 0.75 {
-                break;
-            }
-            detail *= 0.80;
-        }
-        // Keep the cache local to the current view; no growth along a flight.
-        if self.crowns.len() > 12000 {
-            let keep: HashSet<_> = cells.iter().copied().collect();
-            self.crowns.retain(|k, _| keep.contains(k));
-        }
-        let limit = out.indices.len() / 3 + budget;
+        let selection = self.selection.as_ref().unwrap();
+        let detail = selection.detail;
+        let omitted = selection.omitted;
         let mut clusters = 0;
         let mut sampled_trees = 0;
-        let mut omitted = 0;
         let time = input["time"].as_f64().unwrap_or(0.);
-        for cell in cells {
-            // A coarser emergency LOD must never envelop an already drawn tree.
-            if if indexed {
-                blocked.contains(&cell)
-            } else {
-                replaced.iter().any(|&id| cell.contains(id))
-            } {
-                continue;
-            }
-            let crown = self
-                .crowns
-                .entry(cell)
-                .or_insert_with(|| build(cell, state, input));
-            let Some(crown) = crown else {
-                continue;
-            };
-            if !view.visible(
-                add(crown.origin, mul(unit(crown.origin), 12.)),
-                cell.size as f64 * 20. + 28.,
-            ) {
-                continue;
-            }
-            if out.indices.len() / 3 + crown.triangles() > limit {
-                omitted += 1;
-                continue;
-            }
+        for crown in &selection.visible {
             let shift = sub(crown.origin, view.eye);
             let start = out.vertices.len() as u32;
             for v in &crown.vertices {
@@ -349,17 +269,17 @@ impl Forest {
             for (tree, prepared, profile, cover) in &crown.impostors {
                 let (quad, tile) = prepared.quad(view.eye, *profile, *cover);
                 let start = out.vertices.len() as u32;
-                // Both bottom corners and both top corners share a height.
-                // Evaluate the trigonometric bend twice, not four times.
-                let bend_at = |index: usize| {
+                // Corners at the same height share a bend, and both heights
+                // share one evaluation of the tree's current gust.
+                let local = [0usize, 2].map(|index| {
                     let height = dot(
                         sub(quad[index].position, tree.site.origin),
                         tree.site.normal,
                     );
-                    let local = [0., height, 0.];
-                    prepared.direction(sub(tree.wind(local, time), local))
-                };
-                let bend = [bend_at(0), bend_at(2)];
+                    [0., height, 0.]
+                });
+                let moved = tree.wind_points(local, time);
+                let bend = [0usize, 1].map(|i| prepared.direction(sub(moved[i], local[i])));
                 for (index, v) in quad.into_iter().enumerate() {
                     // Keep roots fixed and share the near-tree bend phase.
                     // This is the same continuous field, evaluated on the
@@ -394,6 +314,145 @@ impl Forest {
             "cached_cells":self.crowns.len(),"budget_omitted_cells":omitted,"detail_ratio":detail,"representation":"blended multi-view silhouettes baked from connected leafy shoot meshes"});
         Ok(())
     }
+
+    fn select(
+        &mut self,
+        state: &State,
+        input: &Value,
+        view: &View,
+        range: f64,
+        budget: usize,
+        replaced: &HashSet<u64>,
+    ) {
+        // A cell is excluded when it contains any already drawn site. Index
+        // the eight possible ancestors once instead of scanning every drawn
+        // site for every candidate at every detail-budget retry.
+        let indexed = std::env::var("WORMWOOD_FOREST_ANCESTORS").as_deref() != Ok("0");
+        let mut blocked = HashSet::with_capacity(if indexed { replaced.len() * 8 } else { 0 });
+        for &id in replaced.iter().filter(|_| indexed) {
+            let face = ((id >> 40) & 7) as usize;
+            let x = ((id >> 20) & ((1 << 20) - 1)) as i64 - (1 << 19);
+            let z = (id & ((1 << 20) - 1)) as i64 - (1 << 19);
+            for size in [1, 2, 4, 8, 16, 32, 64, 128] {
+                blocked.insert(Cell {
+                    face,
+                    x: x.div_euclid(size) * size,
+                    z: z.div_euclid(size) * size,
+                    size,
+                });
+            }
+        }
+        let normal = unit(view.eye);
+        let maximum = normal.iter().map(|v| v.abs()).fold(0., f64::max);
+        if self.centers > 60000 {
+            self.roots.clear();
+            self.centers = 0;
+        }
+        let mut cells = Vec::new();
+        let mut visible = self.selection.take().map(|s| s.visible).unwrap_or_default();
+        let mut omitted;
+        // Spend the available forest budget on finer, actual rooted sites
+        // before coarsening. The former starting ratio left distant ridges
+        // sparsely sampled even when the packet still had plenty of room.
+        let mut detail = 32.;
+        // Reduce representation uniformly if the view is exceptionally wide;
+        // never spend the budget nearest-first and drop distant hills entirely.
+        loop {
+            cells.clear();
+            visible.clear();
+            omitted = 0;
+            let mut accepted = 0;
+            let mut triangles = 0;
+            let mut accept = |cell: Cell| {
+                cells.push(cell);
+                if !replaced.is_empty()
+                    && if indexed {
+                        blocked.contains(&cell)
+                    } else {
+                        replaced.iter().any(|&id| cell.contains(id))
+                    }
+                {
+                    return true;
+                }
+                if let Some(crown) = self
+                    .crowns
+                    .entry(cell)
+                    .or_insert_with(|| build(cell, state, input).map(Arc::new))
+                {
+                    let count = crown.triangles();
+                    // The original budget counts whole candidate cells before
+                    // precise culling. On the final fallback, keep scanning so
+                    // smaller visible cells can still use the remaining room.
+                    triangles += count;
+                    if triangles > budget && detail > 0.75 {
+                        return false;
+                    }
+                    if view.visible(
+                        add(crown.origin, mul(unit(crown.origin), 12.)),
+                        cell.size as f64 * 20. + 28.,
+                    ) {
+                        if accepted + count > budget {
+                            omitted += 1;
+                        } else {
+                            accepted += count;
+                            visible.push(Arc::clone(crown));
+                        }
+                    }
+                }
+                true
+            };
+            'roots: for axis in 0..3 {
+                if normal[axis].abs() < maximum - range * 4. / crate::terrain::RADIUS {
+                    continue;
+                }
+                let face = axis * 2 + usize::from(normal[axis] < 0.);
+                let x = (normal[(axis + 1) % 3] / normal[axis].abs() * crate::terrain::RADIUS / 14.)
+                    .floor() as i64;
+                let z = (normal[(axis + 2) % 3] / normal[axis].abs() * crate::terrain::RADIUS / 14.)
+                    .floor() as i64;
+                let root = 128;
+                let reach = (range * 1.8 / (14. * root as f64)).ceil() as i64 + 1;
+                for rz in z.div_euclid(root) - reach..=z.div_euclid(root) + reach {
+                    for rx in x.div_euclid(root) - reach..=x.div_euclid(root) + reach {
+                        let cell = Cell {
+                            face,
+                            x: rx * root,
+                            z: rz * root,
+                            size: root,
+                        };
+                        if !cell.visit(
+                            view,
+                            range,
+                            detail,
+                            self.roots.entry(cell).or_default(),
+                            &mut self.centers,
+                            &mut accept,
+                        ) {
+                            break 'roots;
+                        }
+                    }
+                }
+            }
+            if triangles <= budget || detail <= 0.75 {
+                break;
+            }
+            detail *= 0.80;
+        }
+        // Keep the cache local to the current view; no growth along a flight.
+        if self.crowns.len() > 12000 {
+            let keep: HashSet<_> = cells.iter().copied().collect();
+            self.crowns.retain(|k, _| keep.contains(k));
+        }
+        self.selection = Some(Selection {
+            view: *view,
+            range,
+            budget,
+            replaced: replaced.clone(),
+            detail,
+            omitted,
+            visible,
+        });
+    }
 }
 fn build(cell: Cell, state: &State, input: &Value) -> Option<Crown> {
     // Hashed hierarchical sites are nested: every representative in a parent cell is
@@ -422,16 +481,23 @@ fn build(cell: Cell, state: &State, input: &Value) -> Option<Crown> {
         let mut profile = super::profiles::profile(site.profile);
         let foliage = super::season::Foliage::for_profile(input, site.id, profile);
         profile.leaf_color = foliage.color;
-        let Some(mut tree) = state.tree(*site) else {
-            continue;
-        };
+        // The site checks above already excluded dead, removed and reserved
+        // trees. Never synthesize a resting pose over a live mechanics body.
+        let tree = state
+            .mechanics
+            .rooted_tree(site.id)
+            .unwrap_or_else(|| super::Tree::dimensions(*site, &plant, profile));
         if super::impostor::supported(&tree) && plant.broken_branches.is_empty() {
             // Stored cards need only the exact root/basis and growth scale.
             // Damaged/moving individuals retain their actual surviving geometry.
             let prepared = super::impostor::Prepared::new(&tree);
-            tree.branches = Vec::new();
             impostors.push((tree, prepared, profile, foliage.cover));
         } else {
+            let tree = if tree.frame.is_some() {
+                tree
+            } else {
+                super::Tree::generate(*site, &plant, profile)
+            };
             let mesh = super::geometry::build_seasonal(
                 &tree,
                 profile,
@@ -532,6 +598,79 @@ mod tests {
             }
         }
         assert!(offsets.len() > 900, "only {} offsets", offsets.len());
+    }
+
+    #[test]
+    fn cached_selection_matches_fresh_draw_and_keeps_wind_live() {
+        let mut state = State::default();
+        let mut input = json!({"position":crate::vegetation::forest_test_position(),
+            "calendar":{"day_of_year":180,"year":2026}});
+        let mut replaced = HashSet::new();
+        let mut forest = Forest::default();
+        let draw = |forest: &mut Forest,
+                    state: &State,
+                    input: &Value,
+                    budget: usize,
+                    replaced: &HashSet<u64>| {
+            let view = View::from_input(input).unwrap();
+            let mut out = Geometry {
+                origin: view.eye,
+                revision: state.revision,
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                metadata: json!({}),
+            };
+            forest
+                .append(state, input, &view, 1400., budget, replaced, &mut out)
+                .unwrap();
+            out
+        };
+        let initial = draw(&mut forest, &state, &input, 4096, &replaced);
+        let id = forest
+            .selection
+            .as_ref()
+            .unwrap()
+            .visible
+            .iter()
+            .flat_map(|c| &c.impostors)
+            .next()
+            .unwrap()
+            .0
+            .site
+            .id;
+        let mut budget = 4096;
+        for step in 0..6 {
+            match step {
+                0 => input["time"] = json!(4.0),
+                1 => {
+                    replaced.insert(id);
+                }
+                2 => {
+                    budget = 64;
+                }
+                3 => input["yaw"] = json!(0.35),
+                4 => input["calendar"]["day_of_year"] = json!(310),
+                _ => {
+                    state.revision += 1;
+                    state.materialized.insert(id);
+                    replaced.clear();
+                }
+            }
+            let actual = draw(&mut forest, &state, &input, budget, &replaced);
+            let reference = draw(&mut Forest::default(), &state, &input, budget, &replaced);
+            assert!(
+                actual.indices == reference.indices,
+                "indices on step {step}"
+            );
+            assert!(
+                actual.vertices == reference.vertices,
+                "vertices on step {step}"
+            );
+            assert!(actual.indices.len() <= budget * 3);
+            if step == 0 {
+                assert!(actual.vertices != initial.vertices, "wind must keep moving");
+            }
+        }
     }
 
     #[test]

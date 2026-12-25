@@ -7,6 +7,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 import build_app
+import mod_trust
 
 
 class BuildPublicationTests(unittest.TestCase):
@@ -166,6 +167,57 @@ class ModPackagingTests(unittest.TestCase):
         }))
         with self.assertRaisesRegex(ValueError, 'Invalid authored mod selection'):
             build_app.stage_mod_packages(self.root, self.assets, [])
+
+
+class OfficialPackageTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.app = Path(temp.name)/'Mirror.app'
+        self.resource = self.app/mod_trust.RESOURCE
+        self.resource.parent.mkdir(parents=True)
+        self.mods = Path(temp.name)/'packages'
+        self.package = self.mods/'prismals'
+        self.package.mkdir(parents=True)
+        (self.package/'mod.json').write_text('{"id":"prismals"}')
+        self.lib = self.package/'libprismals.dylib'
+        self.lib.write_bytes(b'example')
+        mod_trust.record_packages(self.app, self.mods)
+
+    def test_optional_packages_are_outside_the_official_inventory(self):
+        other = self.mods/'other'
+        other.mkdir()
+        (other/'mod.json').write_text('{"id":"other"}')
+        self.assertEqual(list(json.loads(self.resource.read_text())), ['prismals'])
+        with self.assertRaises(ValueError):
+            mod_trust.record_packages(self.app, self.mods)
+
+    def test_signing_input_must_match_even_when_size_and_name_match(self):
+        mod_trust.check_prismals_source(self.app, self.package)
+        self.lib.write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            mod_trust.check_prismals_source(self.app, self.package)
+
+    def test_release_refreshes_prismals_and_keeps_stock_hashes(self):
+        stock = self.mods/'starried'
+        stock.mkdir()
+        (stock/'mod.json').write_text('{"id":"starried"}')
+        mod_trust.record_packages(self.app, self.mods)
+        old = json.loads(self.resource.read_text())
+        self.lib.write_bytes(b'signed')
+        (self.package/'release-provenance.json').write_text('{}')
+        mod_trust.record_release_prismals(self.app, self.package)
+        new = json.loads(self.resource.read_text())
+        self.assertEqual(old['starried'], new['starried'])
+        self.assertNotEqual(old['prismals'][self.lib.name],new['prismals'][self.lib.name])
+        self.assertIn('release-provenance.json', new['prismals'])
+
+    def test_links_are_rejected_and_finder_metadata_ignored(self):
+        (self.package/'.DS_Store').touch()
+        mod_trust.check_prismals_source(self.app, self.package)
+        (self.package/'alias').symlink_to(self.lib)
+        with self.assertRaises(ValueError):
+            mod_trust.record_packages(self.app, self.mods)
 
 
 class FinderLaunchVerificationTests(unittest.TestCase):

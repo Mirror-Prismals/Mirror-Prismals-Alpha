@@ -29,6 +29,10 @@ pub const EDITOR_DETACH: u32 = 7;
 // ID returns one little-endian normalized f64. The host can still enumerate
 // PARAMETERS on older modules. No new entry or layout change in Api.
 pub const READ_PARAMETER: u32 = 8;
+// Optional control-thread snapshot: input/output mean square, reduction dB,
+// limiter latency ms and tape availability as five little-endian floats.
+pub const SUMMER_METERS: u32 = 9;
+pub const STARRIED_METERS: u32 = 10;
 
 // Optional timeline mixer supplied by stock packages. All calls are serialized
 // on Mirror's control/preparation side. UI toggles run on its main thread.
@@ -47,3 +51,5 @@ pub struct SummerApi {
  pub render:unsafe extern "C" fn(*mut c_void,*const SummerInput,usize,*const [f32;4],*mut [f32;2],usize,u32,bool)->bool,
  pub free:unsafe extern "C" fn(Buffer),
 }
+pub const COLOR_METERS: u32 = 11;
+pub const HYACINTH_METERS:u32=12;

@@ -69,6 +69,9 @@ extern bool ww_accessibility_press(double x,double y);
 }
 -(void)update:(NSDictionary*)payload {
  self.config=[payload[@"accessibility_config"]isKindOfClass:NSDictionary.class]?payload[@"accessibility_config"]:@{};NSMutableArray *items=[NSMutableArray new];NSMutableSet *keys=[NSMutableSet new];
+ // The accessibility tree and VoiceOver operate without a separate voice.
+ // Initialize the optional speech service only when spoken guidance is enabled.
+ if([self.config[@"speech"]boolValue]&&!self.speech)self.speech=[NSSpeechSynthesizer new];
  NSArray *groups=[payload[@"groups"]isKindOfClass:NSArray.class]?payload[@"groups"]:@[];
  NSUInteger groupIndex=0;for(NSDictionary *group in groups){
   if(![group isKindOfClass:NSDictionary.class])continue;
@@ -106,7 +109,7 @@ extern bool ww_accessibility_press(double x,double y);
 @end
 static void WWUpdateAccessibilityImpl(NSView *view,NSDictionary *payload){
  static char key;WWAccessibilityController *controller=objc_getAssociatedObject(view,&key);
- if(!controller){controller=[WWAccessibilityController new];controller.view=view;controller.cache=[NSMutableDictionary new];controller.speech=[NSSpeechSynthesizer new];controller.focusRing=[CAShapeLayer layer];controller.focusRing.fillColor=NSColor.clearColor.CGColor;controller.focusRing.strokeColor=NSColor.systemYellowColor.CGColor;controller.focusRing.lineWidth=3;controller.focusRing.hidden=YES;[view.layer addSublayer:controller.focusRing];__weak WWAccessibilityController *weak=controller;controller.monitor=[NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskKeyDown|NSEventMaskMouseMoved|NSEventMaskLeftMouseDragged) handler:^NSEvent*(NSEvent *event){@try{return weak?[weak event:event]:event;}@catch(NSException *error){fprintf(stderr,"Wormwood accessibility input: %s\n",error.reason.UTF8String);return event;}}];objc_setAssociatedObject(view,&key,controller,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+ if(!controller){controller=[WWAccessibilityController new];controller.view=view;controller.cache=[NSMutableDictionary new];controller.focusRing=[CAShapeLayer layer];controller.focusRing.fillColor=NSColor.clearColor.CGColor;controller.focusRing.strokeColor=NSColor.systemYellowColor.CGColor;controller.focusRing.lineWidth=3;controller.focusRing.hidden=YES;[view.layer addSublayer:controller.focusRing];__weak WWAccessibilityController *weak=controller;controller.monitor=[NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskKeyDown|NSEventMaskMouseMoved|NSEventMaskLeftMouseDragged) handler:^NSEvent*(NSEvent *event){@try{return weak?[weak event:event]:event;}@catch(NSException *error){fprintf(stderr,"Wormwood accessibility input: %s\n",error.reason.UTF8String);return event;}}];objc_setAssociatedObject(view,&key,controller,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
  view.window.acceptsMouseMovedEvents=YES;
  [controller update:payload?:@{@"groups":@[]}];
 }

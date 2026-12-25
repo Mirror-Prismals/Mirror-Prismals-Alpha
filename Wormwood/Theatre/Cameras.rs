@@ -10,7 +10,7 @@ pub(crate) struct Camera {
 }
 // Outdoor poses are resolved once against Mirror's shared continuous landscape.
 // Keep the original indices stable, including the explicit theatre shortcut.
-const THEATRE_CAMERA: usize = 2;
+pub(crate) const THEATRE_CAMERA: usize = 2;
 pub(crate) const CAMERA_IDS: [&str; 13] = [
     "riverbank", "mountain", "theatre", "western_ridge", "ridge_foothills",
     "forest_edge", "forest_overlook", "north_sea_south", "north_sea_north",

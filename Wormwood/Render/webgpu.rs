@@ -14,6 +14,7 @@ use std::{
 #[path="MonitorTransfer.rs"] mod monitor_transfer;
 #[path="SampleGalaxy.rs"] mod sample_galaxy;
 #[path="DesktopOverlay.rs"] mod desktop_overlay;
+#[path="GameCadence.rs"] mod game_cadence;
 #[path="WorkstationPrerender.rs"]
 mod prerender;
 #[path="WorkstationCameraSplit.rs"] mod camera_split;
@@ -23,6 +24,7 @@ mod prerender;
 #[path="WorkstationMeterLedgerRuntime.rs"] mod meter_ledger_runtime;
 #[path="WorkstationBackdrop.rs"] mod backdrop;
 #[path="CloudResolution.rs"] mod cloud_resolution;
+#[path="CloudVolume.rs"] mod cloud_volume;
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 fn api() -> Result<&'static Api, String> {
@@ -207,11 +209,16 @@ struct Wait {
 // Queue completion must not call DevicePoll(wait=true): that call can block
 // inside the driver before our deadline is checked, freezing the Cocoa thread.
 fn poll_completion(mut poll: impl FnMut() -> Result<bool, String>, timeout: Duration) -> Result<(), String> {
-    let deadline = Instant::now() + timeout;
+    let start = Instant::now();
+    let deadline = start + timeout;
     loop {
         if poll()? { return Ok(()); }
-        if Instant::now() >= deadline { return Err("WebGPU submission completion timed out".into()); }
-        std::thread::sleep(Duration::from_millis(1));
+        let now = Instant::now();
+        if now >= deadline { return Err("WebGPU submission completion timed out".into()); }
+        // A full millisecond sleep quantizes short prior-frame waits. Keep
+        // the tighter checks bounded and back off on a slow or lost device.
+        let delay = if now-start < Duration::from_millis(8) { 250 } else { 1000 };
+        std::thread::sleep(Duration::from_micros(delay).min(deadline-now));
     }
 }
 unsafe extern "C" fn adapter_ready(
@@ -304,6 +311,7 @@ struct TimingSlot {
     serial: u64,
     mapping: bool,
     active_passes: [bool; 4],
+    plants_in_opaque: bool,
     query_count:u32,
     readback_bytes:usize,
     capture_active:bool,
@@ -321,6 +329,7 @@ impl TimingSlot {
             serial: 0,
             mapping: false,
             active_passes: [false, false, false, true],
+            plants_in_opaque: false,
             query_count:attribution_query_count(attribution),
             readback_bytes:attribution_query_count(attribution) as usize*8,
             capture_active:false,inside_active:false,base_includes_camera:false,
@@ -416,6 +425,48 @@ fn checked_inside_intervals(ticks:&[u64;14], active:bool)->Option<[u64;2]> {
 
 fn attribution_query_count(requested:bool)->u32 { if requested { ATTRIBUTION_QUERY_COUNT } else { 8 } }
 
+// A workstation frame can use several render passes. In the embedded DAW
+// the first may only replay a saved camera image. End the existing query
+// pair after the actual panel draw, or the final copy if one follows it.
+// WebGPU uses the undefined index to skip just one end of a pass.
+struct ColorTimestamps {
+    first: Option<WGPURenderPassTimestampWrites>,
+    overlay: Option<WGPURenderPassTimestampWrites>,
+    copy: Option<WGPURenderPassTimestampWrites>,
+}
+
+// A depth-only pass may have no surviving fragments. On Metal its fragment
+// end timestamp can then be stale. Time the complete shadow-to-camera span
+// with the first pass's start and the last pass's end, exactly once each.
+fn start_render_span(writes: &mut WGPURenderPassTimestampWrites) -> WGPURenderPassTimestampWrites {
+    let start = WGPURenderPassTimestampWrites {
+        querySet: writes.querySet,
+        beginningOfPassWriteIndex: writes.beginningOfPassWriteIndex,
+        endOfPassWriteIndex: u32::MAX,
+    };
+    writes.beginningOfPassWriteIndex = u32::MAX;
+    start
+}
+
+fn color_timestamps(
+    mut first: Option<WGPURenderPassTimestampWrites>,
+    overlay: bool,
+    copy: bool,
+) -> ColorTimestamps {
+    let mut result = ColorTimestamps { first: None, overlay: None, copy: None };
+    if (overlay || copy) && let Some(writes) = &mut first {
+        let end = WGPURenderPassTimestampWrites {
+            querySet: writes.querySet,
+            beginningOfPassWriteIndex: u32::MAX,
+            endOfPassWriteIndex: writes.endOfPassWriteIndex,
+        };
+        writes.endOfPassWriteIndex = u32::MAX;
+        if copy { result.copy = Some(end); } else { result.overlay = Some(end); }
+    }
+    result.first = first;
+    result
+}
+
 
 #[derive(Debug, PartialEq, Eq)]
 struct TimestampIntervalSummary {
@@ -470,6 +521,40 @@ fn timestamp_interval_summary(
 #[cfg(test)]
 mod timestamp_interval_tests {
     use super::{timestamp_interval_summary as summary, TimestampIntervalSummary};
+    #[test]
+    fn inline_shadow_starts_the_camera_interval_without_a_fragment_endpoint() {
+        let mut camera = super::WGPURenderPassTimestampWrites {
+            querySet: std::ptr::null_mut(), beginningOfPassWriteIndex: 6, endOfPassWriteIndex: 7,
+        };
+        let shadow = super::start_render_span(&mut camera);
+        let camera = super::color_timestamps(Some(camera), false, false).first.unwrap();
+        assert_eq!((shadow.beginningOfPassWriteIndex, shadow.endOfPassWriteIndex), (6, u32::MAX));
+        assert_eq!((camera.beginningOfPassWriteIndex, camera.endOfPassWriteIndex), (u32::MAX, 7));
+        assert_eq!(summary(&[80, 12, 40, 65, 0, 0, 10, 50], &[false, true, false, true]),
+            Some(expected(55, 55, 10, 0)));
+    }
+    #[test]
+    fn color_span_writes_each_endpoint_once_and_includes_embedded_panels() {
+        for (overlay, copy, final_pass) in [
+            (false, false, 0), (true, false, 1), (false, true, 2), (true, true, 2)
+        ] {
+            let pair = super::WGPURenderPassTimestampWrites {
+                querySet: std::ptr::null_mut(),
+                beginningOfPassWriteIndex: 6,
+                endOfPassWriteIndex: 7,
+            };
+            let span = super::color_timestamps(Some(pair), overlay, copy);
+            for (i, pass) in [span.first, span.overlay, span.copy].iter().enumerate() {
+                assert_eq!(pass.is_some(), i == 0 || i == final_pass);
+                if let Some(writes) = pass {
+                    assert_eq!(writes.beginningOfPassWriteIndex, if i == 0 { 6 } else { u32::MAX });
+                    assert_eq!(writes.endOfPassWriteIndex, if i == final_pass { 7 } else { u32::MAX });
+                }
+            }
+            let off = super::color_timestamps(None, overlay, copy);
+            assert!(off.first.is_none() && off.overlay.is_none() && off.copy.is_none());
+        }
+    }
     fn expected(envelope: u64, union: u64, overlap: u128, uncovered: u64) -> TimestampIntervalSummary {
         TimestampIntervalSummary { envelope_ticks: envelope, union_ticks: union,
             overlap_ticks: overlap, uncovered_ticks: uncovered }
@@ -551,11 +636,11 @@ impl GpuTiming {
         let supported = supported && period_ns.is_finite() && period_ns > 0.;
         let full_game_frame=!workstation&&std::env::var("WORMWOOD_GAME_GPU_FULL_FRAME").as_deref()==Ok("1");
         let scope = if workstation {
-            "Envelope of active workstation GPU pass-boundary intervals (v2): minimum active begin to maximum active end. Intervals can overlap and include dependency waits; not exclusive shader cost or GPU busy time. Excludes CPU, presentation, query resolve and readback."
+            "Envelope of active workstation GPU pass-boundary intervals (v2). The color span includes the embedded camera pass, panel overlay and any final presentation copy when present. Intervals can overlap and include gaps and dependency waits. Excludes CPU, presentation, query resolve and readback."
         } else if full_game_frame {
-            "Game render envelope from the first opaque/reflection pass begin through the last vegetation/water pass end. Includes gaps and dependencies between those passes; excludes CPU, presentation and readback. Not exclusive shader cost or GPU occupancy."
+            "Game render envelope covering the active reflection, shadow, opaque, vegetation and water passes. Includes gaps and dependencies between those passes; excludes CPU, presentation and readback. Not exclusive shader cost or GPU occupancy."
         } else {
-            "Primary opaque render pass, measured by render-pass begin/end timestamp writes; reflection, vegetation, water, presentation and readback are not included."
+            "Primary render pass including any inline vegetation color. Separate shadow, reflection, water, presentation and readback work is excluded."
         };
         let mut log = super::performance::enabled().then(|| {
             super::performance::GpuLog::new(
@@ -621,6 +706,7 @@ impl GpuTiming {
             let slot = &mut self.slots[index];
             slot.serial = self.serial;
             slot.active_passes = [false, false, false, true];
+            slot.plants_in_opaque = false;
             slot.capture_active=false;slot.inside_active=false;slot.base_includes_camera=false;
             *slot.state = Wait::default();
         } else if let Some(log) = &mut self.log {
@@ -744,7 +830,7 @@ impl GpuTiming {
                         log.observe_query(serial, json!({
                             "query_schema_version":2,
                             "gpu_duration_semantics":GPU_INTERVAL_SEMANTICS,
-                            "pass_order":if self.full_game_frame{["vegetation_shadow_and_color","water_surface_and_composite","reflected_opaque","primary_opaque"]}else{["panel_bake","general_bake","lighting_resolve","optical_render_pass"]},
+                            "pass_order":if slot.plants_in_opaque{["unused","water_surface_and_composite","reflected_opaque","vegetation_shadow_through_primary_color"]}else if self.full_game_frame{["vegetation_shadow_and_color","water_surface_and_composite","reflected_opaque","primary_opaque"]}else{["panel_bake","general_bake","lighting_resolve","optical_render_pass"]},
                             "active_passes":slot.active_passes,"timestamp_ticks":ticks,
                             "attribution":{
                                 "inside_active":slot.inside_active,
@@ -757,7 +843,7 @@ impl GpuTiming {
                                 "capture_active":slot.capture_active,
                                 "capture_timestamp_ticks":slot.capture_active.then_some([all_ticks[12],all_ticks[13]]),
                                 "capture_ms":slot.capture_active.then(||milliseconds(all_ticks[12],all_ticks[13])).flatten(),
-                                "envelope_pair_order":if self.full_game_frame{["vegetation_shadow_and_color","water_surface_and_composite","reflected_opaque","primary_opaque","retained_capture"]}else{["panel_bake","general_bake","lighting_resolve","optical_render_pass","retained_capture"]},
+                                "envelope_pair_order":if slot.plants_in_opaque{["unused","water_surface_and_composite","reflected_opaque","vegetation_shadow_through_primary_color","retained_capture"]}else if self.full_game_frame{["vegetation_shadow_and_color","water_surface_and_composite","reflected_opaque","primary_opaque","retained_capture"]}else{["panel_bake","general_bake","lighting_resolve","optical_render_pass","retained_capture"]},
                                 "subintervals_exclusive":false,"subintervals_additive":false,
                             },
                             "timestamp_period_ns":self.period_ns,"per_pass_ms":per_pass_ms,
@@ -897,9 +983,9 @@ impl ControlsPipeline {
         Self::from_source(client, &source, true)
     }
     unsafe fn from_source(client: &Client, source: &str, blended: bool) -> Result<Self,String> {
-        Self::from_entry(client,source,blended,"fs_main",WGPUCompareFunction_Less)
+        Self::from_entry(client,source,blended,"fs_main",WGPUCompareFunction_Less,None)
     }
-    unsafe fn from_entry(client:&Client,source:&str,blended:bool,entry:&str,depth_compare:WGPUCompareFunction)->Result<Self,String> {
+    unsafe fn from_entry(client:&Client,source:&str,blended:bool,entry:&str,depth_compare:WGPUCompareFunction,noise:Option<&cloud_volume::Volume>)->Result<Self,String> {
         let api = client.api;
         let mut result = Self { api, shader: ptr::null_mut(), pipeline: ptr::null_mut(), bind_group: ptr::null_mut() };
         for filter in SPECIALIZATION_ERROR_FILTERS {
@@ -943,11 +1029,12 @@ impl ControlsPipeline {
             // shader's auto-layout bind group, even when bindings look equal.
             let layout = (api.wgpuRenderPipelineGetBindGroupLayout)(result.pipeline, 0);
             if layout.is_null() { return Err("optional workstation bind layout failed".into()); }
-            let entries = [
+            let mut entries = vec![
                 WGPUBindGroupEntry { binding: 0, buffer: client.vertex_buffer, size: crate::scene_limits::SCENE_BUFFER_BYTES, ..Default::default() },
                 WGPUBindGroupEntry { binding: 1, buffer: client.texture_buffer,
                     size: client.texture_capacity as u64, ..Default::default() },
             ];
+            if let Some(volume) = noise { volume.bind(&mut entries); }
             result.bind_group = (api.wgpuDeviceCreateBindGroup)(client.device, &WGPUBindGroupDescriptor {
                 layout, entryCount: entries.len(), entries: entries.as_ptr(), ..Default::default()
             });
@@ -1265,6 +1352,8 @@ pub(super) struct Client {
     water: Option<super::water::webgpu::Client>,
     water_frames: Vec<super::water::data::DrawFrame>,
     sky_target: Option<cloud_resolution::Sky>,
+    // One immutable noise field survives resizes and changes of cloud quality.
+    cloud_volume: Option<cloud_volume::Volume>,
     scene_colors: [WGPUTexture; 2],
     scene_views: [WGPUTextureView; 2],
     reflection_depth: WGPUTexture,
@@ -1321,6 +1410,7 @@ pub(super) struct Client {
     deferred_floor: crate::workstation::deferred_floor::Resolver,
     frame_overlap:bool,
     game_fifo:bool,
+    game_cadence:Option<game_cadence::Cadence>,
     frame_in_flight:Cell<bool>,
     completion_failed:Cell<bool>,
     completion_stall_check:bool,
@@ -1356,6 +1446,10 @@ pub(super) struct Client {
     workstation: bool,
     gpu_timing: Option<GpuTiming>,
     frame_attribution: bool,
+    inline_plants: bool,
+    // Optional CPU wall intervals keyed to the GPU report's submission number.
+    // No file writes, query mapping or device synchronization during the draw.
+    game_draw_times: Option<Vec<[f64; 7]>>,
     pub(super) validate_triangle_center: bool,
     count: u32,
     pub(super) clear: [f32; 4],
@@ -1424,6 +1518,7 @@ impl Client {
             water_frames: Vec::new(),
             scene_colors: [ptr::null_mut(); 2],
             sky_target: None,
+            cloud_volume: None,
             scene_views: [ptr::null_mut(); 2],
             reflection_depth: ptr::null_mut(),
             reflection_depth_view: ptr::null_mut(),
@@ -1463,6 +1558,7 @@ impl Client {
             deferred_floor: Default::default(),
             frame_overlap,
             game_fifo:!workstation&&std::env::var("WORMWOOD_GAME_FIFO_OVERLAP").as_deref()!=Ok("0"),
+            game_cadence:(!workstation && std::env::var("WORMWOOD_GAME_ADAPTIVE_CADENCE").as_deref()!=Ok("0")).then(game_cadence::Cadence::default),
             frame_in_flight:Cell::new(false),completion_failed:Cell::new(false),
             // Explicit fault injection, admitted only to externally stopped tests.
             completion_stall_check:workstation && std::env::var("WORMWOOD_WORKSTATION_COMPLETION_STALL_CHECK").as_deref()==Ok("1") && std::env::var_os("WORMWOOD_STOP_FILE").is_some(),
@@ -1501,6 +1597,8 @@ impl Client {
             monitor_capture: None,
             workstation,
             gpu_timing: None,
+            inline_plants: !workstation && std::env::var("WORMWOOD_GAME_INLINE_PLANTS").as_deref()!=Ok("0"),
+            game_draw_times: (!workstation && std::env::var("WORMWOOD_GAME_DRAW_TIMING").as_deref()==Ok("1")).then(Vec::new),
             frame_attribution: workstation && std::env::var("WORMWOOD_WORKSTATION_FRAME_ATTRIBUTION").as_deref() == Ok("1"),
             validate_triangle_center: true,
             count: 3,
@@ -2047,6 +2145,9 @@ impl Client {
             }
             c.info["workstation_shader"] = c.workstation_shader_info();
         }
+        if !workstation && std::env::var("WORMWOOD_GAME_CLOUD_VOLUME").as_deref()!=Ok("0") {
+            c.cloud_volume=Some(cloud_volume::Volume::new(&c)?);
+        }
         if !workstation && std::env::var("WORMWOOD_SCENE_OPAQUE_PIPELINE").as_deref()!=Ok("0") {
             // The ordinary fragment entry contains discard for cutouts. That
             // prevents early depth rejection even when this draw only contains
@@ -2054,9 +2155,13 @@ impl Client {
             // opaque/sky entries; keep the full entry for the transparent tail.
             let early_depth=std::env::var("WORMWOOD_SCENE_EARLY_DEPTH").as_deref()!=Ok("0");
             if early_depth {
-                let specialized=format!("{source}\n{}\n{}",world_backdrop::SKY_FRAGMENT,world_backdrop::opaque_entry(&source)?);
-                c.opaque_pipeline=Some(ControlsPipeline::from_entry(&c,&specialized,false,"fs_opaque_world",WGPUCompareFunction_Less)?);
-                c.scene_sky_pipeline=Some(ControlsPipeline::from_entry(&c,&specialized,false,"fs_deferred_sky",WGPUCompareFunction_LessEqual)?);
+                let mut specialized=format!("{source}\n{}\n{}",world_backdrop::SKY_FRAGMENT,world_backdrop::opaque_entry(&source)?);
+                c.opaque_pipeline=Some(ControlsPipeline::from_entry(&c,&specialized,false,"fs_opaque_world",WGPUCompareFunction_Less,None)?);
+                // High marches at every visible sky pixel after opaque depth.
+                // Only its noise fetch changes. Do not introduce an intermediate
+                // image, downsample the sky, or add bindings to opaque geometry.
+                if c.cloud_volume.is_some() { cloud_volume::specialize(&mut specialized)?; }
+                c.scene_sky_pipeline=Some(ControlsPipeline::from_entry(&c,&specialized,false,"fs_deferred_sky",WGPUCompareFunction_LessEqual,c.cloud_volume.as_ref())?);
             }else{
                 c.opaque_pipeline=Some(ControlsPipeline::from_source(&c,&source,false)?);
             }
@@ -2194,14 +2299,15 @@ impl Client {
     unsafe fn upload_workstation_rows(&mut self,rows:&[[f32;4]])->Result<(),String>{
         let enabled=crate::workstation::render_defaults::enabled("WORMWOOD_WORKSTATION_CHANGED_UPLOADS");
         let previous=if enabled{self.workstation_uploaded.as_slice()}else{&[]};
-        for (offset,range) in changed_uploads::ranges(rows,previous){
-            let bytes=std::mem::size_of_val(range);
-            (self.api.wgpuQueueWriteBuffer)(self.queue,self.texture_buffer,(offset*16)as u64,range.as_ptr().cast(),bytes);
+        let updates=changed_uploads::ranges(rows,previous);
+        for update in &updates {
+            let bytes=std::mem::size_of_val(update.values);
+            (self.api.wgpuQueueWriteBuffer)(self.queue,self.texture_buffer,(update.gpu_row*16)as u64,update.values.as_ptr().cast(),bytes);
             self.workstation_upload_bytes+=bytes as u64;self.workstation_upload_calls+=1;
         }
         if let Err(error)=check_errors(){self.workstation_uploaded.clear();return Err(error);}
         if enabled&&rows.len()==super::workstation::FRAME_ROWS{
-            self.workstation_uploaded.clear();self.workstation_uploaded.extend_from_slice(rows);
+            changed_uploads::commit(&mut self.workstation_uploaded,rows,&updates);
         }else{self.workstation_uploaded.clear();}
         Ok(())
     }
@@ -2210,15 +2316,18 @@ impl Client {
         let eye=crate::scene_assets::table_eye(view)?;
         let (revision,pixels)=crate::scene_assets::mod_surfaces();
         let target=self.scene_texture() as usize;
+        let table_start=self.scene_capacity()-crate::scene_assets::FINISHES.len()-crate::scene_assets::TABLE.len();
+        if self.scene_texture()==self.texture_buffer {
+            changed_uploads::table_write(&mut self.workstation_uploaded,table_start);
+        }
         if self.mod_surface_upload!=(target,revision){
-            let offset=self.scene_capacity()-crate::scene_assets::FINISHES.len()-crate::scene_assets::TABLE.len()+crate::scene_assets::MOD_SURFACE_OFFSET;
+            let offset=table_start+crate::scene_assets::MOD_SURFACE_OFFSET;
             (self.api.wgpuQueueWriteBuffer)(self.queue,self.scene_texture(),offset as u64,pixels.as_ptr().cast(),pixels.len());
         }
         let light=crate::scene_assets::exterior_light(view);
-        (self.api.wgpuQueueWriteBuffer)(self.queue,self.scene_texture(),(self.scene_capacity()-crate::scene_assets::FINISHES.len()-crate::scene_assets::TABLE.len()+crate::scene_assets::EXTERIOR_OFFSET) as u64,light.as_ptr().cast(),32);
+        (self.api.wgpuQueueWriteBuffer)(self.queue,self.scene_texture(),(table_start+crate::scene_assets::EXTERIOR_OFFSET) as u64,light.as_ptr().cast(),32);
         if let Some(retained)=&mut self.final_retention{retained.invalidate();}
-        if self.scene_texture()==self.texture_buffer{self.workstation_uploaded.clear();}
-        (self.api.wgpuQueueWriteBuffer)(self.queue,self.scene_texture(),(self.scene_capacity()-crate::scene_assets::FINISHES.len()-crate::scene_assets::TABLE.len()) as u64,eye.as_ptr().cast(),16);
+        (self.api.wgpuQueueWriteBuffer)(self.queue,self.scene_texture(),table_start as u64,eye.as_ptr().cast(),16);
         check_errors()?;self.mod_surface_upload=(target,revision);Ok(())
     }
     pub unsafe fn monitor_image(&mut self, image: &[u8]) -> Result<(), String> {
@@ -2740,7 +2849,7 @@ impl Client {
     }
     pub unsafe fn draw(&mut self) -> Result<(), String> {
         // Independent of performance/query instrumentation; retain only this draw.
-        let mut checkpoints = self.frame_attribution.then(|| [Instant::now(); 12]);
+        let mut checkpoints = (self.frame_attribution || self.game_draw_times.is_some()).then(|| [Instant::now(); 12]);
         let mut mark = |at: usize| { if let Some(times) = &mut checkpoints { times[at] = Instant::now(); } };
         if let Some(baked)=&mut self.baked{baked.animate(self.queue);}
         let timeline_enabled=crate::workstation::frame_cadence::timeline_enabled();
@@ -2750,8 +2859,10 @@ impl Client {
         // game FIFO path, surface acquisition bounds frames in flight instead
         // of forcing the entire device idle before every draw. Captures,
         // teardown and workstation paths retain explicit completion waits.
-        let waited_for_prior=self.frame_in_flight.get()&&!self.game_fifo;
         let offscreen=self.diagnostic_offscreen||self.hidden_scene;
+        let pace_game = self.game_fifo && !offscreen && !capture_requested;
+        let wait_for_game = pace_game && self.game_cadence.as_ref().is_some_and(|p| p.wait_for_previous());
+        let waited_for_prior=self.frame_in_flight.get()&&(!self.game_fifo||wait_for_game);
         let late_acquire=self.final_retention.as_ref().is_some_and(|r|r.direct)&&!offscreen;
         let acquire_first=self.acquire_before_wait&&waited_for_prior&&!late_acquire;
         let mut prior_wait_ms=0.;
@@ -2868,13 +2979,24 @@ impl Client {
         let replay_game=can_reuse && !capture_requested && self.game_layers==Some(layer_key);
         self.game_layers=None;
         let game_vegetation=!replay_world&&!replay_game&&self.vegetation_active;
+        let inline_plants = self.inline_plants && game_vegetation && !self.world_active;
         let game_water=!replay_world&&!replay_game&&!self.water_frames.is_empty();
         let game_reflection=game_water&&self.water_frames.iter().any(|f|f.optics.planar_reflection);
         let game_begin=self.gpu_timing.as_ref().filter(|_|full_game_timing&&game_reflection).and_then(GpuTiming::writes)
             .and_then(|_|self.gpu_timing.as_ref().and_then(|t|t.game_writes(2)));
-        let game_plant_writes=self.gpu_timing.as_ref().and_then(|t|t.game_writes(0));
+        let mut primary_writes = self.gpu_timing.as_ref().and_then(GpuTiming::writes);
+        let game_plant_writes = if inline_plants && full_game_timing {
+            primary_writes.as_mut().map(start_render_span)
+        } else {
+            self.gpu_timing.as_ref().and_then(|t|t.game_writes(0))
+        };
         let game_water_writes=self.gpu_timing.as_ref().and_then(|t|t.game_writes(1));
-        if full_game_timing {if let Some(i)=self.gpu_timing.as_ref().and_then(|t|t.current){self.gpu_timing.as_mut().unwrap().slots[i].active_passes=[game_vegetation,game_water,game_reflection,true];}}
+        if let Some(timing) = self.gpu_timing.as_mut().filter(|_| full_game_timing) {
+            if let Some(i) = timing.current {
+                timing.slots[i].active_passes = [game_vegetation && !inline_plants, game_water, game_reflection, true];
+                timing.slots[i].plants_in_opaque = inline_plants;
+            }
+        }
         if game_reflection {
             let color = WGPURenderPassColorAttachment {
                 view: self.scene_views[1],
@@ -2915,10 +3037,11 @@ impl Client {
             (api.wgpuRenderPassEncoderEnd)(pass);
             (api.wgpuRenderPassEncoderRelease)(pass);
             if self.reflection_plants_active {
-                self.reflection_vegetation.as_ref().unwrap().draw(
+                self.reflection_vegetation.as_ref().unwrap().draw_timed(
                     frame.encoder,
                     self.scene_views[1],
                     self.reflection_depth_view,
+                    None,
                 )?;
             }
         }
@@ -2976,6 +3099,14 @@ impl Client {
                 bank.encode_capture(frame.encoder,self.depth_view,if split{p.meter_base_render}else{p.render},p.render_bind_group(),self.count,self.camera_vertices,true,if split{p.meter_overlay_render}else{ptr::null_mut()},p.meter_regions.as_deref())?
             }else{false}
         }else{false};
+        // Sunlight depth depends only on the plant packet. Produce it first so
+        // the camera can draw terrain then foliage without storing and reloading
+        // a full-resolution color + depth pair. Water still sees the final depth.
+        // A retained frame has no new plants and never pays for the shadow pass.
+        if inline_plants {
+            self.vegetation.as_ref().ok_or("vegetation packet missing")?
+                .shadow_pass(frame.encoder, game_plant_writes.as_ref())?;
+        }
         let embedded_clouds=self.world_active&&!replay_world&&world_backdrop::sky_prefix(&self.vertices)
             &&std::env::var("WORMWOOD_WORLD_CLOUD_QUALITY").as_deref()!=Ok("0");
         let cloud_scale = if (!self.workstation||embedded_clouds) && self.count>=6 &&
@@ -3010,15 +3141,15 @@ impl Client {
             depthClearValue: 1.,
             ..Default::default()
         };
-        let timestamps = self.gpu_timing.as_ref().and_then(GpuTiming::writes);
-        let first_timestamps=timestamps.as_ref().map(|t|WGPURenderPassTimestampWrites{querySet:t.querySet,
-            beginningOfPassWriteIndex:t.beginningOfPassWriteIndex,
-            endOfPassWriteIndex:if direct_cache_draw{u32::MAX}else{t.endOfPassWriteIndex}});
+        let embedded_overlay = self.world_active && !self.camera_feed_capture;
+        let timestamps = color_timestamps(
+            primary_writes, embedded_overlay, direct_cache_draw,
+        );
         let pass = WGPURenderPassDescriptor {
             colorAttachmentCount: 1,
             colorAttachments: &attachment,
             depthStencilAttachment: if replay_game {ptr::null()} else {&depth_attachment},
-            timestampWrites: first_timestamps.as_ref().map_or(ptr::null(), |writes| writes),
+            timestampWrites: timestamps.first.as_ref().map_or(ptr::null(), |writes| writes),
             ..Default::default()
         };
         frame.pass = (api.wgpuCommandEncoderBeginRenderPass)(frame.encoder, &pass);
@@ -3084,6 +3215,7 @@ impl Client {
                 sky.defer_after_opaque(!self.workstation&&pipeline==self.pipeline,
                     self.opaque_pipeline.is_some(),self.opaque_vertices,&self.vertices));
             self.info["scene_cloud_sky_deferred"]=json!(deferred_cloud_sky);
+            self.info["scene_cloud_volume"]=json!(self.cloud_volume.is_some() && (deferred_sky || self.sky_target.is_some()));
             let first_vertex = if let Some(sky)=&self.sky_target {
                 if !deferred_cloud_sky {sky.composite(frame.pass);}
                 (api.wgpuRenderPassEncoderSetPipeline)(frame.pass,pipeline);
@@ -3139,8 +3271,11 @@ impl Client {
             }
             }
         }
+        if inline_plants {
+            self.vegetation.as_ref().unwrap().color_in_pass(frame.pass);
+        }
         (api.wgpuRenderPassEncoderEnd)(frame.pass);
-        if game_vegetation {
+        if game_vegetation && !inline_plants {
             if let Some(client) = &self.vegetation {
                 client.draw_timed(frame.encoder, opaque_view, self.depth_view,game_plant_writes.as_ref())?;
             }
@@ -3172,10 +3307,14 @@ impl Client {
             let pass=(api.wgpuCommandEncoderBeginRenderPass)(frame.encoder,&WGPURenderPassDescriptor{colorAttachmentCount:1,colorAttachments:&color,depthStencilAttachment:&depth,..Default::default()});
             self.world.as_ref().unwrap().draw_audio(pass);(api.wgpuRenderPassEncoderEnd)(pass);(api.wgpuRenderPassEncoderRelease)(pass);
         }
-        if self.world_active && !self.camera_feed_capture {
+        if embedded_overlay {
             let color=WGPURenderPassColorAttachment{view:frame.view,depthSlice:u32::MAX,loadOp:WGPULoadOp_Load,storeOp:WGPUStoreOp_Store,..Default::default()};
             let depth=WGPURenderPassDepthStencilAttachment{view:self.depth_view,depthLoadOp:WGPULoadOp_Clear,depthStoreOp:WGPUStoreOp_Store,depthClearValue:1.,..Default::default()};
-            let overlay=(api.wgpuCommandEncoderBeginRenderPass)(frame.encoder,&WGPURenderPassDescriptor{colorAttachmentCount:1,colorAttachments:&color,depthStencilAttachment:&depth,..Default::default()});
+            let overlay=(api.wgpuCommandEncoderBeginRenderPass)(frame.encoder,&WGPURenderPassDescriptor{
+                colorAttachmentCount:1,colorAttachments:&color,depthStencilAttachment:&depth,
+                timestampWrites:timestamps.overlay.as_ref().map_or(ptr::null(), |writes| writes),
+                ..Default::default()
+            });
             if overlay.is_null(){return Err("world workstation overlay pass failed".into());}
             if let Some(baked)=&self.baked{baked.draw(overlay,self.count-6,self.galaxy.as_ref().filter(|_|self.galaxy_visible).map(|renderer|(renderer,[self.width,self.height],galaxy.revealed_rect())));}else{
             (api.wgpuRenderPassEncoderSetPipeline)(overlay,pipeline);
@@ -3186,8 +3325,7 @@ impl Client {
         }
         if direct_cache_draw{
             if late_acquire{surface_acquire_ms=self.acquire_frame_surface(&mut frame)?;}
-            let copy_timestamps=timestamps.as_ref().map(|t|WGPURenderPassTimestampWrites{querySet:t.querySet,beginningOfPassWriteIndex:u32::MAX,endOfPassWriteIndex:t.endOfPassWriteIndex});
-            self.final_retention.as_ref().unwrap().present_direct(frame.encoder,frame.view,self.depth_view,copy_timestamps.as_ref())?;
+            self.final_retention.as_ref().unwrap().present_direct(frame.encoder,frame.view,self.depth_view,timestamps.copy.as_ref())?;
         }
         if let (Some(retained),Some(plan))=(&self.final_retention,&final_plan){
             retained.update_image(frame.encoder,frame.texture,plan);
@@ -3241,12 +3379,12 @@ impl Client {
             return Err("WebGPU command finish failed".into());
         }
         check_errors()?;
-        let submit_begin=timeline_enabled.then(Instant::now);
+        let submit_begin=(timeline_enabled || self.game_draw_times.is_some()).then(Instant::now);
         (api.wgpuQueueSubmit)(self.queue, 1, &frame.command);
         if can_reuse {self.game_layers=Some(layer_key);}
         if replay_game {self.composited_repeats+=1;}
         if retain_world{self.world.as_mut().unwrap().image.as_mut().unwrap().submitted();}
-        let submit_end=timeline_enabled.then(Instant::now);
+        let submit_end=submit_begin.map(|_| Instant::now());
         self.frame_submissions+=1;
         if motion_captured{self.motion_bank.as_mut().unwrap().submitted(self.frame_submissions)?;}
         if incremental_chunk{self.prerender.as_mut().unwrap().stage_submitted(self.frame_submissions)?;}
@@ -3359,6 +3497,12 @@ impl Client {
             self.info["surface_present"]=json!({"skipped":true,"reason":"offscreen_diagnostic"});
         }else{
         self.present_calls+=1;
+        if self.workstation {
+            let sleep=if overlap_this_frame && !capture_requested {
+                crate::workstation::frame_cadence::pace_present()
+            }else{Duration::ZERO};
+            self.info["surface_acquire"]["present_sleep_ms"]=json!(sleep.as_secs_f64()*1000.);
+        }
         let present_begin=timeline_enabled.then(Instant::now);
         let present_status = (api.wgpuSurfacePresent)(self.surface);
         if let Some(start)=present_begin{let stamp=crate::workstation::frame_cadence::timeline_stamp;present_times=Some([stamp(start),stamp(Instant::now())]);}
@@ -3372,6 +3516,15 @@ impl Client {
         }
         }
         mark(10);
+        if let Some(cadence) = &mut self.game_cadence {
+            if pace_game { cadence.presented(Instant::now(), surface_acquire_ms, prior_wait_ms); }
+            else { cadence.reset(); }
+        }
+        if self.workstation && !offscreen {
+            // Always expose the other source of backpressure to the DAW,
+            // even with optional frame-attribution instrumentation off.
+            self.info["surface_acquire"]["prior_frame_wait_ms"]=json!(prior_wait_ms);
+        }
         let result = check_errors();
         if let Some(control)=&self.frozen_diagnostic{self.info["diagnostic_frozen_frame"]=control.info();}
         if let Some(retained)=&mut self.final_retention{if result.is_err(){retained.invalidate();}self.info["workstation_shader"]["final_retention"]=retained.info();}
@@ -3381,7 +3534,14 @@ impl Client {
         if self.incremental_mode{if let Some(p)=&self.prerender{self.info["workstation_shader"]["prerender"]=p.info();}}
         if result.is_ok(){if let Some(p)=&mut self.prerender{p.drawn();}}
         mark(11);
-        if let Some(times) = checkpoints {
+        if let (Some(rows), Some(times)) = (&mut self.game_draw_times, checkpoints) {
+            if rows.len() < 36_000 {
+                let ms = |a: Instant, b: Instant| (b-a).as_secs_f64()*1000.;
+                rows.push([self.frame_submissions as f64, surface_acquire_ms, prior_wait_ms,
+                    ms(times[3], times[4]), ms(submit_begin.unwrap(), submit_end.unwrap()),
+                    ms(times[9], times[10]), ms(times[0], times[11])]);
+            }
+        } else if let Some(times) = checkpoints {
             let recording = Instant::now();
             let wall_ms: [f64; 11] = std::array::from_fn(|i| (times[i+1]-times[i]).as_secs_f64()*1000.);
             self.info["frame_attribution"] = json!({"version":2,"complete":result.is_ok(),
@@ -3397,8 +3557,11 @@ impl Client {
                 "prior_frame_wait_ms":prior_wait_ms,"prior_frame_waited":waited_for_prior,
                 "acquire_before_wait":acquire_first,"submission_index":self.frame_submissions,
                 "surface_acquire_call_ms":surface_acquire_ms,"surface_acquire_deferred":late_acquire,
-                "direct_cache_draw":direct_cache_draw,"final_color_render_passes":if direct_cache_draw{2}else{1},
-                "final_color_gpu_scope":if direct_cache_draw{"Query 6 at retained-pass start through query 7 at presentation-copy end; includes both passes and dependency interval. No surface/cache texture transfer commands."}else{"Single final-color render pass."},
+                "direct_cache_draw":direct_cache_draw,"embedded_overlay":embedded_overlay,
+                "final_color_render_passes":1 + usize::from(embedded_overlay) + usize::from(direct_cache_draw),
+                "final_color_gpu_scope":if direct_cache_draw{"Query 6 at first render pass start through query 7 at presentation-copy end."}
+                    else if embedded_overlay{"Query 6 at world pass start through query 7 at panel overlay end, including intervening GPU work and gaps."}
+                    else{"Single final-color render pass."},
                 "completed_frames":self.frame_completions.get(),"present_calls":self.present_calls,"successful_presents":self.successful_presents,
                 "previous_input_observation_to_submit_ms":input_to_submit_ms,
                 "input_observation_index":self.input_observations.saturating_sub(1),
@@ -3505,6 +3668,19 @@ impl Drop for Client {
             self.opaque_pipeline.take();
             let _ = self.wait();
             self.live_monitor.take();
+            if let Some(rows) = self.game_draw_times.take() {
+                let path = self.capture.with_file_name("game-draw-timing.json");
+                let report = json!({
+                    "columns":["draw","acquire_ms","previous_wait_ms","encode_ms","submit_ms","present_ms","total_ms"],
+                    "scope":"CPU wall time by submission. Present includes bookkeeping. Total includes other work and any readback.",
+                    "inline_plants":self.inline_plants, "submissions":self.frame_submissions,
+                    "adaptive_prior_wait_draws":self.game_cadence.as_ref().map(|c|c.paced_draws),
+                    "truncated":self.frame_submissions > rows.len() as u64, "frames":rows
+                });
+                if let Err(e) = std::fs::write(&path, report.to_string()) {
+                    eprintln!("Failed to write {}: {e}", path.display());
+                }
+            }
             if !self.workstation && std::env::var_os("WORMWOOD_GAME_FRAME_TIMING").is_some() {
                 eprintln!("World layers reused on {} of {} submissions",self.composited_repeats,self.frame_submissions);
             }
@@ -3536,6 +3712,7 @@ impl Drop for Client {
             }
             self.world.take();
             self.sky_target.take();
+            self.cloud_volume.take();
             self.vegetation.take();
             self.reflection_vegetation.take();
             self.water.take();

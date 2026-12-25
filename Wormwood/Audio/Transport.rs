@@ -100,6 +100,9 @@ struct Shared {
     played_generation: AtomicU64,
     position: AtomicU64,
     underruns: AtomicU64,
+    missing_samples: AtomicU64,
+    expired_samples: AtomicU64,
+    last_gap_sequence: AtomicU64,
     consumed_sequence: AtomicU64,
     gain: AtomicU32,
     peaks: [AtomicU32; 4],
@@ -151,7 +154,10 @@ pub(crate) struct Output {
     speakers: bool,
     gain: f32,
     rate: f32,
-    starved: bool,
+    missing_samples: u64,
+    expired_samples: u64,
+    first_gap_sequence: u64,
+    expired_through: u64,
 }
 pub(crate) fn prepare(rate: u32) -> Result<(Producer, Output), String> {
     let mixer = Mixer::new(rate)?;
@@ -173,6 +179,9 @@ pub(crate) fn prepare(rate: u32) -> Result<(Producer, Output), String> {
         played_generation: AtomicU64::new(1),
         position: AtomicU64::new(0),
         underruns: AtomicU64::new(0),
+        missing_samples: AtomicU64::new(0),
+        expired_samples: AtomicU64::new(0),
+        last_gap_sequence: AtomicU64::new(0),
         consumed_sequence: AtomicU64::new(0),
         gain: AtomicU32::new(1f32.to_bits()),
         peaks: std::array::from_fn(|_| AtomicU32::new(0)),
@@ -215,7 +224,10 @@ pub(crate) fn prepare(rate: u32) -> Result<(Producer, Output), String> {
             speakers: true,
             gain: 1.,
             rate: rate as f32,
-            starved: false,
+            missing_samples: 0,
+            expired_samples: 0,
+            first_gap_sequence: 0,
+            expired_through: 0,
         },
     ))
 }
@@ -241,6 +253,11 @@ impl Producer {
     pub fn set_recording(&mut self,value:bool){self.shared.recording.store(value,Ordering::Release);}
     pub fn generation(&self)->u64{self.generation}
     pub fn capacity_frames(&self)->usize{self.shared.pcm.free()}
+    /// Preparation-thread observation only. Sample existing counters without
+    /// constructing the full UI snapshot or adding work to the callback.
+    pub(crate) fn preparation_counters(&self) -> (usize, u64) {
+        (CAP - 1 - self.shared.pcm.free(), self.shared.underruns.load(Ordering::Relaxed))
+    }
     #[cfg(target_os = "wasi")]
     pub fn committed_frames(&self) -> usize {
         let consumed = if self.shared.played_generation.load(Ordering::Acquire) == self.generation {
@@ -250,7 +267,17 @@ impl Producer {
         };
         self.sequence.saturating_sub(consumed) as usize
     }
-    pub fn catch_up(&mut self){let consumed=self.shared.consumed_sequence.load(Ordering::Acquire);if self.shared.played_generation.load(Ordering::Acquire)==self.generation&&consumed>self.sequence{self.next=self.position();self.sequence=consumed;}}
+    pub fn catch_up(&mut self) {
+        if self.shared.played_generation.load(Ordering::Acquire) != self.generation { return; }
+        let consumed = self.shared.consumed_sequence.load(Ordering::Acquire);
+        if consumed > self.sequence {
+            // A monitored underrun advances one timeline sample per missing
+            // sequence. Derive both cursors from the same read, even if the
+            // callback crosses a loop boundary during this preparation pass.
+            self.next = self.wrap_frame(self.next.saturating_add(consumed - self.sequence));
+            self.sequence = consumed;
+        }
+    }
     fn publish_capture_clock(&self){
         self.shared.generation_start.store(self.start,Ordering::Relaxed);self.shared.generation_sequence.store(self.generation_sequence,Ordering::Relaxed);
         let(a,b)=self.loop_range.unwrap_or((0,0));self.shared.loop_start.store(a,Ordering::Relaxed);self.shared.loop_end.store(b,Ordering::Relaxed);self.shared.loop_enabled.store(self.loop_active(),Ordering::Relaxed);
@@ -301,6 +328,22 @@ impl Producer {
         self.shared.plate_epoch.store(self.plate_epoch,Ordering::Release);
     }
     fn seek_inner(&mut self, frame: u64, preserve_plate: bool) -> Result<(), String> {
+        self.stage_seek(frame, preserve_plate)?;
+        self.publish_seek();
+        Ok(())
+    }
+    /// Publish a stopped-to-playing generation only after its opening
+    /// samples are in the ring. The callback retains future-generation
+    /// frames in pending until begin_block sees the matching generation.
+    pub(crate) fn start_primed(&mut self, frame: u64,
+        prepare: impl FnOnce(&mut Self) -> Result<(), String>) -> Result<(), String> {
+        self.stage_seek(frame, true)?;
+        let result = prepare(self);
+        self.set_playing(result.is_ok());
+        self.publish_seek();
+        result
+    }
+    fn stage_seek(&mut self, frame: u64, preserve_plate: bool) -> Result<(), String> {
         self.generation = self
             .generation
             .checked_add(1)
@@ -316,11 +359,11 @@ impl Producer {
         // receives copied PCM, so no other reader can hold these ring entries.
         #[cfg(target_os = "wasi")]
         while self.shared.pcm.pop().is_some() {}
-        self.publish_capture_clock();
-        self.shared
-            .generation
-            .store(self.generation, Ordering::Release);
         Ok(())
+    }
+    fn publish_seek(&self) {
+        self.publish_capture_clock();
+        self.shared.generation.store(self.generation, Ordering::Release);
     }
     fn loop_active(&self)->bool{self.loop_enabled && self.loop_range.is_some_and(|(_,end)|self.start<end)}
     fn wrap_frame(&self, frame:u64)->u64 {
@@ -517,7 +560,11 @@ impl Producer {
         let position=if played_generation==self.generation {
             self.shared.position.load(Ordering::Acquire)
         }else{self.start};
-        serde_json::json!({"master_gain":f32::from_bits(self.shared.gain.load(Ordering::Acquire)),"playing":self.playing(),"monitoring":self.shared.monitoring.load(Ordering::Acquire),"mode":if self.world(){"world"}else{"stereo"},"speakers_enabled":self.speakers(),"sample_rate":self.rate,"position_frame":position,"timeline_zero_frame":self.timeline_zero,"loop_enabled":self.loop_enabled,"loop_start_frame":self.loop_range.map(|r|r.0),"loop_end_frame":self.loop_range.map(|r|r.1),"queued_sequence":self.sequence,"consumed_sequence":self.shared.consumed_sequence.load(Ordering::Acquire),"generation_start_frame":self.start,"played_generation":played_generation,"queued_frames":CAP-1-self.shared.pcm.free(),"generation":self.generation,"underruns":self.shared.underruns.load(Ordering::Relaxed),"post_eq_peaks":self.peaks()})
+        serde_json::json!({"master_gain":f32::from_bits(self.shared.gain.load(Ordering::Acquire)),"playing":self.playing(),"monitoring":self.shared.monitoring.load(Ordering::Acquire),"mode":if self.world(){"world"}else{"stereo"},"speakers_enabled":self.speakers(),"sample_rate":self.rate,"position_frame":position,"timeline_zero_frame":self.timeline_zero,"loop_enabled":self.loop_enabled,"loop_start_frame":self.loop_range.map(|r|r.0),"loop_end_frame":self.loop_range.map(|r|r.1),"queued_sequence":self.sequence,"consumed_sequence":self.shared.consumed_sequence.load(Ordering::Acquire),"generation_start_frame":self.start,"played_generation":played_generation,"queued_frames":CAP-1-self.shared.pcm.free(),"generation":self.generation,"underruns":self.shared.underruns.load(Ordering::Relaxed),
+            "missing_samples":self.shared.missing_samples.load(Ordering::Relaxed),
+            "expired_samples":self.shared.expired_samples.load(Ordering::Relaxed),
+            "last_gap_first_sequence":self.shared.last_gap_sequence.load(Ordering::Relaxed),
+            "post_eq_peaks":self.peaks()})
     }
 }
 impl Output {
@@ -565,6 +612,7 @@ impl Output {
             self.plate_microphone_mixer.reset();
         }
         if generation != self.generation {
+            self.expired_through = 0;
             // A newer command may already be in the queue while the audio
             // callback still sees an older generation. Leave it pending.
             for _ in 0..16 {
@@ -592,7 +640,8 @@ impl Output {
         self.plate_epoch = plate_epoch;
         self.gain = f32::from_bits(self.shared.gain.load(Ordering::Acquire));
         self.reflection_target = super::reflection_control::wet_gain();
-        self.starved = false;
+        self.missing_samples = 0;
+        self.expired_samples = 0;
         self.mixer.begin_block();
         self.microphone_mixer.begin_block();
         self.plate_mixer.begin_block();
@@ -603,7 +652,16 @@ impl Output {
         for _ in 0..CAP {
             let frame=self.pending.take().or_else(||self.shared.pcm.pop())?;
             if frame.generation>self.generation{self.pending=Some(frame);return None;}
-            if frame.generation==self.generation{return Some(frame);}
+            if frame.generation==self.generation {
+                // RenderRange can finish after the device already advanced over
+                // its first samples. Keep the suffix that is still on time.
+                // Sequence numbers are monotone even when song positions wrap.
+                if frame.advance && frame.sequence <= self.expired_through {
+                    self.expired_samples += 1;
+                    continue;
+                }
+                return Some(frame);
+            }
         }
         None
     }
@@ -707,12 +765,15 @@ impl Output {
                 .store(frame.generation, Ordering::Release);
         }
         if !found {
-            self.starved = true;
+            let missing_sequence = self.capture_sequence().saturating_add(1);
+            if self.missing_samples == 0 { self.first_gap_sequence = missing_sequence; }
+            self.missing_samples += 1;
             if self.playing&&self.monitoring {
                 let mut position=self.capture_position().0.saturating_add(1);
                 if let Some((a,b))=self.loop_range{if position>=b{position=a+(position-b)%(b-a);}}
                 self.shared.position.store(position,Ordering::Relaxed);
-                self.shared.consumed_sequence.store(self.capture_sequence().saturating_add(1),Ordering::Relaxed);
+                self.expired_through = missing_sequence;
+                self.shared.consumed_sequence.store(missing_sequence,Ordering::Relaxed);
                 self.shared.played_generation.store(self.generation,Ordering::Release);
             }
         }
@@ -755,7 +816,12 @@ impl Output {
         })
     }
     pub fn end_block(&mut self, frames: usize) {
-        if self.starved {
+        if self.expired_samples != 0 {
+            self.shared.expired_samples.fetch_add(self.expired_samples, Ordering::Relaxed);
+        }
+        if self.missing_samples != 0 {
+            self.shared.last_gap_sequence.store(self.first_gap_sequence, Ordering::Relaxed);
+            self.shared.missing_samples.fetch_add(self.missing_samples, Ordering::Relaxed);
             self.shared.underruns.fetch_add(1, Ordering::Relaxed);
         }
         let peaks = self.mixer.peaks();
@@ -775,6 +841,42 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn delayed_monitored_render_cannot_rewind_across_a_loop() {
+        let (mut p, mut out) = prepare(48000).unwrap();
+        p.set_world(false);
+        p.set_loop(true, 0, 3).unwrap();
+        p.set_monitoring(true);
+        p.set_playing(true);
+        out.begin_block();
+        // Producer began rendering at frame zero, then missed two samples.
+        assert_eq!(out.frame(), [0.;2]);
+        assert_eq!(out.frame(), [0.;2]);
+        out.end_block(2);
+        p.enqueue_wrapped(&[[0.1,0.,0.,0.],[0.2,0.,0.,0.],[0.3,0.,0.,0.],[0.4,0.,0.,0.]]).unwrap();
+        out.begin_block();
+        assert_eq!(out.frame()[0], 0.3);
+        assert_eq!(out.capture_sequence(), 3);
+        assert_eq!(out.capture_position().0, 0);
+        assert_eq!(out.frame()[0], 0.4);
+        out.end_block(2);
+        let status = p.snapshot();
+        assert_eq!(status["underruns"], 1);
+        assert_eq!(status["missing_samples"], 2);
+        assert_eq!(status["expired_samples"], 2);
+        assert_eq!(status["last_gap_first_sequence"], 1);
+        out.begin_block();
+        for _ in 0..5 { out.frame(); }
+        out.end_block(5);
+        p.catch_up();
+        assert_eq!(p.next_frame(), 0);
+        assert_eq!(p.snapshot()["queued_sequence"], 9);
+        // A new generation can start at the same position independently.
+        p.seek(0).unwrap();
+        p.enqueue(&[[0.5,0.,0.,0.]]).unwrap();
+        out.begin_block();
+        assert_eq!(out.frame()[0], 0.5);
+    }
     #[test]
     fn microphone_cabinets_are_silent_to_player_and_follow_speaker_gate() {
         let (mut p,mut o)=prepare(8000).unwrap();

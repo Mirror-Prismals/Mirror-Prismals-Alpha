@@ -32,6 +32,44 @@ fn sampled_meadow_eye() -> V {
 }
 
 #[test]
+fn cached_cover_follows_wind_contact_view_budget_and_edits() {
+    let eye = sampled_meadow_eye();
+    let mut input = json!({"position":eye, "yaw":0., "pitch":-0.3, "aspect":1.5, "time":0.});
+    let mut state = State::default();
+    let mut cached = GroundCover::default();
+    let mut reference = GroundCover::default();
+    let mut previous = Vec::new();
+    for step in 0..9 {
+        let budget = if step >= 4 { 2048 } else { 4096 };
+        let range = if step >= 5 { 13. } else { 20. };
+        match step {
+            1 => input["time"] = json!(1.),
+            2 => input["ground_contact_position"] = json!(eye),
+            3 => input["yaw"] = json!(0.21),
+            6 => input["ground_cover_exclusions"] = json!([{"position":eye,"radius":90.}]),
+            7 => input["ground_cover_exclusions"] = Value::Null,
+            8 => state.clearings.push((eye, 90.)),
+            _ => {}
+        }
+        let view = View::from_input(&input).unwrap();
+        let draw = |cover: &mut GroundCover| {
+            let mut out = diagnostic_packet(eye);
+            cover.append(&state, &input, &view, range, budget, &mut out);
+            out
+        };
+        reference.selection = None;
+        let a = draw(&mut cached);
+        let b = draw(&mut reference);
+        assert_eq!(a.vertices, b.vertices);
+        assert_eq!(a.indices, b.indices);
+        assert_eq!(a.metadata, b.metadata);
+        assert_eq!(a.indices.is_empty(), matches!(step, 6 | 8));
+        if step == 1 { assert!(a.vertices != previous, "wind must move the retained grass"); }
+        previous = a.vertices;
+    }
+}
+
+#[test]
 fn ground_cover_camera_motion_reports_radial_budget_coverage() {
     const BIN_METRES: f64 = 4.;
     const BINS: usize = 20;

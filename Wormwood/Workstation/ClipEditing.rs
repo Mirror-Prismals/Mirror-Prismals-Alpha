@@ -210,7 +210,11 @@ pub(super) fn resize(s: &mut State, v: &Value) -> Result<Value, String> {
                 if s.warp.entries.get(id).is_some_and(|e| e.map.enabled) {
                     next = super::warp_treatment::validate_resize(s, id, removed, length)?;
                 } else if next + length > available + 1e-9 {
-                    return Err("clip edge exceeds recording; enable Loop or use stretch".into());
+                    return Err(if super::WARP_EDITOR_ENABLED {
+                        "clip edge exceeds recording; enable Loop or use stretch"
+                    } else {
+                        "clip edge exceeds recording; enable Loop"
+                    }.into());
                 }
                 *offset = next;
                 *duration = length;
@@ -230,7 +234,7 @@ pub(super) fn resize(s: &mut State, v: &Value) -> Result<Value, String> {
 }
 pub(super) fn edit(s: &mut State, v: &Value) -> Result<Value, String> {
     match v["action"].as_str() {
-        Some("duplicate") => return super::timeline_edits::duplicate(s, v),
+        Some("duplicate" | "paste") => return super::timeline_edits::duplicate(s, v),
         Some("selection_style") => return super::timeline_edits::selection_style(s, v),
         Some("crossfade") => return super::timeline_edits::crossfade(s, v),
         Some("clear_unused") => return super::timeline_edits::clear_unused(s, v),
@@ -396,6 +400,34 @@ mod tests {
         call(&mut s,"PutSource",json!({"id":"s","sample_rate":8000,"channels":1,"samples":(0..16000).map(|i|(i%64)as f32/64.).collect::<Vec<_>>()})).unwrap();
         call(&mut s,"PutClip",json!({"id":"c","track":"a","kind":"audio","source":"s","start_seconds":2.,"source_offset_seconds":0.,"duration_seconds":1.})).unwrap();
         s
+    }
+    #[test]
+    fn clipboard_survives_cut_and_preserves_spacing_and_original_notes() {
+        let mut s=midi();
+        call(&mut s,"EditClip",json!({"action":"duplicate","id":"c","start_seconds":5.})).unwrap();
+        let ids=s.clip_order.clone();
+        s.copy_timeline(&json!({"ids":ids})).unwrap();
+        call(&mut s,"RemoveClip",json!({"ids":ids})).unwrap();
+        call(&mut s,"PutTrack",json!({"id":"other","name":"Other","kind":"midi"})).unwrap();
+        let result=call(&mut s,"EditClip",json!({"action":"paste","track":"other","start_seconds":9.})).unwrap();
+        assert_eq!(result["selected_clips"].as_array().unwrap().len(),2);
+        let clips:Vec<_>=s.clip_order.iter().map(|id|&s.clips[id]).collect();
+        assert_eq!((clips[0].start,clips[1].start),(9.,12.));
+        assert!(clips.iter().all(|c|c.track=="other" && c.note_count()==2));
+        call(&mut s,"Undo",json!({})).unwrap();
+        assert!(s.clips.is_empty());
+    }
+    #[test]
+    fn clipboard_rejects_wrong_lane_and_preserves_audio_after_cut() {
+        let mut s=audio();
+        s.copy_timeline(&json!({"id":"c"})).unwrap();
+        call(&mut s,"RemoveClip",json!({"ids":["c"]})).unwrap();
+        assert_eq!(s.unused_audio_summary().0,0);
+        call(&mut s,"PutTrack",json!({"id":"m","name":"M","kind":"midi"})).unwrap();
+        assert!(call(&mut s,"EditClip",json!({"action":"paste","track":"m","start_seconds":1.})).is_err());
+        assert!(s.clips.is_empty());
+        call(&mut s,"EditClip",json!({"action":"paste","track":"a","start_seconds":1.})).unwrap();
+        assert_eq!(s.clips.len(),1);
     }
     #[test]
     fn marquee_operations_preserve_spacing_mute_and_reject_partial_edits() {

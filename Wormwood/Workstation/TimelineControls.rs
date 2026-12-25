@@ -31,7 +31,7 @@ pub(crate) fn packets(t:&Value,bottom:&Value)->(Value,Value){
    let meter=if f[0]{[[meter_x+2.,y,4.,h],[meter_x+6.,y,4.,h]]}else{[[x,y,0.,0.];2]};
    if f[0]||f[1]{let levels=bottom["track_levels"].as_array().and_then(|a|a.iter().find(|v|v["track"]==track["id"])).map(|v|v["levels"].clone()).unwrap_or(json!([0.,0.]));
     faders.push(json!({"housing":housing,"knob":cap,"meters":meter,"levels":levels,"normalized":bottom_panel::gain_to_fader(track["gain"].as_f64().unwrap_or(1.))}));}
-   if f[2]{controls.push(json!({"key":"arm","text":"","rect":arm,"crosswalk":true,"crosswalk_palette":super::track_io::crosswalk_palette(track["arm_mode"].as_u64().unwrap_or(0) as u8,t["lane_recording"]==true && t["lane_record_tracks"].as_array().is_some_and(|a|a.iter().any(|id|*id==track["id"])),if t["lane_time"]==true{0.}else{0.5})}));}
+   if f[2]{controls.push(json!({"key":"arm","text":"","rect":arm,"crosswalk":true,"crosswalk_palette":super::track_io::crosswalk_palette(track["arm_mode"].as_u64().unwrap_or(0) as u8,t["lane_recording"]==true && t["lane_record_tracks"].as_array().is_some_and(|a|a.iter().any(|id|*id==track["id"])))}));}
   }
  }
  (json!({"page":0,"panel":panel,"content":panel,"faders":faders,"master_meters":[],"meter_housing":bottom["meter_housing"]!=false,"fader_housing":bottom["fader_housing"]!=false}),json!({"page":0,"panel":panel,"controls":controls}))
@@ -50,7 +50,7 @@ pub(crate) fn clip_body(mut canvas:super::piano_roll::Rect,f:[bool;3])->super::p
  use super::*;
  #[test]fn independent_flags_keep_columns_outside_elapsed_time_and_share_track_levels(){
   for bits in 0..8{let flags=std::array::from_fn(|i|bits&(1<<i)!=0);
-   let t=json!({"canvas":{"left":100.,"top":50.,"width":900.,"height":600.},"lane_controls":flags,"scroll_tracks":0,"tracks":[{"id":"m","kind":"midi","gain":0.5,"arm_mode":3},{"id":"c","kind":"cc"},{"id":"take","kind":"audio","comp_parent":"a"},{"id":"a","kind":"audio","gain":1.,"arm_mode":1}]});
+   let t=json!({"lane_recording":true,"lane_record_tracks":["a"],"canvas":{"left":100.,"top":50.,"width":900.,"height":600.},"lane_controls":flags,"scroll_tracks":0,"tracks":[{"id":"m","kind":"midi","gain":0.5,"arm_mode":1},{"id":"c","kind":"cc"},{"id":"take","kind":"audio","comp_parent":"a"},{"id":"a","kind":"audio","gain":1.,"arm_mode":1}]});
    let b=json!({"track_levels":[{"track":"a","levels":[0.2,0.7]},{"track":"m","levels":[0.8,0.3]}]});let(f,i)=packets(&t,&b);
    assert_eq!(f["faders"].as_array().unwrap().len(),if flags[0]||flags[1]{2}else{0});assert_eq!(i["controls"].as_array().unwrap().len(),if flags[2]{2}else{0});
    if flags[0]||flags[1]{assert_eq!(f["faders"][0]["levels"],json!([0.8,0.3]));assert_eq!(f["faders"][1]["levels"],json!([0.2,0.7]));}
@@ -64,7 +64,7 @@ pub(crate) fn clip_body(mut canvas:super::piano_roll::Rect,f:[bool;3])->super::p
  use super::*;
  #[test]fn authored_packets_preserve_bottom_and_right_hardware_and_stay_bounded(){
   let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR"));let f=fader_components::Kit::load(root).unwrap();let i=track_io_scene::Kit::load(root).unwrap();
-  let t=json!({"canvas":{"left":100.,"top":50.,"width":900.,"height":400.},"lane_controls":[true,true,true],"scroll_tracks":0,"tracks":[{"id":"a","kind":"audio","gain":1.,"arm_mode":3}]});
+  let t=json!({"canvas":{"left":100.,"top":50.,"width":900.,"height":400.},"lane_controls":[true,true,true],"scroll_tracks":0,"tracks":[{"id":"a","kind":"audio","gain":1.,"arm_mode":1}]});
   let mut rows=vec![[42.;4];BASE];let old_f=rows[fader_components::BASE..fader_components::BASE+fader_components::ROWS].to_vec();let old_i=rows[track_io_scene::HEADER..track_io_scene::END].to_vec();
   append(&mut rows,Viewport{width:1600.,height:1000.,canvas_scale:1.},&t,&json!({"meter_housing":false,"track_levels":[{"track":"a","levels":[0.2,0.7]}]}),&f,&i).unwrap();
   assert_eq!(rows.len(),END);assert_eq!(rows[BASE][0],1.);assert_eq!(rows[IO][1],1.);assert_eq!(rows[BASE+11][2],0.2);assert_eq!(rows[BASE+11][3],0.7);

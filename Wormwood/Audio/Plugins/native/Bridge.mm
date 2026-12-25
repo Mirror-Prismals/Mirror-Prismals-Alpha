@@ -51,6 +51,53 @@ struct Insert {
 
     StockControls stockControls;
     std::string inlineKind;std::vector<InlineParameter> inlineParameters;
+    std::vector<InlineParameter> exposed;
+    std::vector<uint32_t> picks;
+    bool configuring=false,custom=false;
+    double readControl(uint32_t key) const {
+        return CardinalAutomation::finiteNormalized(vst?vst->controller->getParamNormalized(key):
+            clap?ClapSystemLogic::GetNormalizedParam(*clap,key):AudioUnitSystemLogic::GetNormalizedParam(*au,key));
+    }
+    void initControls(){
+        if(!inlineKind.empty() || (vst && (!vst->controller || vst->controller->getParameterCount()>4096)))return;
+        if(vst){
+            for(int i=0;i<vst->controller->getParameterCount();++i){
+                Steinberg::Vst::ParameterInfo info{};
+                if(vst->controller->getParameterInfo(i,info)!=Steinberg::kResultOk ||
+                    info.flags&(Steinberg::Vst::ParameterInfo::kIsHidden|Steinberg::Vst::ParameterInfo::kIsReadOnly))continue;
+                exposed.push_back({info.id,CardinalAutomation::title(info.title,128),info.stepCount});
+            }
+        }else{
+            for(const auto& v:CardinalAutomation::parameters(*this))
+                if(v.at("writable").get<bool>())exposed.push_back({v.at("id").get<uint32_t>(),v.at("label").get<std::string>(),0});
+        }
+    }
+    void panel(Json& row){
+        if(exposed.empty())return;
+        if(configuring){
+            auto touch=vst?vst->editorTouch.exchange(0):0;
+            for(auto& c:exposed){
+                bool changed=touch==uint64_t(c.id)+1;
+                if(!vst){
+                    double current=readControl(c.id);
+                    changed=std::abs(current-c.authored)>1.e-6;
+                    c.authored=current;
+                }
+                if(!changed)continue;
+                custom=true;
+                if(std::find(picks.begin(),picks.end(),c.id)==picks.end())picks.push_back(c.id);
+            }
+        }
+        row["inline"]="external";row["configuring"]=configuring;row["custom_controls"]=custom;
+        auto& controls=row["inline_parameters"]=Json::array();
+        auto append=[&](const InlineParameter& c){
+            controls.push_back({{"id",c.id},{"name",c.name.empty()?"Parameter "+std::to_string(c.id):c.name},
+                {"steps",c.steps},{"value",readControl(c.id)}});
+        };
+        if(custom){
+            for(auto key:picks)for(auto& c:exposed)if(c.id==key){append(c);break;}
+        }else for(size_t i=0;i<std::min<size_t>(6,exposed.size());++i)append(exposed[i]);
+    }
     bool instrument()const{return descriptor.isInstrument;}
     Vst3UiWindow* window()const{return mirror?mirror->window:(stock||vu||tuner||balancePan||sidechain)?nullptr:vst?vst->uiWindow:clap?clap->uiWindow:au->uiWindow;}
     std::atomic<bool>& bypass(){return vu?vu->bypassed:mirror?mirror->bypassed:sidechain?sidechain->bypassed:balancePan?balancePan->bypassed:tuner?tuner->bypassAtomic:stock?stock->bypassed:vst?vst->bypassed:clap?clap->bypassed:au->bypassed;}
@@ -75,6 +122,7 @@ struct Host {
             Json row={{"id",p.id},{"track",p.track},{"chain",p.chain},{"name",p.descriptor.name},{"plugin_id",p.descriptor.uniqueId},{"instrument",p.instrument()},
                 {"format",(p.mirror||p.stock||p.vu||p.tuner||p.balancePan||p.sidechain)?"Stock":format(p.descriptor.format)},{"bypassed",p.bypass().load()},{"latency_frames",p.latencyFrames},
                 {"editor_open",p.window()&&Vst3UI_IsWindowVisible(p.window())},{"stock",bool(p.mirror||p.stock||p.vu||p.tuner||p.balancePan||p.sidechain)}};
+            p.panel(row);
             if(!p.inlineKind.empty()){
                 row["inline"]=p.inlineKind;row["inline_parameters"]=Json::array();
                 if(p.vst&&p.vst->controller)for(auto& info:p.inlineParameters){
@@ -86,7 +134,11 @@ struct Host {
                 }
             }
             if(p.mirror && p.mirror->hasEditor())row["native_editor"]=true;
-            else if(p.mirror){row["inline"]="mirror-stock";row["inline_parameters"]=p.mirror->params;}
+            else if(p.mirror){row["inline"]="mirror-stock";row["inline_parameters"]=p.mirror->params;
+                if(p.descriptor.uniqueId=="hyacinth"||p.descriptor.uniqueId=="color-distortion"||p.descriptor.uniqueId=="color-distortion-midi")row["panel_meters"]=p.mirror->control({{"op","panel_meters"}});
+                if(p.descriptor.uniqueId=="starried")row["starried_meters"]=p.mirror->control({{"op","starried_meters"}});
+                if(p.descriptor.uniqueId=="real-summer")row["summer_meters"]=p.mirror->control({{"op","summer_meters"}});
+            }
             if(p.sidechain){row["state"]=p.sidechain->state();row["reduction_db"]=p.sidechain->reduction;}
             if(p.vu){row["state"]=p.vu->state();row["level_dbfs"]=p.vu->dbfs();p.vu->addReadings(row);}
             if(p.balancePan)row["state"]=p.balancePan->state();
@@ -327,6 +379,16 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
                         p.inlineParameters.push_back({info.id,CardinalAutomation::title(info.title,128),info.stepCount,p.vst->controller->getParamNormalized(info.id),false,info.defaultNormalizedValue});
                     }
                 }}
+                p.initControls();
+                if(q.contains("panel_controls") && q.at("panel_controls").is_array()){
+                    for(const auto& item:q.at("panel_controls")){
+                        if(!item.is_number_unsigned())continue;
+                        auto key=item.get<uint32_t>();
+                        if(std::any_of(p.exposed.begin(),p.exposed.end(),[key](const auto& c){return c.id==key;})
+                           && std::find(p.picks.begin(),p.picks.end(),key)==p.picks.end())p.picks.push_back(key);
+                    }
+                    p.custom=!p.picks.empty();
+                }
                 return p;
             },[&](Insert& retired){h.destroy(retired);});
             // Cardinal leaves a newly loaded editor closed. The Edison socket
@@ -338,7 +400,23 @@ extern "C" const char* ww_plugins_command(void* opaque,const char* request){
         }else if(op=="toggle_editor"){
             auto& p=h.find(q.at("id"));
             if(p.window()&&Vst3UI_IsWindowVisible(p.window()))h.hide(p);else h.open(p);
-        }else if(op=="editor")h.open(h.find(q.at("id")));
+        }else if(op=="editor"){
+            auto& p=h.find(q.at("id"));
+            if(q.contains("configure")){
+                bool enable=q.at("configure").get<bool>();
+                if(enable){
+                    h.open(p);
+                    if(p.vst)p.vst->editorTouch.store(0);
+                    else for(auto& c:p.exposed)c.authored=p.readControl(c.id);
+                }
+                if(!enable && p.configuring){Json last;p.panel(last);}
+                p.configuring=enable;
+            }else if(q.contains("remove_control")){
+                auto key=q.at("remove_control").get<uint32_t>();
+                p.picks.erase(std::remove(p.picks.begin(),p.picks.end(),key),p.picks.end());
+                if(p.picks.empty())p.custom=false;
+            }else h.open(p);
+        }
         else if(op=="bypass"){auto& p=h.find(q.at("id"));const bool bypassed=q.at("value").get<bool>();if(p.mirror)p.mirror->control({{"op","bypass"},{"value",bypassed}});p.bypass().store(bypassed);if(p.stock)p.stockControls.bypassed=bypassed;}
         else if(op=="remove"){
             auto id=q.at("id").get<uint64_t>();auto& p=h.find(id);h.destroy(p);

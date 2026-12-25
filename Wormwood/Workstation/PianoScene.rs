@@ -43,7 +43,7 @@ pub(crate) fn append(rows: &mut Vec<[f32; 4]>, root: &Path, packet: &Value) -> R
     rows[BASE] = [1., w as f32, h as f32, 0.];
     // Latched toolbar selection for the persistent baked button compositor.
     rows[BASE + 6][0] = match packet["mode"].as_str() {
-        Some("paint") => 2., Some("arp") => 9., _ => 1.,
+        Some("paint") => 2., Some("select") => 3., Some("slice") => 4., _ => 1.,
     };
     rows[BASE + 1] = field.map(|x| x as f32);
     if let Some(grid)=packet["spectral_grid"].as_array().filter(|a|a.len()==128*128) {

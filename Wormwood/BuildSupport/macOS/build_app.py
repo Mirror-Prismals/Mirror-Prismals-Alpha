@@ -12,6 +12,7 @@ import tempfile
 from uuid import uuid4
 from datetime import datetime, timezone
 from license_materials import digest
+from mod_trust import record_packages
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'BuildSupport'))
 from package_assets import stage_runtime_assets
@@ -134,6 +135,11 @@ def build_main():
         # The base-only source archive deliberately contains no Prismals tree.
         if (prismals/'build_package.py').is_file():
             run([sys.executable, prismals/'build_package.py', '--output', packages/'prismals'])
+        # Seal the official outputs before staging any user-supplied extras.
+        record_packages(app, packages)
+        run(['codesign','--force','--sign','-',app])
+        run(['codesign','--verify','--deep','--strict',app])
+        verify_launch(app)
         for extra in args.mod_package:
             manifest = read_mod_json(extra / 'mod.json')
             if manifest.get('schema_version') != 1 or manifest.get('api_version') != 1 or not valid_mod_id(manifest.get('id')):
@@ -344,7 +350,4 @@ to debug those modifications. Mirror's proprietary terms do not restrict those r
     # Store build identity inside the signature so a copied bundle remains identifiable.
     metadata = build_info(mac / 'wormwood-engine', args.engine is not None)
     (contents / 'Resources' / 'build-info.json').write_text(json.dumps(metadata, indent=2) + '\n')
-    run(['codesign','--force','--sign','-',app])
-    run(['codesign','--verify','--deep','--strict',app])
-    verify_launch(app)
 if __name__=='__main__':main()

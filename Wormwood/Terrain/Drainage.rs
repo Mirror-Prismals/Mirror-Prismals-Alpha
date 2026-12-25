@@ -408,7 +408,17 @@ pub(crate) fn water_candidate(normal: super::Point) -> Option<Water> {
     if n[1] < 0.95 {
         return None;
     }
-    network().water(n[0] * super::RADIUS, n[2] * super::RADIUS, true)
+    let candidate=network().water(n[0] * super::RADIUS, n[2] * super::RADIUS, true)?;
+    // The sealed service halls are excavated below an otherwise dry basin.
+    // A ray through a stair opening can hit their floor instead of the land.
+    // Exclude the whole column, even where the hall has a concrete ceiling.
+    let x=n[0]*(super::RADIUS+candidate.level);
+    let z=n[2]*(super::RADIUS+candidate.level);
+    if x.abs()<48. && z.abs()<80. && crate::theatre::basement::excavation_boxes().iter()
+        .any(|[lo,hi]| x>=lo[0] && x<=hi[0] && z>=lo[2] && z<=hi[2]) {
+        return None;
+    }
+    Some(candidate)
 }
 pub(crate) fn ocean_connected(normal: super::Point, level: f64) -> Option<bool> {
     let n = super::unit(normal);
@@ -450,11 +460,33 @@ mod tests {
                 assert!(water(up).is_none(), "wet theatre approach at {x}, {z}");
             }
         }
+        for [lo,hi] in crate::theatre::basement::excavation_boxes() {
+            let up=normal((lo[0]+hi[0])*0.5,(lo[2]+hi[2])*0.5);
+            assert!(water_candidate(up).is_none(),"basement must stay dry at {up:?}");
+        }
         let west = normal(-1000., 0.);
+        assert!(water_candidate(west).is_some());
+
         let lake = water(west).expect("western lake retained");
         assert_eq!(lake.kind, Kind::Lake);
         assert!(super::super::height(west) < lake.level);
         assert!((lake.level + 1.25).abs() < 1e-9);
+    }
+    #[test]
+    fn submerged_forest_does_not_spawn_trees() {
+        let mut wet=0;
+        for x in (1100..8000).step_by(128) {
+            for z in (-8000..8000).step_by(128) {
+                let up=normal(x as f64,z as f64);
+                if !super::super::regions::forest(up) {continue;}
+                if water_candidate(up).is_some_and(|w|w.kind==Kind::Lake && w.level>super::super::height(up)) {
+                    assert_eq!(super::super::woodland::density(up),0.);
+                    wet+=1;
+                    if wet==16 {return;}
+                }
+            }
+        }
+        assert!(wet>0,"exercise real forest lake beds");
     }
     #[test]
     fn basin_spills_through_lowest_outlet_and_parents_never_cycle() {

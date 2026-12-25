@@ -29,6 +29,23 @@ impl Chair {
   }
   let travel=length(sub(self.position,old));if travel>0. {self.wheel_angle+=travel/0.09;self.rebuild();}p
  }
+ /// Start on the deck under the chair and sweep a standing body toward
+ /// the boarding side. A blocked side must not strand the player in a desk.
+ pub fn standing_exit(&self, preferred:V, eye:f64, venue:&Venue)->Option<V> {
+  let base=add(self.position,[0.,eye,0.]);
+  let delta=sub(preferred,base);
+  let direction=unit([delta[0],0.,delta[2]]);
+  for side in [direction,[0.,0.,-1.],[1.,0.,0.],[-1.,0.,0.],[0.,0.,1.]] {
+   let desired=add(base,mul(side,0.95));
+   let (spot,_)=venue.resolve_body(base,desired,eye);
+   let distance=(spot[0]-base[0]).hypot(spot[2]-base[2]);
+   // Walking contact pushes the casters inside 0.82 m.
+   if (0.83..=1.05).contains(&distance) && (spot[1]-base[1]).abs()<0.1 {
+    return Some(spot);
+   }
+  }
+  None
+ }
  /// Seated propulsion uses the same swept footprint and deck limits as pushing.
  pub fn wheel(&mut self,direction:V,dt:f64,venue:&Venue) {
   if !dt.is_finite() || direction.iter().any(|v|!v.is_finite()){return;}
@@ -121,6 +138,15 @@ fn authored_model()->&'static AuthoredModel {
   assert!(c.vertices.iter().map(|v|v[1]).fold(f32::INFINITY,f32::min)>=c.position[1]as f32-1e-5);
  }
  #[test]fn office_chair_height_and_mesh_stay_bounded(){let mut c=Chair::default();let n=c.vertices.len();for _ in 0..100{c.adjust(10.);}assert_eq!(c.height,1.45);for _ in 0..100{c.adjust(-10.);}assert_eq!(c.height,0.65);assert_eq!(n,c.vertices.len());assert!(c.vertices.iter().all(|p|p.iter().all(|v|v.is_finite())));}
+ #[test]fn rolling_chair_dismount_stays_near_the_current_seat(){
+  let venue=load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+  let mut chair=Chair::default();
+  for position in [chair.position,[6.25,6.,-51.],[-6.25,6.,-51.],[0.,6.,-54.1]] {
+   chair.position=position;
+   let exit=chair.standing_exit([0.,7.7,-52.],1.7,&venue).unwrap();
+   assert!((0.83..=1.05).contains(&length(sub(exit,add(position,[0.,1.7,0.])))));
+  }
+ }
  #[test]fn seated_propulsion_moves_wheels_and_respects_platform(){
   let venue=load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
   let mut chair=Chair::default();chair.position=[0.,6.,-51.];chair.rebuild();

@@ -1061,12 +1061,6 @@ fn gemPianoHit(origin:vec3<f32>,ray:vec3<f32>,farLimit:f32)->GemHit {
  return hit;
 }
 
-fn gemPianoField(screen:vec2<f32>)->bool {
- var room:vec4<f32>=gemRow(4041216);var field:vec4<f32>=gemRow(4041217);
- var p:vec2<f32>=vec2<f32>(screen.x*room.y*0.5+room.y*0.5,room.z*0.5-screen.y*room.z*0.5);
- return p.x>=field.x&&p.x<=field.x+field.z&&p.y>=field.y&&p.y<=field.y+field.w;
-}
-
 fn gemNearest(origin:vec3<f32>,ray:vec3<f32>,medium:i32,farLimit:f32)->GemHit {
     if(gemPianoActive()){var hit:GemHit=gemPianoHit(origin,ray,farLimit);var bubble:GemHit=gemBubbleHit(origin,ray,hit.distance);if(bubble.panel>=0){return bubble;}return hit;}
     if(medium>=720000&&medium<720003){return gemBarHit(origin,ray,medium,farLimit);}
@@ -2250,7 +2244,7 @@ fn workstationShade(screen:vec2<f32>)->vec4<f32> {
         result+=gemTrace(origin,direction,random);
     }
     var display:vec3<f32>=gemDisplay(result/samples);if(gemPianoActive()){display=gemPianoOverlay(display,screen);}
-    if(gemPianoActive()&&gemRow(9).z>0.5&&gemPianoField(screen)){
+    if(gemPianoActive()&&gemRow(9).z>0.5){
         var origin:vec3<f32>=camera.xyz+right.xyz*(screen.x*right.w)+up.xyz*(screen.y*up.w);
         var direction:vec3<f32>=gemSafeUnit(forward.xyz);
         var opacity:f32=gemPianoFilmOpacity(origin,direction);
@@ -2262,7 +2256,6 @@ fn workstationShade(screen:vec2<f32>)->vec4<f32> {
 
 // Camera passthrough changes only directly visible empty background pixels.
 fn gemBackdropVisible(screen:vec2<f32>)->bool {
-    if(gemPianoActive()&&!gemPianoField(screen)){return false;}
     var camera:vec4<f32>=gemRow(1);var right:vec4<f32>=gemRow(2);var up:vec4<f32>=gemRow(3);var forward:vec4<f32>=gemRow(4);
     var offset:vec3<f32>=right.xyz*(screen.x*right.w)+up.xyz*(screen.y*up.w);
     var origin:vec3<f32>=camera.xyz+offset;var direction:vec3<f32>=gemSafeUnit(forward.xyz);

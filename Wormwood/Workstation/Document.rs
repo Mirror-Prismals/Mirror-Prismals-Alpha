@@ -210,10 +210,104 @@ pub(crate) struct SharedSnapshot {
     pub live:Value,
 }
 impl SharedSnapshot {
-    fn owned(&self)->Value {let mut value=(*self.document).clone();value.as_object_mut().unwrap().extend(self.live.as_object().unwrap().clone());value}
+    pub(super) fn owned(&self)->Value {let mut value=(*self.document).clone();value.as_object_mut().unwrap().extend(self.live.as_object().unwrap().clone());value}
 }
+// Each job owns an immutable PCM handle. Timing, source and indices all
+// belong to one revision even if an edit arrives during waveform analysis.
+pub(super) struct WaveformJob {
+    index: usize,
+    audio: playback::Source,
+    offset: f64,
+    duration: f64,
+}
+impl WaveformJob {
+    fn write(self, clip: &mut Value) {
+        let audio = &self.audio;
+        let rate = audio.sample_rate as f64;
+        let start = (self.offset * rate).round() as usize;
+        let end = ((self.offset + self.duration) * rate).round() as usize;
+        clip["source_duration_seconds"] = json!(audio.samples.len() as f64 / audio.channels as f64 / rate);
+        clip["rainbow_waveform"] = super::rainbow_waveform::analyze(audio, self.offset, self.duration);
+        clip["pcm_rgb_waveform"] = super::amplitude_rgb::analyze(audio, start, end, 128);
+        clip["pcm_rgb_smooth"] = json!(super::amplitude_rgb::smooth(start, end, 128));
+        clip["fft_waveform"] = super::fft_waveform::analyze(audio, start, end, 128);
+    }
+}
+
+// A fader changes the document revision, but its gain is not an input to
+// any of the source waveform analyses. Reuse only the last published
+// snapshot's matching PCM windows. Weak identity cannot pin a deleted take
+// or mistake a replacement using the same source name for the old audio.
+struct WaveformKey {
+    index: usize,
+    samples: std::sync::Weak<super::pcm::Storage>,
+    channels: usize,
+    rate: u32,
+    offset: f64,
+    duration: f64,
+}
+impl WaveformKey {
+    fn new(job: &WaveformJob) -> Self {
+        Self { index: job.index, samples: Arc::downgrade(&job.audio.samples),
+            channels: job.audio.channels, rate: job.audio.sample_rate,
+            offset: job.offset, duration: job.duration }
+    }
+    fn matches(&self, job: &WaveformJob) -> bool {
+        self.channels == job.audio.channels && self.rate == job.audio.sample_rate &&
+            self.offset == job.offset && self.duration == job.duration &&
+            self.samples.upgrade().is_some_and(|s| Arc::ptr_eq(&s, &job.audio.samples))
+    }
+}
+#[derive(Clone)]
+pub(super) struct DocumentCache {
+    revision: u64,
+    document: Arc<Value>,
+    waveforms: Arc<[WaveformKey]>,
+}
+impl DocumentCache {
+    fn preview(&self, ordinal: usize, job: &WaveformJob) -> Option<&Value> {
+        // Order is a fast lookup hint only. Reordered/edited clips can miss
+        // the cache, but never reuse a different source range.
+        let key = self.waveforms.get(ordinal).filter(|k| k.matches(job))?;
+        Some(&self.document["clips"][key.index])
+    }
+}
+
+pub(super) enum SnapshotDraft {
+    Ready(SharedSnapshot),
+    Pending { revision: u64, document: Value, live: Value, jobs: Vec<WaveformJob>, previous: Option<DocumentCache> },
+}
+impl SnapshotDraft {
+    /// Run on the reader, after releasing the document owner. No partial
+    /// document is published to the cache or to a second reader.
+    pub(super) fn finish(self) -> (SharedSnapshot, Option<DocumentCache>) {
+        match self {
+            Self::Ready(snapshot) => (snapshot, None),
+            Self::Pending { revision, mut document, live, jobs, previous } => {
+                let mut keys = Vec::with_capacity(jobs.len());
+                for (ordinal, job) in jobs.into_iter().enumerate() {
+                    keys.push(WaveformKey::new(&job));
+                    let clip = &mut document["clips"][job.index];
+                    if let Some(old) = previous.as_ref().and_then(|p| p.preview(ordinal, &job)) {
+                        for field in ["source_duration_seconds", "rainbow_waveform", "pcm_rgb_waveform",
+                            "pcm_rgb_smooth", "fft_waveform"] {
+                            clip[field] = old[field].clone();
+                        }
+                    } else {
+                        job.write(clip);
+                    }
+                }
+                let document = Arc::new(document);
+                let next = DocumentCache { revision, document: Arc::clone(&document), waveforms: keys.into() };
+                (SharedSnapshot { document, live }, Some(next))
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
+    pub(super) clip_board: Vec<super::timeline_edits::CopiedClip>,
     pub(crate) timeline_summer:std::cell::RefCell<crate::timeline_summer::Summer>,
     pub(super) delay_compensation: std::cell::RefCell<super::delay_compensation::DelayBank>,
     pub(super) delay_signature: std::cell::RefCell<String>,
@@ -248,7 +342,7 @@ pub(crate) struct State {
     pub(super) mix_preview:super::mix_preview::State,
     visualization: Option<Value>,
     visualization_sequence: u64,
-    snapshot_cache:Option<(u64,Arc<Value>)>,
+    snapshot_cache:Option<DocumentCache>,
 }
 
 impl State {
@@ -441,16 +535,20 @@ impl State {
     pub(super) fn retrospective_changed(&mut self){self.changed();}
 
     pub(crate) fn install_warp_clock(&mut self,clock:Arc<dyn super::warp_treatment::Clock>)->Result<(),String>{super::warp_treatment::install_clock(self,clock)?;self.changed();Ok(())}
-    fn clip_snapshot(&self,id:&str)->Value{let mut v=self.clips[id].snapshot();if let Some(e)=self.warp.entries.get(id){v["warp_enabled"]=json!(e.map.enabled);}
-        if let Content::Audio { source, offset, duration } = &self.clips[id].content {
-            if let Some(audio) = self.sources.get(source) {
-                v["source_duration_seconds"]=json!(audio.samples.len()as f64/audio.channels as f64/audio.sample_rate as f64);
-                v["rainbow_waveform"] = super::rainbow_waveform::analyze(audio, *offset, *duration);
-                v["pcm_rgb_waveform"] = super::amplitude_rgb::analyze(audio,(*offset*audio.sample_rate as f64).round()as usize,((*offset+*duration)*audio.sample_rate as f64).round()as usize,128);v["pcm_rgb_smooth"]=json!(super::amplitude_rgb::smooth((*offset*audio.sample_rate as f64).round()as usize,((*offset+*duration)*audio.sample_rate as f64).round()as usize,128));
-                v["fft_waveform"] = super::fft_waveform::analyze(audio,(*offset*audio.sample_rate as f64).round()as usize,((*offset+*duration)*audio.sample_rate as f64).round()as usize,128);
-            }
-        }
-        v}
+    fn clip_metadata(&self, id: &str) -> Value {
+        let mut v = self.clips[id].snapshot();
+        if let Some(e) = self.warp.entries.get(id) { v["warp_enabled"] = json!(e.map.enabled); }
+        v
+    }
+    fn waveform_job(&self, index: usize, id: &str) -> Option<WaveformJob> {
+        let Content::Audio { source, offset, duration } = &self.clips[id].content else { return None };
+        Some(WaveformJob { index, audio: self.sources.get(source)?.clone(), offset: *offset, duration: *duration })
+    }
+    fn clip_snapshot(&self, id: &str) -> Value {
+        let mut v = self.clip_metadata(id);
+        if let Some(job) = self.waveform_job(0, id) { job.write(&mut v); }
+        v
+    }
 
     pub(crate) fn summer_editor(&mut self, toggle: bool) -> Result<bool, String> {
         let mut summer = self.timeline_summer.borrow_mut();
@@ -480,7 +578,7 @@ impl State {
             drum_rack:self.drum_rack.frozen(),
             tracks: self.tracks.clone(),
             track_order: self.track_order.clone(),
-            timeline_summer:crate::timeline_summer::Summer::from_state(self.timeline_summer.borrow().snapshot()).into(),
+            timeline_summer:self.timeline_summer.borrow().copy_for_document().into(),
             buses:self.buses.clone(),
             clips: self.clips.clone(),
             clip_order: self.clip_order.clone(),
@@ -515,13 +613,28 @@ impl State {
         "drum_rack":self.drum_rack.snapshot(&self.sources),"plugins":self.plugins.status(),"rhythm_regions":self.master_regions,
         "capture_epoch":self.capture_epoch,"analysis_generation":self.analysis_generation,
         "undo":self.undo.status(),"visualization":self.visualization,"recording":self.recording.status(),"warp":super::warp_treatment::snapshot(self)})}
-    pub(crate) fn shared_snapshot(&mut self)->SharedSnapshot {
-        let live=self.snapshot_metadata();
-        let document=match &self.snapshot_cache {
-            Some((revision,value)) if *revision==self.revision=>Arc::clone(value),
-            _=>{let value=Arc::new(self.snapshot_document());self.snapshot_cache=Some((self.revision,Arc::clone(&value)));value}
-        };
-        SharedSnapshot{document,live}
+    pub(super) fn snapshot_draft(&self) -> SnapshotDraft {
+        let live = self.snapshot_metadata();
+        if let Some(cached) = &self.snapshot_cache {
+            if cached.revision == self.revision {
+                return SnapshotDraft::Ready(SharedSnapshot { document: Arc::clone(&cached.document), live });
+            }
+        }
+        let jobs = self.clip_order.iter().enumerate()
+            .filter_map(|(i, id)| self.waveform_job(i, id)).collect();
+        SnapshotDraft::Pending { revision: self.revision, document: self.snapshot_document(), live, jobs, previous: self.snapshot_cache.clone() }
+    }
+    pub(super) fn publish_snapshot(&mut self, next: DocumentCache) -> Option<DocumentCache> {
+        if next.revision != self.revision || self.snapshot_cache.as_ref().is_some_and(|c| c.revision == next.revision) {
+            // The caller releases even a losing draft outside the audio lock.
+            return Some(next);
+        }
+        self.snapshot_cache.replace(next)
+    }
+    pub(crate) fn shared_snapshot(&mut self) -> SharedSnapshot {
+        let (snapshot, pending) = self.snapshot_draft().finish();
+        if let Some(next) = pending { self.publish_snapshot(next); }
+        snapshot
     }
     fn track_snapshot(&self,id:&str)->Value{
         let track=&self.tracks[id];let mut value=track.snapshot();value["frozen"]=json!(self.freeze.frozen(id));
@@ -536,7 +649,7 @@ impl State {
     fn snapshot_document(&self)->Value {
         json!({"schema_version":1,"revision":self.revision,"time_basis":"seconds","markers":self.markers,"timeline_zero_seconds":self.timeline_zero_seconds,"musical_time":self.musical_time.snapshot(),
             "tracks":self.track_order.iter().map(|id|self.track_snapshot(id)).collect::<Vec<_>>(),
-            "clips":self.clip_order.iter().map(|id|self.clip_snapshot(id)).collect::<Vec<_>>(),
+            "clips":self.clip_order.iter().map(|id|self.clip_metadata(id)).collect::<Vec<_>>(),
             "drum_rack":self.drum_rack.snapshot(&self.sources),"take_lists":self.audio_playlists.take_lists(),"audio_playlists":self.audio_playlists.snapshot(self),
             "sources":self.sources.iter().map(|(id,s)|s.snapshot(id)).collect::<Vec<_>>(),
             "clip_treatments":super::clip_treatment::snapshot(self),
@@ -1092,15 +1205,16 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
         "TrimClip"=>{
             if input["id"].as_str().and_then(|id|state.clips.get(id).or_else(||state.audio_playlists.clip(id))).is_some_and(|c|matches!(c.content,Content::Audio{..}|Content::Midi{..})){return super::clip_editing::resize(state,input);}
             let id=input["id"].as_str().ok_or("clip id required")?;
-            let a=number(input,"start_fraction",0.,1.)?;let b=number(input,"end_fraction",0.,MAX_SECONDS)?;
-            let looping=state.clips.get(id).or_else(||state.audio_playlists.clip(id)).is_some_and(|c|c.loop_range.is_some());
             let meter=state.clips.get(id).is_some_and(|c|matches!(c.content,Content::Meter{..}));
+            let a=number(input,"start_fraction",if meter { -f64::MAX } else { 0. },1.)?;
+            let b=number(input,"end_fraction",0.,MAX_SECONDS)?;
+            let looping=state.clips.get(id).or_else(||state.audio_playlists.clip(id)).is_some_and(|c|c.loop_range.is_some());
             if b>1.&&!looping&&!meter{return Err("Enable clip loop before extending".into());}
             if a>=b{return Err("Select a nonempty clip range".into());}
             if state.warp.entries.get(id).is_some_and(|e|e.map.enabled){return Err("Disable warp before trimming".into());}
             let c=state.clips.get_mut(id).or_else(||state.audio_playlists.clip_mut(id)).ok_or("unknown clip")?;
             let original=c.duration();let removed=original*a;let length=original*(b-a);
-            if c.start+removed+length>MAX_SECONDS{return Err("clip exceeds document bound".into());}
+            if c.start+removed<0. || c.start+removed+length>MAX_SECONDS{return Err("clip exceeds document bound".into());}
             if length<0.000001{return Err("Clip is too short".into());}
             match &mut c.content {
                 Content::Meter{frames,rate,..}=>{
@@ -1278,6 +1392,26 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
                 input["insert_index"].as_u64().and_then(|n|usize::try_from(n).ok())
                     .filter(|n|*n<=state.track_order.len()).ok_or("invalid track insertion index")?
             }else{state.track_order.len()};
+            // Resolve stable plugin and parameter IDs against the live catalog before
+            // touching the document. Lane and initial curve share one undo entry.
+            let spec=&input["automation"];
+            let binding=if spec.is_object() {
+                if kind!="cc" || state.tracks.contains_key(&id) {return Err("Automation requires a new CC track".into());}
+                let owner=name(spec,"track")?;
+                if !state.tracks.get(&owner).is_some_and(|t|matches!(t.kind.as_str(),"audio"|"midi")){return Err("Automation needs an audio or MIDI lane".into());}
+                let catalog=state.plugins.automation_catalog(true)?;
+                let (device,row)=super::cc_automation::playback_devices(&owner,&catalog).enumerate()
+                    .find(|(_,p)|p["id"]==spec["insert"]).ok_or("Plugin no longer available")?;
+                let parameter=row["parameters"].as_array().and_then(|ps|ps.iter().position(|p|p["id"]==spec["parameter"] && p["writable"]!=false)).ok_or("Parameter cannot be automated")?;
+                let clip=name(spec,"clip")?;
+                if state.clips.contains_key(&clip){return Err("Clip ID already exists".into());}
+                let [start,end]:[f64;2]=serde_json::from_value(spec["span"].clone()).map_err(|_|"Invalid automation range")?;
+                let value=state.plugins.read_automation(row["id"].as_u64().ok_or("Invalid insert")?,
+                    u32::try_from(spec["parameter"].as_u64().ok_or("Invalid parameter")?).map_err(|_|"Invalid parameter")?)
+                    .ok_or("Cannot read the current parameter value")?;
+                Some((owner,device+1,parameter,json!({"id":clip,"track":id,"kind":"cc","start_seconds":start,"duration_seconds":end-start,
+                    "points":[{"offset_seconds":0.,"value":value},{"offset_seconds":end-start,"value":value}]})))
+            } else {None};
             if let Some(track) = state.tracks.get_mut(&id) {
                 track.name = label;
                 if let Some(color)=color{track.color=color;}
@@ -1289,7 +1423,7 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
                         mida:input["kind"]=="mida",
                         color:color.unwrap_or_else(super::track_color::new_color),
                         output: String::new(),
-                        id,
+                        id:id.clone(),
                         name: label,
                         kind: kind.into(),
                         gain: 1.,
@@ -1307,6 +1441,15 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
                         cc_mod: varispeed,
                     },
                 );
+            }
+            if let Some((owner,device,parameter,clip))=binding {
+                let track=state.tracks.get_mut(&id).unwrap();
+                track.cc_lane=super::track_io::CcLane::Track(owner);
+                track.cc_device_slot=device;
+                track.cc_parameter_slot=parameter;
+                let result=state.put_clip(&clip);
+                if result.is_err(){state.track_order.remove(insert_index);state.tracks.remove(&id);}
+                return result;
             }
             Ok(state.changed())
         }
@@ -1553,6 +1696,76 @@ pub(super) fn dispatch_inner(state: &mut State, hook: &str, input: &Value) -> Re
 
 #[cfg(test)] mod shared_snapshot_tests {
  use super::*;
+ #[test]
+ fn transport_projection_never_populates_preview_cache_and_tracks_revisions() {
+     let mut s = fixture();
+     let initial = s.transport_snapshot(None);
+     assert!(s.has_midi_track("t") && !s.has_midi_track("missing"));
+     assert!(!initial.desktop_audio && !initial.varispeed);
+     edit(&mut s,"PutTrack",json!({"id":"a","kind":"audio","name":"Audio"}));
+     edit(&mut s,"SetTrackMix",json!({"id":"a","desktop_audio":true}));
+     edit(&mut s,"RebaseTimeline",json!({"shift_seconds":2.}));
+     let updated = s.transport_snapshot(Some(initial));
+     assert!(!s.has_midi_track("a"));
+     assert_eq!(updated.revision, s.revision);
+     assert_eq!(updated.timeline_zero_seconds, 2.);
+     assert!(updated.desktop_audio);
+     assert_eq!(s.transport_snapshot(Some(updated)), updated);
+     assert!(s.snapshot_cache.is_none());
+ }
+ #[test]
+ fn gain_edit_reuses_only_an_identical_pcm_window() {
+     let mut s=State::default();
+     edit(&mut s,"PutTrack",json!({"id":"a","kind":"audio","name":"Audio"}));
+     edit(&mut s,"PutSource",json!({"id":"src","sample_rate":8000,"channels":1,"samples":vec![0.1; 8000]}));
+     edit(&mut s,"PutClip",json!({"id":"clip","kind":"audio","track":"a","source":"src","source_offset_seconds":0.,"start_seconds":0.,"duration_seconds":0.5}));
+     let first=s.shared_snapshot();
+     edit(&mut s,"SetTrackMix",json!({"id":"a","gain":0.375}));
+     let mut job=s.waveform_job(0,"clip").unwrap();
+     let previous=s.snapshot_cache.as_ref().unwrap();
+     assert!(previous.preview(0,&job).is_some());
+     job.offset=0.25;
+     assert!(previous.preview(0,&job).is_none());
+     job.offset=0.;
+     job.duration=0.25;
+     assert!(previous.preview(0,&job).is_none());
+     job.duration=0.5;
+     job.audio.samples=vec![0.8;8000].into();
+     assert!(previous.preview(0,&job).is_none());
+     let changed=s.shared_snapshot();
+     assert_ne!(first.document["tracks"],changed.document["tracks"]);
+     assert_eq!(changed.owned(),s.snapshot());
+     s.sources.get_mut("src").unwrap().samples=job.audio.samples;
+     s.changed();
+     let replaced=s.shared_snapshot();
+     assert_ne!(replaced.document["clips"],changed.document["clips"]);
+     assert_eq!(replaced.owned(),s.snapshot());
+ }
+ #[test]
+ fn deferred_waveform_is_revision_consistent_after_a_concurrent_edit() {
+     let owner = crate::workstation::Owner::default();
+     let (draft, reference) = owner.with(|s| {
+         edit(s,"PutTrack",json!({"id":"a","kind":"audio","name":"Audio"}));
+         edit(s,"PutSource",json!({"id":"src","sample_rate":8000,"channels":1,"samples":vec![0.1; 8000]}));
+         edit(s,"PutClip",json!({"id":"clip","kind":"audio","track":"a","source":"src","source_offset_seconds":0.,"start_seconds":0.,"duration_seconds":1.}));
+         Ok((s.snapshot_draft(), s.snapshot()))
+     }).unwrap();
+     owner.with(|s| {
+         edit(s,"MoveClip",json!({"id":"clip","start_seconds":2.}));
+         Ok(())
+     }).unwrap();
+     let current = owner.shared_snapshot().unwrap();
+     let (old, pending) = draft.finish();
+     assert_eq!(old.owned(), reference);
+     owner.with(|s| {
+         let rejected=s.publish_snapshot(pending.unwrap()).unwrap();
+         assert!(Arc::ptr_eq(&rejected.document,&old.document));
+         Ok(())
+     }).unwrap();
+     assert!(Arc::ptr_eq(&current.document, &owner.shared_snapshot().unwrap().document));
+     assert_eq!(current.document["clips"][0]["start_seconds"], 2.);
+     assert_eq!(owner.dispatch("Snapshot", &Value::Null).unwrap(), current.owned());
+ }
  fn edit(s:&mut State,hook:&str,mut input:Value)->Value {input["document_revision"]=json!(s.revision);dispatch(s,hook,&input).unwrap()}
  // Both documents in the cache ownership test need the same explicit lane color.
  fn fixture()->State {let mut s=State::default();edit(&mut s,"PutTrack",json!({"id":"t","name":"Track","kind":"midi","color":65535}));edit(&mut s,"PutClip",json!({"id":"c","track":"t","kind":"midi","start_seconds":0.,"bpm":120.,"length_quarters":4.,"notes":[{"id":"n","quarter":0.,"length_quarters":1.,"pitch":60,"velocity":0.5}]}));s}

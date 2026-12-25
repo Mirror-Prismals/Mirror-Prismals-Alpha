@@ -71,8 +71,78 @@ def transport_ink(glyph, x, y, size):
     tip=depth*2/3
     return -depth/3<=x<=tip and abs(y)<=radius*(tip-x)/depth
 
+def target_value(theme, field, key, default=None):
+    overrides = theme.get(field, {})
+    if key in overrides:
+        return overrides[key]
+    matches = [(len(pattern)-1, value) for pattern, value in overrides.items()
+               if pattern.endswith('*') and key.startswith(pattern[:-1])]
+    return max(matches, key=lambda match: match[0])[1] if matches else default
+
+# Sample newer Studio finishes from the same offline material bank as the DAW.
+pair_folder = ART / 'Baked/PanelMaterialPairs'
+pair_entries = json.loads((pair_folder/'manifest.json').read_text())['entries']
+pair_pixels = (pair_folder/'images.rgba8').read_bytes()
+
+def material_style(theme, key):
+    kind, ident = key.split(':', 1)
+    panel = {'panel_top':0, 'panel_bottom':1, 'panel_left':2, 'panel_right':3}
+    style = {}
+    if kind == 'panel':
+        panels = (theme.get('visual_layers') or {}).get('panels', [])
+        if panel[ident] < len(panels):
+            style = panels[panel[ident]]
+    geometry = {1:'classic-native', 2:'porcelain'}.get(style.get('geometry'), 'gem')
+    geometry = {'classic-minimal':'classic-native', 'porcelain':'porcelain', 'gem':'gem'}.get(
+        target_value(theme, 'element_geometry', key), geometry)
+    if geometry == 'classic-native' and kind == 'button':
+        geometry = 'classic-native-button'
+    material = {2:'gem',3:'ink',4:'metal',5:'porcelain',7:'matte-plum',8:'porcelain-colored',
+                1:'rainbow',6:'amethyst-dye',10:'ink-black',11:'classic-painted'}.get(style.get('surface'))
+    material = {'gem':'gem','liquid-ink':'ink','brushed-aluminum':'metal','porcelain':'porcelain',
+                'velvet-plum':'matte-plum','porcelain-colored':'porcelain-colored',
+                'liquid-ink-black':'ink-black','classic-painted':'classic-painted','rainbow':'rainbow','amethyst-dye':'amethyst-dye','original':None}.get(
+        target_value(theme, 'element_materials', key), material)
+    return geometry, material
+
+def material_pair(geometry, material, rect):
+    if not material:
+        return None
+    matches = [e for e in pair_entries if e['geometry']==geometry and e['material']==material]
+    if not matches:
+        matches = [e for e in pair_entries if e['material']==material]
+    if not matches:
+        return None
+    e = min(matches, key=lambda e: abs(math.log(e['aspect']/(rect[2]/rect[3]))))
+    start = e['offset']*4
+    return pair_pixels[start:start+e['width']*e['height']*4],e['width'],e['height']
+
+liquid_folder = ART/'Baked/LiquidInk'
+liquid_manifest = json.loads((liquid_folder/'manifest.json').read_text())
+liquid_entry = next(e for e in liquid_manifest['entries'] if e['name']=='liquid-ink-carrier')
+liquid_pixels = (liquid_folder/'liquid-ink.rgba8').read_bytes()
+rainbow_corners = [[0.5+0.5*math.sin(i+c) for c in (0,2,4)] for i in range(4)]
+
+def material_paint(rgb, material, theme, key, u, v):
+    # Static pigment compositing from the production shader's authored inputs.
+    # Never attempt to reproduce the editable stage lighting in a catalog card.
+    brightness = max(rgb)/255
+    if material=='rainbow':
+        weights = [1-u,u-v,v,0] if u>=v else [1-v,0,u,v-u]
+        return [min(255,round(255*sum(w*c[i] for w,c in zip(weights,rainbow_corners))*max(.25,min(1.5,brightness*1.4)))) for i in range(3)]
+    if material=='amethyst-dye':
+        w,h=liquid_entry['width'],liquid_entry['height']
+        at=(liquid_entry['offset']+int((.22+v*.56)*h)*w+int((.08+u*.84)*w))*4
+        return [min(255,round(c*max(.3,min(1.7,brightness*1.5)))) for c in liquid_pixels[at:at+3]]
+    if material=='classic-painted':
+        kind, ident = key.split(':',1)
+        color = bytes.fromhex(theme.get(ident+'_button' if kind=='button' else ident,theme.get(kind,'D8D3C8FF')))[:3]
+        relief = sum(c*w for c,w in zip(rgb,(.2126,.7152,.0722)))/255
+        return [round(c*relief) for c in color]
+    return rgb
+
 def compose(theme, *, classic=False):
-    bg=theme.get('background','201924FF'); color=tuple(bytes.fromhex(bg)[:3]);canvas=bytearray(color*(W*H))
+    bg=theme.get('plain_background_color',theme.get('background','201924FF')) if theme.get('workspace_background')=='plain' else theme.get('background','201924FF'); color=tuple(bytes.fromhex(bg)[:3]);canvas=bytearray(color*(W*H))
     atlas=None; folder=THEMES/'Baked'/theme['name']
     if (folder/'manifest.json').exists():
         m=json.loads((folder/'manifest.json').read_text());atlas=((folder/'images.rgba8').read_bytes(),m['entries'])
@@ -108,17 +178,19 @@ def compose(theme, *, classic=False):
                         paint(left+ix,top+iy,glyph[:3],glyph[3]/255)
 
     def draw(name,key,rect):
-        kind,ident=key.split(':',1); dim=theme.get('element_dimensions',{}).get(key,theme.get('presentation','2d'))
+        kind,ident=key.split(':',1); dim=target_value(theme,'element_dimensions',key,theme.get('presentation','2d'))
         if classic and kind in ('panel','button'):
             classic_face(kind,ident,rect)
             return
-        image=None
-        if dim=='2d' and atlas:
+        geometry,material=material_style(theme,key) if kind in ('panel','button') else (None,None)
+        image=material_pair(geometry,material,rect)
+        uses_pair=image is not None
+        if image is None and dim=='2d' and atlas:
             matches=[e for e in atlas[1] if e['key']==key]
             if matches:
                 e=min(matches,key=lambda e:abs(math.log(e['aspect']/(rect[2]/rect[3]))));n=e['edge'];raw=atlas[0];pixels=b''.join(raw[(e['offset']+y*e['stride'])*4:(e['offset']+y*e['stride']+n)*4] for y in range(n));image=(pixels,n,n)
         if image is None and dim=='3d':image=source(name,theme.get('artwork_bank','Ruby'))
-        tint=bytes.fromhex(theme.get('gem_color','FF0000FF'))[:3] if dim=='3d' and theme.get('artwork_bank') is None else None
+        tint=bytes.fromhex(theme.get('gem_color','FF0000FF'))[:3] if not uses_pair and dim=='3d' and theme.get('artwork_bank') is None else None
         for yy in range(rect[3]):
             for xx in range(rect[2]):
                 if image:
@@ -126,8 +198,15 @@ def compose(theme, *, classic=False):
                     if tint:
                         red=max(0,rgb[0]-max(rgb[1:]));rgb=[rgb[0]-red+red*tint[0]/255,rgb[1]+red*tint[1]/255,rgb[2]+red*tint[2]/255]
                 else:
-                    rgb=list(bytes.fromhex(theme.get(ident,theme.get(kind,'D8D3C8FF')))[:3]);alpha=1
+                    rgb=list(bytes.fromhex(theme.get(ident+'_button' if kind=='button' else ident,theme.get(kind,'D8D3C8FF')))[:3]);alpha=1
+                rgb=material_paint(rgb,material,theme,key,xx/rect[2],yy/rect[3])
                 paint(rect[0]+xx,rect[1]+yy,rgb,alpha)
+        if kind=='button' and (dim=='2d' or uses_pair or material in ('rainbow','amethyst-dye')):
+            glyph=bytes.fromhex(theme.get(ident+'_glyph','FFFFFFFF'))
+            for yy in range(rect[3]):
+                for xx in range(rect[2]):
+                    if transport_ink(ident,xx+.5-rect[2]/2,yy+.5-rect[3]/2,min(rect[2:])*.68):
+                        paint(rect[0]+xx,rect[1]+yy,glyph[:3],glyph[3]/255)
     draw('Panel0','panel:panel_top',(4,4,352,32))
     draw('Panel2','panel:panel_left',(4,40,64,156))
     draw('Panel3','panel:panel_right',(292,40,64,156))
@@ -141,5 +220,7 @@ def compose(theme, *, classic=False):
 if __name__=='__main__':
     previews={p.stem:compose(json.loads(p.read_text())) for p in sorted(THEMES.glob('*.json'))}
     previews['Classic Minimal']=compose(json.loads((THEMES/'Default.json').read_text()),classic=True)
-    (THEMES/'thumbnails.catalog').write_text(json.dumps(previews,separators=(',',':'))+'\n')
+    pending=THEMES/'thumbnails.catalog.tmp'
+    pending.write_text(json.dumps(previews,separators=(',',':'))+'\n')
+    pending.replace(THEMES/'thumbnails.catalog')
     print(f'Built {len(previews)} theme thumbnails')

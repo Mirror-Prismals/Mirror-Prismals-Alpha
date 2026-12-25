@@ -20,7 +20,7 @@ fn vr_observer(live:&Value,anchor:&Value)->Option<[[f32;4];4]>{
 }
 static STATE:OnceLock<Mutex<State>>=OnceLock::new();static REVISION:AtomicU64=AtomicU64::new(1);
 fn state()->&'static Mutex<State>{STATE.get_or_init(||Mutex::new(State::default()))}
-pub(crate) fn directory()->Result<PathBuf,String>{super::settings::preferences_path().and_then(|p|p.parent().map(|p|p.join("Backgrounds"))).ok_or("Background folder is unavailable".into())}
+pub(crate) fn directory()->Result<PathBuf,String>{super::settings::library_path().and_then(|p|p.parent().map(|p|p.join("Backgrounds"))).ok_or("Background folder is unavailable".into())}
 fn builtin_source(id:&str)->Option<&'static str>{match id{
  "aurora"=>Some(include_str!("../Procedures/Backgrounds/aurora.wgsl")),
  "rainbow"=>Some(include_str!("../Procedures/Backgrounds/rainbow.wgsl")),
@@ -59,7 +59,8 @@ fn initialize(s:&mut State)->Result<(),String>{
   let source=builtin_source(id).ok_or("Missing bundled background shader")?;
   if !path.exists(){std::fs::write(&path,source).map_err(|e|e.to_string())?;}
   else if id=="pinwheel"&&std::fs::read_to_string(&path).ok().as_deref()==Some(include_str!("../Procedures/Backgrounds/Legacy/pinwheel-modern-v1.wgsl")){std::fs::write(&path,source).map_err(|e|e.to_string())?;}
-  if legacy_hue_source(id).is_some_and(|old|std::fs::read_to_string(&path).ok().as_deref()==Some(old)){std::fs::write(&path,source).map_err(|e|e.to_string())?;}
+  if legacy_hue_source(id).is_some_and(|old|std::fs::read_to_string(&path).is_ok_and(|code|code==old||
+     (id=="reuben" && code==include_str!("../Procedures/Backgrounds/Legacy/reuben-offset-v2.wgsl")))){std::fs::write(&path,source).map_err(|e|e.to_string())?;}
   entries.push(Entry{id:id.into(),name:item["name"].as_str().unwrap_or(id).into(),path:Some(path)});
  }
  let mut extra:Vec<_>=std::fs::read_dir(&dir).map_err(|e|e.to_string())?.flatten().filter_map(|e|{let p=e.path();let id=p.file_stem()?.to_str()?.to_owned();(id!="binary-waterfall"&&id!="alternating-color"&&p.extension().is_some_and(|x|x=="wgsl")&&valid_id(&id)&&!entries.iter().any(|e|e.id==id)).then_some(Entry{name:id.replace('-'," "),id,path:Some(p)})}).collect();extra.sort_by(|a,b|a.id.cmp(&b.id));entries.extend(extra);s.entries=entries;s.loaded=true;Ok(())
@@ -77,7 +78,7 @@ pub(crate) fn select(id:&str)->Result<(),String>{
 }
 pub(crate) fn revision()->u64{REVISION.load(Ordering::Acquire)}
 pub(crate) fn source()->Option<String>{let s=state().lock().ok()?;if s.selected=="passthrough-vr"&&!vr_available(){None}else{s.source.clone()}}
-pub(crate) fn selected()->String{state().lock().map(|s|if s.selected.is_empty(){"plain".into()}else{s.selected.clone()}).unwrap_or_else(|_|"plain".into())}
+pub(crate) fn selected()->String{state().lock().map(|s|if s.selected.is_empty(){"passthrough".into()}else{s.selected.clone()}).unwrap_or_else(|_|"plain".into())}
 pub(crate) fn error()->Option<String>{state().lock().ok()?.error.clone()}
 pub(crate) fn report(error:String){if let Ok(mut s)=state().lock(){s.error=Some(error);}}
 pub(crate) fn edit(id:&str)->Result<(),String>{let entry=entry(id)?.and_then(|e|e.path).ok_or("Select a custom background to edit")?;
@@ -96,12 +97,51 @@ static AUDIO_INDEX:AtomicUsize=AtomicUsize::new(0);
 static AUDIO:[AtomicU32;AUDIO_FRAMES*2]=[const{AtomicU32::new(0)};AUDIO_FRAMES*2];
 /// A bounded observation tap: no locks, allocation, or file operations on audio.
 pub(crate) fn audio_frame(frame:[f32;2]){if !CAPTURE.load(Ordering::Relaxed){return;}let i=AUDIO_INDEX.load(Ordering::Relaxed);for c in 0..2{AUDIO[(i%AUDIO_FRAMES)*2+c].store(frame[c].to_bits(),Ordering::Relaxed);}AUDIO_INDEX.store(i.wrapping_add(1),Ordering::Release);}
+// The native guide plays independently of the DAW. Decode once off-thread,
+// then sample the player clock so switching shaders never restarts the song.
+static GUIDE: Mutex<Option<super::playback::Source>> = Mutex::new(None);
+static GUIDE_REVISION: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn onboarding_source(path: Option<PathBuf>) {
+    let revision = GUIDE_REVISION.fetch_add(1, Ordering::AcqRel)+1;
+    *GUIDE.lock().unwrap() = None;
+    let Some(path) = path else { return };
+    std::thread::spawn(move || {
+        match super::drum_sample::read_timeline(&path) {
+            Ok(source) => {
+                let mut guide = GUIDE.lock().unwrap();
+                if GUIDE_REVISION.load(Ordering::Acquire)==revision { *guide=Some(source); }
+            }
+            Err(e) => eprintln!("Onboarding visualizer: {e}"),
+        }
+    });
+}
+fn sample_window(source:&super::playback::Source, seconds:f64, gain:f32)->Option<Vec<[f32;4]>> {
+    let n=source.samples.len()/source.channels;
+    if n==0 {return None;}
+    let at=(seconds*source.sample_rate as f64) as usize % n;
+    Some((0..AUDIO_FRAMES).map(|i|{
+        let [l,r]=source.stereo((at+i)%n);
+        [l*gain,r*gain,0.,0.]
+    }).collect())
+}
 pub(crate) fn audio_snapshot()->Vec<[f32;4]>{
- if let Ok(file)=file_input().lock(){if let Some(file)=file.as_ref(){let n=file.source.samples.len()/file.source.channels;if n>0{let at=(file.started.elapsed().as_secs_f64()*file.source.sample_rate as f64)as usize;return (0..AUDIO_FRAMES).map(|i|{let s=file.source.stereo((at+i)%n);[s[0],s[1],0.,0.]}).collect();}}}
+ // Explicit shader input takes precedence over the guide and transport.
+ if let Ok(file)=file_input().lock(){
+    if let Some(window)=file.as_ref().and_then(|f|sample_window(&f.source,f.started.elapsed().as_secs_f64(),1.)){return window;}
+ }
+ if CAPTURE.load(Ordering::Acquire) {
+    if let Some(guide)=GUIDE.lock().unwrap().as_ref(){
+        if let Some(window)=crate::native_services::onboarding_seconds().and_then(|t|sample_window(guide,t,0.55)){return window;}
+    }
+ }
  let end=AUDIO_INDEX.load(Ordering::Acquire);(0..AUDIO_FRAMES).map(|i|{let at=(end.wrapping_add(i))%AUDIO_FRAMES;[f32::from_bits(AUDIO[at*2].load(Ordering::Relaxed)),f32::from_bits(AUDIO[at*2+1].load(Ordering::Relaxed)),0.,0.]}).collect()}
-fn input_path()->Result<PathBuf,String>{Ok(directory()?.join("inputs.json"))}
+fn preference_directory()->Result<PathBuf,String>{
+ let dir=super::settings::preferences_path().and_then(|p|p.parent().map(|p|p.join("Backgrounds"))).ok_or("Background settings unavailable")?;
+ Ok(dir)
+}
+fn input_path()->Result<PathBuf,String>{Ok(preference_directory()?.join("inputs.json"))}
 fn inputs()->Value{input_path().ok().and_then(|p|std::fs::read(p).ok()).and_then(|s|serde_json::from_slice(&s).ok()).unwrap_or_else(||json!({}))}
-fn store_input(key:&str,value:Value)->Result<(),String>{let mut data=inputs();data[key]=value;let path=input_path()?;let temp=path.with_extension("tmp");std::fs::write(&temp,serde_json::to_vec_pretty(&data).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(temp,path).map_err(|e|e.to_string())}
+fn store_input(key:&str,value:Value)->Result<(),String>{let mut data=inputs();data[key]=value;let path=input_path()?;std::fs::create_dir_all(path.parent().unwrap()).map_err(|e|e.to_string())?;let temp=path.with_extension("tmp");std::fs::write(&temp,serde_json::to_vec_pretty(&data).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(temp,path).map_err(|e|e.to_string())}
 struct Video {cancel:Arc<AtomicBool>,frame:Arc<Mutex<Vec<u32>>>}
 static VIDEO:OnceLock<Mutex<Option<Video>>>=OnceLock::new();
 fn video_state()->&'static Mutex<Option<Video>>{VIDEO.get_or_init(||Mutex::new(None))}
@@ -141,11 +181,17 @@ pub(crate) fn audio_label()->String{inputs()["audio"].as_str().and_then(|p|std::
 
 static PARAMETERS:[AtomicU32;3]=[AtomicU32::new(0x3f800000),AtomicU32::new(0),AtomicU32::new(0)];
 pub(crate) fn parameters()->[f32;3]{std::array::from_fn(|i|f32::from_bits(PARAMETERS[i].load(Ordering::Relaxed)))}
-fn load_parameters(id:&str){set_parameters(parameters_for(id));}
+// A shared shader may be tuned differently in the goggles. Keep the original
+// path for the VR-only scene so existing island, sky and bubble choices survive.
+fn parameter_file(id:&str, vr:bool)->String {
+    if vr && id!="passthrough-vr" {format!("{id}.vr.params.json")}
+    else {format!("{id}.params.json")}
+}
+pub(crate) fn load_parameters(id:&str){set_parameters(parameters_for_view(id,vr_available()));}
 pub(crate) fn set_parameters(values:[f32;3]){for(i,v)in values.into_iter().enumerate(){if v.is_finite(){PARAMETERS[i].store(v.clamp(0.,1.).to_bits(),Ordering::Relaxed);}}}
 pub(crate) fn save_parameters(id:&str)->Result<(),String>{
- let values=parameters();let dir=directory()?;std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;let ids=if is_pinwheel(id){vec!["pinwheel","pinwheel-classic"]}else{vec![id]};
- for id in ids{if !valid_id(id){return Err("Invalid background id".into());}let path=dir.join(format!("{id}.params.json"));let temp=path.with_extension("json.tmp");std::fs::write(&temp,serde_json::to_vec(&values).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(temp,path).map_err(|e|e.to_string())?;}Ok(())
+ let values=parameters();let dir=preference_directory()?;std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;let ids=if is_pinwheel(id){vec!["pinwheel","pinwheel-classic"]}else{vec![id]};
+ for id in ids{if !valid_id(id){return Err("Invalid background id".into());}let path=dir.join(parameter_file(id,vr_available()));let temp=path.with_extension("json.tmp");std::fs::write(&temp,serde_json::to_vec(&values).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(temp,path).map_err(|e|e.to_string())?;}Ok(())
 }
 pub(crate) fn is_pinwheel(id:&str)->bool{matches!(id,"pinwheel"|"pinwheel-classic")}
 pub(crate) fn same_choice(a:&str,b:&str)->bool{a==b||(is_pinwheel(a)&&is_pinwheel(b))}
@@ -173,7 +219,8 @@ static PIANO_VIDEO:AtomicBool=AtomicBool::new(false);
 pub(crate) fn read_source(id:&str)->Result<Option<String>,String>{if matches!(id,"plain"|"passthrough"|"alternating-color"|"binary-waterfall"){return Ok(None);}let path=entry(id)?.and_then(|e|e.path).ok_or("Background is missing")?;let bytes=std::fs::read(path).map_err(|e|e.to_string())?;if bytes.len()>262144{return Err("Background shader exceeds 256 KiB".into());}let code=String::from_utf8(bytes).map_err(|e|e.to_string())?;validate(&code)?;Ok(Some(code))}
 pub(crate) fn auxiliary_source(code:Option<&str>){let audio=code.is_some_and(|s|s.contains("audio_at(")||s.contains("simulation:")||s.contains("frame.levels"));PIANO_CAPTURE.store(audio,Ordering::Release);let main=source();CAPTURE.store(audio||main.as_ref().is_some_and(|s|s.contains("audio_at(")||s.contains("simulation:")||s.contains("frame.levels")),Ordering::Release);let video=code.is_some_and(|s|s.contains("video_at("));PIANO_VIDEO.store(video,Ordering::Release);let needs=video&&video_state().lock().unwrap().is_none();if needs{start_video();}}
 
-pub(crate) fn parameters_for(id:&str)->[f32;3]{let data=directory().ok().and_then(|p|std::fs::read(p.join(format!("{id}.params.json"))).ok()).and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);std::array::from_fn(|i|data[i].as_f64().or_else(||data[i].as_bool().map(|v|if v{1.}else{0.})).unwrap_or(if id=="passthrough-vr"{[0.,0.,0.5][i]}else if i==0&&!hue_control(id){1.}else{0.}).clamp(0.,1.)as f32)}
+pub(crate) fn parameters_for(id:&str)->[f32;3]{parameters_for_view(id,false)}
+fn parameters_for_view(id:&str,vr:bool)->[f32;3]{let data=preference_directory().ok().and_then(|p|std::fs::read(p.join(parameter_file(id,vr))).ok()).and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);std::array::from_fn(|i|data[i].as_f64().or_else(||data[i].as_bool().map(|v|if v{1.}else{0.})).unwrap_or(if id=="passthrough-vr"{[0.,0.,0.5][i]}else if i==0&&!hue_control(id){1.}else{0.}).clamp(0.,1.)as f32)}
 
 /// A portable, bounded description of a visual background. Existing artwork is
 /// referenced by identifier so its shader stays byte-for-byte unchanged.
@@ -246,4 +293,26 @@ pub(crate) fn save_visual_graph(graph: &VisualGraph) -> Result<String,String> {
  std::fs::write(dir.join(format!("{id}.wgsl")),code).map_err(|e|e.to_string())?;
  state().lock().unwrap().entries.push(Entry{id:id.clone(),name:format!("Visual design {stamp}"),path:Some(dir.join(format!("{id}.wgsl")))});
  Ok(id)
+}
+
+#[cfg(test)]
+mod visualizer_tests {
+    use super::*;
+    #[test]
+    fn guide_window_tracks_stereo_playhead_and_wraps() {
+        let source=super::super::playback::Source {
+            sample_rate: 48000, channels: 2,
+            samples: vec![0.5,-0.5,0.25,0.75].into(),
+        };
+        let window=sample_window(&source,1.0/48000.,0.5).unwrap();
+        assert_eq!(window.len(),AUDIO_FRAMES);
+        assert_eq!(window[0],[0.125,0.375,0.,0.]);
+        assert_eq!(window[1],[0.25,-0.25,0.,0.]);
+    }
+    #[test]
+    fn editable_visualizers_validate_with_the_shared_shader_host() {
+        for id in ["true-color","mira-clone","oscilloscope","reuben"] {
+            validate(builtin_source(id).unwrap()).unwrap();
+        }
+    }
 }

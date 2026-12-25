@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock};
 #[path="StageLightEditor.rs"]
 mod stage_lights;
+#[path="ThemeCanvas.rs"]
+mod canvas;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Panel {
@@ -283,6 +285,8 @@ pub(crate) fn current(theme: Option<&Value>) -> Arc<Design> {
 
 #[derive(Default)]
 pub(crate) struct Editor {
+    canvas: canvas::Canvas,
+    revision: u64,
     pub open: bool,
     light_page: bool,
     light_selected: usize,
@@ -319,6 +323,14 @@ impl Editor {
         let result=editor.surface(view);editor.close();result
     }
     pub fn begin(&mut self, theme: &Value) {
+        self.canvas = Default::default();
+        self.drag = None;
+        self.down = true;
+        self.right_down=false;
+        self.color_picker.cancel();
+        self.background_blocks.clear();
+        self.background_choice=0;
+        self.selected = 0;
         self.design = Design::parse(&theme["visual_layers"]).unwrap_or_default();
         self.color_channel = None;
         self.original_indicators = std::array::from_fn(|i| {
@@ -356,8 +368,16 @@ impl Editor {
     pub fn document(&self) -> Value {
         serde_json::to_value(&self.design).unwrap()
     }
-    fn publish(&self) {
+    fn publish(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         shared().lock().unwrap().design = Some(Arc::new(self.design.clone()));
+    }
+    fn history(&mut self, undo:bool) {
+        let (from,to)=if undo {(&mut self.undo,&mut self.redo)} else {(&mut self.redo,&mut self.undo)};
+        if let Some(previous)=from.pop() {
+            to.push(std::mem::replace(&mut self.design,previous));
+            self.sticker=None;
+        }
     }
     fn checkpoint(&mut self) {
         self.undo.push(self.design.clone());
@@ -368,7 +388,7 @@ impl Editor {
     }
     fn reload(&mut self) {
         self.library.clear();
-        let Some(root) = super::settings::preferences_path()
+        let Some(root) = super::settings::library_path()
             .and_then(|p| p.parent().map(|p| p.join("Stickers")))
         else {
             return;
@@ -404,7 +424,7 @@ impl Editor {
     }
     fn reload_presets(&mut self) {
         self.presets.clear();
-        let Some(root) = super::settings::preferences_path()
+        let Some(root) = super::settings::library_path()
             .and_then(|p| p.parent().map(|p| p.join("PanelDesigns")))
         else {
             return;
@@ -451,7 +471,7 @@ impl Editor {
                 s
             })
             .collect();
-        let folder = super::settings::preferences_path()
+        let folder = super::settings::library_path()
             .and_then(|p| p.parent().map(|p| p.join("PanelDesigns")))
             .ok_or("Settings unavailable")?;
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -466,97 +486,6 @@ impl Editor {
         .map_err(|e| e.to_string())?;
         self.reload_presets();
         Ok(())
-    }
-    fn buttons(&self, view: Viewport) -> Vec<([f64; 4], String, usize)> {
-        let x = (view.width - 340.).max(0.);
-        let w = (view.width - 16.).min(324.);
-        let mut rows = vec![
-            ("Save as new theme".into(), 0),
-            ("Cancel".into(), 1),
-            ("Undo".into(), 2),
-            ("Redo".into(), 3),
-            (
-                format!(
-                    "Panel: {}",
-                    ["Top", "Bottom", "Left", "Right"][self.selected]
-                ),
-                4,
-            ),
-            ("Deselect sticker".into(), 5),
-            (format!("Geometry: {}", ["Original", "Classic", "Porcelain"][self.design.panels[self.selected].geometry as usize]), 60),
-            (format!("Surface: {}", ["Original", "Rainbow", "Gem", "Liquid Ink", "Brushed aluminum", "Porcelain", "Amethyst Dye", "Velvet Plum", "Porcelain colored center", "Reserved", "Black Ink", "Classic Painted", "Ruby Dye"][self.design.panels[self.selected].surface as usize]), 61),
-        ];
-        rows.push(("Stage Light Studio".into(),70));
-        rows.push(("Playhead laser color".into(),71));
-        rows.push(("Clip overview color".into(),74));
-        if let Some(i) = self.sticker {
-            let s = &self.design.stickers[i];
-            rows.extend([
-                (format!("Sticker: {}", s.name), 6),
-                (
-                    format!(
-                        "Anchor: {:.0}, {:.0}",
-                        s.anchor[0] * 100.,
-                        s.anchor[1] * 100.
-                    ),
-                    7,
-                ),
-                (
-                    format!(
-                        "Resize: {}",
-                        ["Keep size", "Scale", "Tile"][s.resize as usize]
-                    ),
-                    8,
-                ),
-                (format!("Rotation: {:.0}", s.rotation), 9),
-                (format!("Size: {:.0} x {:.0}", s.size[0], s.size[1]), 10),
-                (format!("Opacity: {:.0}%", s.opacity * 100.), 11),
-                (format!("Palette channel {}", s.channel + 1), 12),
-                (format!("Clip to panel: {}", s.clip), 13),
-                (format!("Use linked palette: {}", s.linked_color), 16),
-                (
-                    format!(
-                        "Response: {}",
-                        ["Static", "Playing", "Recording", "Beat", "Output level"]
-                            [s.binding as usize]
-                    ),
-                    17,
-                ),
-                (format!("Response amount: {:.0}%", s.response * 100.), 18),
-                (format!("Move group: {}", s.group), 19),
-                ("Duplicate sticker".into(), 14),
-                ("Remove sticker".into(), 15),
-            ]);
-        }
-        rows.extend([
-            (format!("Reactive decoration: {}", self.design.motion), 36),
-            ("Edit linked channel color".into(), 30),
-            (format!("Shape: {}", primitive(self.library_index).name), 35),
-            ("Add shape sticker".into(), 31),
-            ("Select next sticker".into(), 32),
-            (format!("Background block: {}", super::background::entries().get(self.background_choice).map_or("None", |e|e.name.as_str())), 50),
-            ("Add background block".into(), 51),
-            ("Blend last two blocks".into(), 52),
-            ("Adjust last blend amount".into(), 55),
-            ("Remove last block".into(), 53),
-            ("Save background design".into(), 54),
-            ("Save panel design".into(), 40),
-            (
-                format!(
-                    "Choose panel preset: {}",
-                    self.presets
-                        .get(self.preset_index)
-                        .map_or("None", |p| p.0.as_str())
-                ),
-                41,
-            ),
-            ("Apply panel preset with current palette".into(), 42),
-        ]);
-        let h = ((view.height - 100.) / rows.len() as f64).min(31.).max(14.);
-        rows.into_iter()
-            .enumerate()
-            .map(|(i, (s, id))| ([x + 8., 68. + i as f64 * h, w, h - 3.], s, id))
-            .collect()
     }
     pub fn update(&mut self, input: &Input, view: Viewport) -> bool {
         if !self.open {
@@ -576,7 +505,7 @@ impl Editor {
                         let mut design = Design::default();
                         design.stickers.push(sticker.clone());
                         Design::parse(&serde_json::to_value(design).unwrap())?;
-                        let folder = super::settings::preferences_path()
+                        let folder = super::settings::library_path()
                             .and_then(|p| p.parent().map(|p| p.join("Stickers")))
                             .ok_or("Settings unavailable")?;
                         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -611,13 +540,21 @@ impl Editor {
         self.down = input.left;
         self.right_down = input.right;
         if input.escape {
+            if self.color_channel.take().is_some() {self.color_picker.cancel();return true;}
             self.close();
             return true;
         }
         if self.light_page { return self.update_lights(input, view, pressed); }
+        if (input.undo || input.redo) && !input.left && self.color_channel.is_none() {
+            self.end_canvas_drag();
+            self.history(input.undo);
+            self.publish();
+            return true;
+        }
+        if !input.left {self.end_canvas_drag();}
         let Some(p) = input.pointer else { return true };
         if let Some(channel) = self.color_channel {
-            let r = [(view.width - 630.).max(8.), 100., 260., 150.];
+            let r = self.picker_rect(view);
             if let Some(c) = self.color_picker.input(p, input.left, pressed, r) {
                 if pressed {self.checkpoint();}
                 if channel < 4 {
@@ -632,22 +569,32 @@ impl Editor {
             }
             return true;
         }
+        if input.delete && self.sticker.is_some() && !input.left {
+            self.checkpoint();
+            self.design.stickers.remove(self.sticker.take().unwrap());
+            self.publish();
+            return true;
+        }
+        if self.canvas_input(p,input,view,pressed) {return true;}
         let button = self
             .buttons(view)
             .into_iter()
             .find(|(r, _, _)| contains(*r, p));
         if let Some((_, _, action)) = button {
-            if pressed || input.wheel[1] != 0. {
+            if pressed || (input.wheel[1] != 0. && matches!(action, 9..=11|18|20..=22|24|25|27|55|125)) {
                 let d = if input.right || input.wheel[1] < 0. {
                     -1.
                 } else {
                     1.
                 };
-                if !matches!(action, 0..=6 | 30 | 32 | 33 | 71..=74) {
+                if pressed {self.notice=None;}
+
+                if !matches!(action, 0..=6 | 30 | 32 | 33 | 40 | 41 | 50..=55 | 70..=74 | 90..=125) {
                     self.checkpoint();
                 }
                 match action {
-                    70=>{self.light_page=!self.light_page;self.light_selected=0;self.stage.popup=!self.design.lightbox.is_empty();self.reload_light_presets();},
+                    100..=125=>self.canvas_action(action,d),
+                    70=>{self.sticker=None;self.light_page=!self.light_page;self.light_selected=0;self.stage.popup=!self.design.lightbox.is_empty();self.reload_light_presets();},
                     71..=74 => {
                         let i = action - 71;
                         self.color_picker.set(self.design.indicators[i].unwrap_or(self.original_indicators[i]));
@@ -655,18 +602,7 @@ impl Editor {
                     }
                     0 => self.save_requested = true,
                     1 => self.close(),
-                    2 => {
-                        if let Some(d) = self.undo.pop() {
-                            self.redo.push(self.design.clone());
-                            self.design = d;
-                        }
-                    }
-                    3 => {
-                        if let Some(d) = self.redo.pop() {
-                            self.undo.push(self.design.clone());
-                            self.design = d;
-                        }
-                    }
+                    2 | 3 => self.history(action==2),
                     4 => {
                         self.selected = (self.selected + 1) % 4;
                         self.sticker = None;
@@ -879,39 +815,6 @@ impl Editor {
                     self.publish();
                 }
             }
-        } else if pressed {
-            let bounds = shared().lock().unwrap().bounds;
-            let hit = self
-                .design
-                .stickers
-                .iter()
-                .rposition(|s| sticker_hit(s, bounds[s.panel], p));
-            if let Some(i) = hit {
-                self.selected = self.design.stickers[i].panel;
-                self.sticker = Some(i);
-                if input.left {
-                    self.checkpoint();
-                    self.drag = Some(p);
-                }
-            } else if let Some(i) = bounds.iter().position(|r| contains(r.map(|v| v as f64), p)) {
-                self.selected = i;
-                self.sticker = None;
-            }
-        }
-        if let (Some(old), Some(i)) = (self.drag, self.sticker) {
-            if input.left {
-                let group = self.design.stickers[i].group;
-                for (j, s) in self.design.stickers.iter_mut().enumerate() {
-                    if j == i || (group != 0 && s.group == group) {
-                        s.offset[0] += (p[0] - old[0]) as f32;
-                        s.offset[1] += (p[1] - old[1]) as f32;
-                    }
-                }
-                self.drag = Some(p);
-                self.publish();
-            } else {
-                self.drag = None;
-            }
         }
         true
     }
@@ -920,49 +823,7 @@ impl Editor {
             return self.picker.surface(view);
         }
         if self.light_page { return self.light_surface(view); }
-        let x = (view.width - 340.).max(0.);
-        let mut faces = vec![
-            json!({"rect":[x,0.,340.,view.height],"color":[18,25,31],"alpha":0.96,"radius":0.}),
-        ];
-        let bounds = shared().lock().unwrap().bounds[self.selected];
-        if bounds[2] > 0. && bounds[3] > 0. {
-            let [px, py, pw, ph] = bounds.map(|v| v as f64);
-            for r in [
-                [px, py, pw, 1.],
-                [px, py + ph - 1., pw, 1.],
-                [px, py, 1., ph],
-                [px + pw - 1., py, 1., ph],
-            ] {
-                faces.push(json!({"rect":r,"color":[70,210,230],"radius":0.,"alpha":0.7}));
-            }
-        }
-        let mut labels = vec![
-            json!({"rect":[x+12.,12.,316.,32.],"text":"Theme Studio","size":23.,"color":[235,240,242]}),
-        ];
-        for (r, text, action) in self.buttons(view) {
-            faces.push(json!({"rect":r,"color":[44,63,73],"alpha":0.95,"radius":4.}));
-            if (71..=74).contains(&action) {
-                let i = action - 71;
-                let rgb = self.design.indicators[i].unwrap_or(self.original_indicators[i]);
-                faces.push(json!({"rect":[r[0]+8.,r[1]+3.,20.,r[3]-6.],"color":rgb,"radius":2.,"alpha":1.}));
-            }
-            labels
-                .push(json!({"rect":r,"text":text,"size":12.,"center":true,"color":[225,235,240]}));
-        }
-        for (i, block) in self.background_blocks.iter().enumerate() {
-            let row=i as f64*42.;let bx=(x-300.).max(8.);
-            let text=match block {super::background::VisualBlock::Builtin{id}=>format!("{}  {}",i+1,id),super::background::VisualBlock::Solid{..}=>format!("{}  Palette color",i+1),super::background::VisualBlock::Blend{first,second,amount}=>format!("{}  Blend {} + {}  {:.0}%",i+1,first+1,second+1,amount*100.)};
-            faces.push(json!({"rect":[bx,68.+row,280.,34.],"color":[48,72,100],"alpha":0.96,"radius":6.}));
-            labels.push(json!({"rect":[bx+8.,68.+row,264.,34.],"text":text,"size":12.,"color":[235,240,245]}));
-        }
-        if self.color_channel.is_some() {
-            let r = [(view.width - 630.).max(8.), 100., 260., 150.];
-            faces.extend(self.color_picker.draw(r));
-        }
-        if let Some(n) = &self.notice {
-            labels.push(json!({"rect":[x+8.,view.height-44.,324.,40.],"text":n,"size":11.,"color":[255,190,100]}));
-        }
-        json!({"clip":[0.,0.,view.width,view.height],"faces":faces,"labels":labels,"accessibility":self.buttons(view).iter().map(|(r,t,id)|super::localization::button(format!("theme-studio-{id}"),t,*r)).collect::<Vec<_>>()})
+        self.canvas_surface(view)
     }
 }
 fn contains(r: [f64; 4], p: [f64; 2]) -> bool {
@@ -1199,6 +1060,7 @@ fn compose_design(
 }
 
 fn sticker_hit(s: &Sticker, r: [f32; 4], p: [f64; 2]) -> bool {
+    if r[2]<=0. || r[3]<=0. || (s.clip && !contains(r.map(f64::from),p)) { return false; }
     if s.resize == 2 {
         return contains(r.map(|v| v as f64), p);
     }

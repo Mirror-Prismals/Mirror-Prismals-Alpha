@@ -23,6 +23,8 @@ if menu:
     # This environment is scoped to cargo test and never changes the player.
     cases = [
         "pause_menu::tests", "title_camera_prepares_complete_weather", "instance_launcher::tests",
+        "instance_launcher::trust::tests", "preset_roundtrip_keeps_full_plugin_state",
+        "project_metronome_keeps_local_bpm_and_manual_count_in", "instance_launcher::catalog::tests",
         "desktop_overlay::", "computer_tests::", "startup_reset_faces_the_monitor",
         "source_inventory_uses_contract_paths", "remote_preservation_tests::", "remote_metadata_tests::",
         "project_world_never_uses_standalone_recovery", "project_invalid_current_is_preserved",

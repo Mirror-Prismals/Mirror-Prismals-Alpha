@@ -122,7 +122,7 @@ pub(super) fn run(root: &Path, output: &Path, backend: &str) -> Result<(), Strin
         )?;
         session.table_eye(&scene.view)?;
         session.set_batch(&scene.triangles)?;
-        session.set_vegetation(root, scene.vegetation)?;
+        session.set_vegetation(root, scene.vegetation.map(|p| p.into_packet()))?;
         let mut water_report = serde_json::Value::Null;
         if matches!(name, "eastern-coast" | "coastal-cliffs" | "northern-sea"
             | "ocean-flight-100m" | "ocean-flight-500m" | "ocean-flight-2000m"

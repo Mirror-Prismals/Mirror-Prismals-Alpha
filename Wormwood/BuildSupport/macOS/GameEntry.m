@@ -3,9 +3,7 @@
 #include <sys/file.h>
 #include <fcntl.h>
 #include <unistd.h>
-static NSString *support(void) {
-    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/MirrorPrismals"];
-}
+#import "MirrorStorage.h"
 static NSString *engine(void) {
     return [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/MacOS/wormwood-engine"];
 }
@@ -16,7 +14,7 @@ static BOOL validID(NSString *s) {
     NSCharacterSet *bad=[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789-_"] invertedSet];
     return s.length>0 && s.length<=64 && [s rangeOfCharacterFromSet:bad].location==NSNotFound;
 }
-static NSDictionary *environment(NSString *instance, NSString *output) {
+static NSDictionary *environment(NSString *instance, NSString *output, NSString *portable) {
     NSMutableDictionary *env=[NSProcessInfo.processInfo.environment mutableCopy];
     for (NSString *key in @[@"MIRROR_MODS",@"WORMWOOD_USER_ROOT",@"WORMWOOD_THEME",@"WORMWOOD_FULLSCREEN",@"WORMWOOD_SETTINGS_DIRECTORY",@"WORMWOOD_SETTINGS_PATH",@"WORMWOOD_STOP_FILE",@"WORMWOOD_WORKSTATION_PROJECT"]) [env removeObjectForKey:key];
     env[@"MIRROR_INSTANCE_ID"]=instance;
@@ -25,11 +23,7 @@ static NSDictionary *environment(NSString *instance, NSString *output) {
     env[@"WORMWOOD_LAUNCH_STARTED_MS"]=[NSString stringWithFormat:@"%.3f",NSDate.date.timeIntervalSince1970*1000.];
     env[@"WORMWOOD_GAME_WINDOW"]=@"1"; env[@"WORMWOOD_WORKSTATION_RETINA"]=@"0";
     env[@"WORMWOOD_WORKSTATION_REFERENCE_OPTICS"]=@"0"; env[@"WORMWOOD_PERFORMANCE"]=@"0";
-    if (![instance isEqual:@"default"]) {
-        NSString *root=[[support() stringByAppendingPathComponent:@"Instances"] stringByAppendingPathComponent:instance];
-        env[@"WORMWOOD_SETTINGS_DIRECTORY"]=root;
-        env[@"WORMWOOD_SETTINGS_PATH"]=[root stringByAppendingPathComponent:@"workstation-settings.json"];
-    }
+    mirrorSetStorage(env,portable,instance);
     return env;
 }
 static NSDictionary *description(NSArray *args,NSDictionary *env) {
@@ -37,9 +31,10 @@ static NSDictionary *description(NSArray *args,NSDictionary *env) {
     for (NSString *key in @[@"MIRROR_INSTANCE_ID",@"MIRROR_MOD_PATH",@"WORMWOOD_ASSET_ROOT",@"WORMWOOD_OUTPUT_ROOT",@"WORMWOOD_SETTINGS_DIRECTORY",@"WORMWOOD_SETTINGS_PATH",@"WORMWOOD_GAME_WINDOW",@"WORMWOOD_WORKSTATION_RETINA",@"WORMWOOD_WORKSTATION_REFERENCE_OPTICS",@"WORMWOOD_PERFORMANCE"]) if (env[key]) config[key]=env[key];
     NSData *build=[NSData dataWithContentsOfFile:[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"build-info.json"]];
     id info=build?[NSJSONSerialization JSONObjectWithData:build options:0 error:NULL]:nil;
-    NSString *instance=[support() stringByAppendingPathComponent:[@"Instances" stringByAppendingPathComponent:env[@"MIRROR_INSTANCE_ID"]]];
-    return @{@"arguments":args,@"engine":engine(),@"configuration":config,@"user_root":[support() stringByAppendingPathComponent:@"USER"],
-             @"settings_path":env[@"WORMWOOD_SETTINGS_PATH"] ?: [support() stringByAppendingPathComponent:@"workstation-settings.json"],
+    NSString *storage=env[@"MIRROR_PORTABLE_ROOT"] ?: mirrorLocalSupport();
+    NSString *instance=[storage stringByAppendingPathComponent:[@"Instances" stringByAppendingPathComponent:env[@"MIRROR_INSTANCE_ID"]]];
+    return @{@"arguments":args,@"engine":engine(),@"configuration":config,@"user_root":[storage stringByAppendingPathComponent:@"USER"],
+             @"settings_path":env[@"WORMWOOD_SETTINGS_PATH"] ?: [storage stringByAppendingPathComponent:@"workstation-settings.json"],
              @"mod_selection_path":[instance stringByAppendingPathComponent:@"instance.json"],@"build":info ?: @{}};
 }
 static int alert(NSString *message,NSString *directory) {
@@ -54,15 +49,28 @@ int main(int argc,char **argv) { @autoreleasepool {
     NSString *instance=@"default";
     if (argc==3 && !strcmp(argv[1],"--instance")) instance=[NSString stringWithUTF8String:argv[2]];
     if (!validID(instance)) return alert(@"Invalid instance ID.",nil);
-    NSString *output=[support() stringByAppendingPathComponent:@"Diagnostics"];
+    NSString *output=[mirrorLocalSupport() stringByAppendingPathComponent:@"Diagnostics"];
     if (![instance isEqual:@"default"]) output=[output stringByAppendingPathComponent:instance];
     NSArray *args=@[@"--new-session",@"WebGPU"];
-    NSDictionary *env=environment(instance,output);
+    // Inspection and build verification must never prompt or touch a drive.
+    BOOL inspect=argc==2 && !strcmp(argv[1],"--inspect-launch");
+    BOOL verify=argc==3 && !strcmp(argv[1],"--verify-bundle");
+    NSDictionary *selection=inspect ? [NSDictionary dictionaryWithContentsOfURL:mirrorPreference()] : nil;
+    if(!inspect && !verify) {
+        selection=mirrorChooseStorage(argc!=3 || strcmp(argv[1],"--instance")!=0);
+        if(!selection) return 0;
+        if(argc==3 && !strcmp(argv[1],"--instance")) {
+            NSString *expected=NSProcessInfo.processInfo.environment[@"MIRROR_PORTABLE_ROOT"] ?: @"";
+            if(![expected isEqual:(selection[@"path"] ?: @"")])
+                return alert(@"Storage changed. Reopen Mirror Launcher to refresh its instances.",nil);
+        }
+    }
+    NSDictionary *env=environment(instance,output,selection[@"path"]);
     NSData *report=[NSJSONSerialization dataWithJSONObject:description(args,env) options:NSJSONWritingPrettyPrinted error:NULL];
-    if (argc==2 && !strcmp(argv[1],"--inspect-launch")) {
+    if (inspect) {
         [NSFileHandle.fileHandleWithStandardOutput writeData:report]; return 0;
     }
-    if (argc==3 && !strcmp(argv[1],"--verify-bundle")) {
+    if (verify) {
         setenv("WORMWOOD_ASSET_ROOT",assets().fileSystemRepresentation,1);
         setenv("WORMWOOD_OUTPUT_ROOT",output.fileSystemRepresentation,1);
         execl(engine().fileSystemRepresentation,"wormwood","--workshop","cloth_sphere",argv[2],"--frames","8",NULL);

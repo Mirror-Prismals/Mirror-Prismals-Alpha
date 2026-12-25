@@ -106,6 +106,7 @@ impl Event {
 type Key = (String, u8, bool);
 pub(crate) struct Sender {
     enabled: bool,
+    pub input_allowed: bool,
     pub chord_mode: bool,
     pub full_mode: bool,
     full_down: [bool;50],
@@ -130,6 +131,7 @@ impl Default for Sender {
     fn default() -> Self {
         Self {
             enabled: false,
+            input_allowed: true,
             chord_mode: false,
             full_mode:false,full_down:[false;50],full_attack:[0.;50],
             chord_down: [false; 28],
@@ -184,6 +186,10 @@ impl Sender {
     pub fn enabled(&self) -> bool {
         self.enabled
     }
+    pub fn allow_input(&mut self, allowed: bool) {
+        self.input_allowed = allowed;
+        self.set_enabled(allowed && self.remembered.is_some());
+    }
     pub fn set_enabled(&mut self, v: bool) {
         self.enabled = v;
         if !v {
@@ -207,7 +213,7 @@ impl Sender {
         self.full_attack=[0.;50];
     }
     pub fn status(&self) -> Value {
-        json!({"enabled":self.enabled,"mode":if self.full_mode {"qwerty"} else if self.chord_mode {"chords"} else {"piano"},"octave":self.octave,"selected_midi_track":self.remembered,"sounding_notes":self.delivered.len(),"pending_events":self.events().len(),"preview_enabled":self.preview_enabled})
+        json!({"enabled":self.enabled,"input_allowed":self.input_allowed,"mode":if self.full_mode {"qwerty"} else if self.chord_mode {"chords"} else {"piano"},"octave":self.octave,"selected_midi_track":self.remembered,"sounding_notes":self.delivered.len(),"pending_events":self.events().len(),"preview_enabled":self.preview_enabled})
     }
     pub fn target(
         &mut self,
@@ -215,21 +221,17 @@ impl Sender {
         selected: Option<&str>,
         piano: Option<&str>,
     ) -> Option<String> {
-        let valid = |id: &str| {
-            snapshot["tracks"]
-                .as_array()
-                .is_some_and(|t| t.iter().any(|t| t["id"] == id && t["kind"] == "midi"))
-        };
-        if let Some(id) = selected.filter(|id| valid(id)) {
-            self.remembered = Some(id.into());
-        }
-        if self.remembered.as_deref().is_some_and(|id| !valid(id)) {
-            self.remembered = None;
-        }
-        piano
-            .filter(|id| valid(id))
-            .map(str::to_owned)
-            .or_else(|| self.remembered.clone())
+        let tracks = snapshot["tracks"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let armed = |t: &&Value| t["kind"] == "midi" && matches!(t["arm_mode"].as_u64(), Some(1 | 2));
+        let valid = |id: &&str| tracks.iter().filter(armed).any(|t| t["id"] == *id);
+        let target = selected.filter(valid)
+            .or_else(|| piano.filter(valid))
+            .or_else(|| self.remembered.as_deref().filter(valid))
+            .or_else(|| tracks.iter().find(armed)?.get("id")?.as_str())
+            .map(str::to_owned);
+        self.remembered = target.clone();
+        self.set_enabled(self.input_allowed && target.is_some());
+        target
     }
     pub fn update(
         &mut self,
@@ -526,11 +528,21 @@ mod tests {
         assert!(s.events().is_empty());
     }
     #[test]
-    fn target_priority_uses_open_roll_then_selected_then_remembered() {
+    fn typing_requires_arm_and_respects_disable_across_rearming() {
         let mut s = Sender::default();
-        let doc = json!({"tracks":[{"id":"a","kind":"audio"},{"id":"m","kind":"midi"},{"id":"p","kind":"midi"}]});
-        assert_eq!(s.target(&doc, Some("m"), Some("p")), Some("p".into()));
-        assert_eq!(s.target(&doc, Some("a"), None), Some("m".into()));
+        let mut doc = json!({"tracks":[{"id":"a","kind":"audio","arm_mode":1},{"id":"m","kind":"midi","arm_mode":1},{"id":"p","kind":"midi","arm_mode":0}]});
+        assert_eq!(s.target(&doc,Some("a"),Some("p")).as_deref(),Some("m"));
+        assert!(s.enabled());
+        s.update(&keys(1),Some("m"),false,0.,None);
+        assert!(send(&mut s)[0].velocity > 0.);
+        doc["tracks"][1]["arm_mode"]=json!(0);
+        assert!(s.target(&doc,Some("m"),None).is_none());
+        assert!(!s.enabled());
+        assert_eq!(send(&mut s)[0].velocity,0.);
+        s.allow_input(false);
+        doc["tracks"][1]["arm_mode"]=json!(2);
+        assert!(s.target(&doc,None,None).is_some());
+        assert!(!s.enabled());
     }
 }
 

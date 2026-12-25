@@ -4,17 +4,30 @@ use std::{collections::{BTreeMap,BTreeSet},ffi::c_void,path::{Path,PathBuf}};
 use serde_json::{json,Value};
 use mirror_mod_api::{Api,Buffer,Entry,HostApi,Slice,ABI_VERSION,ENTRY_SYMBOL};
 const MAX_MANIFEST:usize=256*1024;
+fn read_metadata(path:&Path)->Result<Value,String>{
+ use std::io::Read;
+ let meta=std::fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+ if !meta.is_file() || meta.len()>MAX_MANIFEST as u64 {
+  return Err("Mod metadata must be a regular file up to 256 KiB".into());
+ }
+ let mut bytes=Vec::new();
+ std::fs::File::open(path).map_err(|e|e.to_string())?.take(MAX_MANIFEST as u64+1)
+  .read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+ if bytes.len()>MAX_MANIFEST{return Err("Mod metadata exceeds 256 KiB".into());}
+ serde_json::from_slice(&bytes).map_err(|e|e.to_string())
+}
 const MAX_REPLY:usize=128*1024*1024;
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,PartialEq)]
 pub(crate) struct Package {pub id:String,pub name:String,pub version:String,pub root:PathBuf,library:PathBuf,stock:bool,dependencies:Vec<String>,exports:BTreeSet<String>,capabilities:BTreeSet<String>,document_hooks:BTreeMap<String,String>,systems:Vec<Value>,workstation_plugins:Vec<Value>}
 fn id(value:&str)->bool{!value.is_empty()&&value.len()<=64&&value.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'-'||c==b'_')}
 fn names(v:&Value,field:&str)->Result<Vec<String>,String>{v[field].as_array().filter(|a|a.len()<=256).ok_or_else(||format!("mod {field} must be a bounded array"))?.iter().map(|v|v.as_str().filter(|s|!s.is_empty()&&s.len()<=128).map(str::to_owned).ok_or_else(||format!("invalid mod {field}"))).collect()}
 impl Package {
  pub(crate) fn read(root:&Path)->Result<Self,String>{
+  if !std::fs::symlink_metadata(root).map_err(|e|e.to_string())?.is_dir(){
+   return Err("Select a mod package directory, not a link".into());
+  }
   let root=root.mirror_canonicalize().map_err(|e|format!("mod package {}: {e}",root.display()))?;
-  let bytes=std::fs::read(root.join("mod.json")).map_err(|e|e.to_string())?;
-  if bytes.len()>MAX_MANIFEST{return Err("mod manifest exceeds 256 KiB".into());}
-  let v:Value=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+  let v=read_metadata(&root.join("mod.json"))?;
   if v["schema_version"]!=1||v["api_version"]!=ABI_VERSION{return Err("unsupported mod manifest/API version".into());}
   let identifier=v["id"].as_str().filter(|s|id(s)).ok_or("invalid mod id")?.to_owned();
   let name=v["name"].as_str().filter(|s|!s.is_empty()&&s.len()<=128).ok_or("invalid mod name")?.to_owned();
@@ -23,7 +36,7 @@ impl Package {
   let stock = v["kind"] == "mirror-stock";
   let library = if stock { PathBuf::new() } else {
   let relative=Path::new(v["libraries"][&key].as_str().ok_or_else(||format!("mod {identifier} has no library for {key}"))?);
-  if relative.is_absolute()||relative.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("mod library must be a relative package path".into());}
+  if relative.as_os_str().is_empty()||relative.is_absolute()||relative.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("mod library must be a relative package path".into());}
   root.join(relative) };
   let dependencies=names(&v,"dependencies")?;
   if dependencies.iter().any(|s|!id(s)){return Err("invalid dependency id".into());}
@@ -39,12 +52,13 @@ impl Package {
   if relative.is_absolute()||relative.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("mod asset must be package-relative".into());}
   let path=self.root.join("Assets").join(relative).mirror_canonicalize().map_err(|e|e.to_string())?;
   let assets=self.root.join("Assets").mirror_canonicalize().map_err(|e|e.to_string())?;
-  if !path.starts_with(assets){return Err("mod asset escapes its package".into());}Ok(path)
+  if !assets.starts_with(&self.root)||!path.starts_with(assets){return Err("mod asset escapes its package".into());}Ok(path)
  }
 }
 fn order(packages:&BTreeMap<String,Package>,selected:&[String])->Result<Vec<String>,String>{
  fn visit(id:&str,packages:&BTreeMap<String,Package>,active:&mut BTreeSet<String>,done:&mut BTreeSet<String>,out:&mut Vec<String>)->Result<(),String>{
   if done.contains(id){return Ok(());}
+  if active.len()>=64||active.len()+done.len()>=256{return Err("Mod dependency limits exceeded".into());}
   if !active.insert(id.into()){return Err(format!("mod dependency cycle at {id}"));}
   let p=packages.get(id).ok_or_else(||format!("selected/required mod {id} is not installed"))?;
   for dependency in &p.dependencies{visit(dependency,packages,active,done,out)?;}
@@ -52,6 +66,17 @@ fn order(packages:&BTreeMap<String,Package>,selected:&[String])->Result<Vec<Stri
  }
  let(mut active,mut done,mut out)=(BTreeSet::new(),BTreeSet::new(),Vec::new());
  for id in selected{visit(id,packages,&mut active,&mut done,&mut out)?;}Ok(out)
+}
+/// Authorize the complete dependency closure before opening the first library.
+/// Metadata consumers use the same policy as activation and launcher preflight.
+pub(crate) fn trusted_order(packages:&BTreeMap<String,Package>,selected:&[String])->Result<Vec<String>,String>{
+ let ordered=order(packages,selected)?;
+ for id in &ordered {
+  let package=&packages[id];
+  crate::native_services::verify_mod_package(id, &package.root)?;
+  if &Package::read(&package.root)? != package {return Err(format!("Mod {id} changed during verification"));}
+ }
+ Ok(ordered)
 }
 // Browser builds cannot load native shared libraries. Keep manifest/dependency
 // validation shared, but reject activation until a WebAssembly mod host exists.
@@ -81,6 +106,7 @@ impl Loaded {
   let (api,library) = {
   let path=package.library.mirror_canonicalize().map_err(|e|format!("mod {} library: {e}",package.id))?;
   if !path.starts_with(&package.root){return Err("mod library escapes package".into());}
+  crate::native_services::verify_mod_package(&package.id,&package.root)?;
   let library=libloading::Library::new(path).map_err(|e|format!("load mod {}: {e}",package.id))?;
   let entry=library.get::<Entry>(ENTRY_SYMBOL).map_err(|e|e.to_string())?;(entry(), library) };
   #[cfg(target_os="ios")]
@@ -123,7 +149,7 @@ pub(crate) struct Manager {available:BTreeMap<String,Package>,selected:Vec<Strin
 impl Manager {
  pub fn discover(roots:&[PathBuf],selected:&[String])->Result<Self,String>{
   let available=inventory(roots)?;
-  let ordered=order(&available,selected)?;
+  let ordered=trusted_order(&available,selected)?;
   let mut loaded=Vec::new();for id in &ordered {
    let package=&available[id];
    if matches!(id.as_str(),"real-summer"|"in-the-box"|"real-tape"|"starried"|"hyacinth"|"color-distortion"|"vinyl-sim") && !package.stock {
@@ -262,14 +288,14 @@ fn selection(root:&Path)->Result<(Vec<PathBuf>,Vec<String>),String>{
   let selected=if let Ok(value)=std::env::var("MIRROR_MODS"){value.split(',').filter(|s|!s.is_empty()).map(str::to_owned).collect()}
    else if crate::platform_profile::CURRENT.touch() || std::env::var_os("MIRROR_INSTANCE_ID").is_some() {
     crate::instances::get(&crate::instances::active_id()?)?.enabled
-   }else{let p=root.join("Mods/enabled.json");if p.is_file(){let v:Value=serde_json::from_slice(&std::fs::read(p).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;if v["schema_version"]!=1{return Err("unsupported mod selection schema".into());}names(&v,"enabled")?}else{Vec::new()}};
+   }else{let p=root.join("Mods/enabled.json");if p.is_file(){let v=read_metadata(&p)?;if v["schema_version"]!=1{return Err("unsupported mod selection schema".into());}names(&v,"enabled")?}else{Vec::new()}};
   if selected.iter().any(|s|!id(s)){return Err("invalid enabled mod id".into());}Ok((roots,selected))
 }
 /// Metadata only: do not execute any native code during intent inspection.
 pub(crate) fn selected_metadata(root:&Path)->Result<Vec<Package>,String>{
 
  let (roots,selected)=selection(root)?;let available=inventory(&roots)?;
- Ok(order(&available,&selected)?.iter().map(|id|available[id].clone()).collect())
+ Ok(trusted_order(&available,&selected)?.iter().map(|id|available[id].clone()).collect())
 }
 
 impl Package{pub(crate) fn system_extensions(&self)->Result<Vec<(String,Value,Value)>,String>{

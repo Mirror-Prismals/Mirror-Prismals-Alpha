@@ -6,6 +6,7 @@
 #import <math.h>
 #import "WorkstationAccessibility.m"
 static NSRect WWPluginRect(NSArray *r){return NSMakeRect([r[0] doubleValue],[r[1] doubleValue],[r[2] doubleValue],[r[3] doubleValue]);}
+extern bool ww_panel_copy(uint64_t token, unsigned char *dst, size_t len);
 extern NSImage *ww_workstation_browser_art(NSString*,NSDictionary*,NSFont*);
 extern NSImage *ww_workstation_liquid_image(NSString*,NSNumber*);
 // Native within-window blur composites the existing image only. It does not
@@ -184,7 +185,7 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){return WWBakedKeyboar
  BOOL phase=[g[@"phase"] isKindOfClass:NSArray.class];
  if(phase){NSRect button=WWPluginRect(g[@"phase"]);[self label:g[@"phase_label"] rect:button size:9*c centered:YES color:glyph];}
  [self label:g[@"title"] rect:NSMakeRect(r.origin.x,r.origin.y,r.size.width-(phase?68*c:0),22*c) size:11*c centered:YES color:glyph];
- [self label:([g[@"vu_meter"]boolValue]||[g[@"tuner"]boolValue]||[g[@"balance_pan"]boolValue]||[g[@"sidechain"]boolValue])?g[@"hint"]:@"Drag edges / middle; click slopes (dB/oct)" rect:NSMakeRect(r.origin.x,NSMaxY(r),r.size.width,24*c) size:9*c centered:YES color:glyph];
+ [self label:([g[@"vu_meter"]boolValue]||[g[@"tuner"]boolValue]||[g[@"balance_pan"]boolValue]||[g[@"sidechain"]boolValue])?g[@"hint"]:@"Drag edges / middle / slopes (dB/oct)" rect:NSMakeRect(r.origin.x,NSMaxY(r),r.size.width,24*c) size:9*c centered:YES color:glyph];
 }
 // Cache unlit theme paint using the same anchors, warp and smoothstep as
 // CardinalTheme.wgsl. No lighting or scene capture is performed here.
@@ -343,7 +344,25 @@ static NSImage *WWPageGemImage(NSString *root,BOOL active){return WWBakedKeyboar
   for(NSDictionary *graph in g[@"graphs"])[self stock:graph];
   for(NSDictionary *preview in g[@"preview_images"]){
    NSImage *image=nil;
-   if([preview[@"keyboard_key"] isKindOfClass:NSString.class]){
+   if([preview[@"rack_frame"] isKindOfClass:NSNumber.class]){
+    if(!self.previewImages){self.previewImages=[NSCache new];self.previewImages.totalCostLimit=32*1024*1024;}
+    NSNumber *token=preview[@"rack_frame"];
+    image=[self.previewImages objectForKey:token];
+    if(!image){
+     BOOL full=[preview[@"rack_full"] boolValue];
+     NSString *plugin=preview[@"rack_plugin"];
+     BOOL star=[plugin isEqualToString:@"starried"];
+     BOOL colorPanel=[plugin isEqualToString:@"color-distortion"]||[plugin isEqualToString:@"color-distortion-midi"];
+     BOOL hy=[plugin isEqualToString:@"hyacinth"];
+     NSInteger w=hy?1440:(colorPanel?(full?1440:1200):(star?1040:(full?1200:1144)));
+     NSInteger h=full?((colorPanel||hy)?980:(star?660:820)):(hy?320:240);
+     NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:w*4 bitsPerPixel:32];
+     if(!bitmap||!ww_panel_copy(token.unsignedLongLongValue,bitmap.bitmapData,w*h*4))continue;
+     image=[[NSImage alloc]initWithSize:NSMakeSize(w,h)];
+     [image addRepresentation:bitmap];
+     [self.previewImages setObject:image forKey:token cost:w*h*4];
+    }
+   }else if([preview[@"keyboard_key"] isKindOfClass:NSString.class]){
     // Load both states once when the piano opens. Payloads can select
     // only these four dictionary entries and never supply a file path.
     if(!self.pianoKeys){

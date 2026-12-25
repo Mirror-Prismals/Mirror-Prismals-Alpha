@@ -107,14 +107,20 @@ fn bakedTransportLight(input:BakedVertex,pigment:vec3f,uv:vec2f)->vec3f{
  if(material.x>0.5){
   let rect=bakedSprites.rows[input.sprite*8u];let uv=clamp((input.point-rect.xy)/max(rect.zw,vec2f(0.000001))*vec2f(0.5,-0.5)+0.5,vec2f(0.0),vec2f(1.0));
   var pigment=result.color.rgb/max(result.color.a,0.00001);
+  if(material.x==13.0){
+   let grain=cardinalRow(input.sprite,7u);
+   pigment=cardinalMetal(vec4f(material.yzw,0.0),grain,uv,rect.zw*2.0/max(cardinalLogicalPixel(),0.000001));
+  }
   if(material.x==11.0){
    // Shared editable paint; geometry retains its authored coverage and relief.
    var relief=1.0;
-   if(material.z>0.0){let opaque=bubbleSample(u32(material.y),u32(material.z),u32(material.w),uv);if(opaque.a<0.01){discard;}relief=dot(opaque.rgb,vec3f(0.2126,0.7152,0.0722));}
+   if(material.z>0.0&&!cardinalIsClassic(input.sprite)){let opaque=bubbleSample(u32(material.y),u32(material.z),u32(material.w),uv);if(opaque.a<0.01){discard;}relief=dot(opaque.rgb,vec3f(0.2126,0.7152,0.0722));}
    pigment=cardinalRow(input.sprite,0u).rgb;
    let gradient=cardinalRow(input.sprite,3u);
    if(gradient.x>0.5){pigment=cardinalGradient(uv,cardinalRow(input.sprite,1u).rgb,cardinalRow(input.sprite,2u).rgb,gradient);}
-   if(geometry!=1u&&(bakedSprites.rows[133156u].w<0.5||bakedSprites.rows[133156u].z>0.5)){pigment*=relief;}
+   if(cardinalIsClassic(input.sprite)){
+    pigment=result.color.rgb/max(result.color.a,0.00001);
+   }else if(bakedSprites.rows[133156u].w<0.5||bakedSprites.rows[133156u].z>0.5){pigment*=relief;}
   }
   var paintAlpha=result.color.a;
   if(material.x==9.0&&cardinalIsClassic(input.sprite)){
@@ -160,18 +166,24 @@ fn bakedTransportLight(input:BakedVertex,pigment:vec3f,uv:vec2f)->vec3f{
   }
   // Baked pairs and the ruby dye already contain their finish. They still
   // pass through the shared transport lighting and timeline depth below.
-  if(material.x!=12.0&&material.x!=7.0&&material.x!=9.0){
+  if(material.x!=12.0&&material.x!=7.0&&material.x!=9.0&&!(material.x==11.0&&cardinalIsClassic(input.sprite))){
    pigment=cardinalFinish(pigment,uv,cardinalRow(input.sprite,4u),rect.zw*2.0/max(cardinalLogicalPixel(),0.000001));
   }
   if(transport){
    pigment=bakedTransportLight(input,pigment,uv);
   }else if(material.x==11.0&&bakedSprites.rows[133156u].w>0.5){
    pigment=paintedGlobalLight(pigment,input.point,uv);
-  }else if(material.x!=12.0){
+  }else if(!(material.x==11.0&&cardinalIsClassic(input.sprite))){
    pigment=cardinalPanelLights(pigment,uv,role);
   }
-  if(material.x==11.0){paintAlpha*=cardinalRow(input.sprite,0u).a;}
+  if(material.x==11.0&&!cardinalIsClassic(input.sprite)){paintAlpha*=cardinalRow(input.sprite,0u).a;}
   result.color=materialButtonPaint(input,vec4f(pigment*paintAlpha,paintAlpha));
+ }else if(role.x==0.0 && !cardinalIs2d(input.sprite)){
+  let rect=bakedSprites.rows[input.sprite*8u];
+  let uv=clamp((input.point-rect.xy)/max(rect.zw,vec2f(0.000001))*vec2f(0.5,-0.5)+0.5,vec2f(0.0),vec2f(1.0));
+  let alpha=result.color.a;
+  let rgb=cardinalFinish(result.color.rgb/max(alpha,0.00001),uv,cardinalRow(input.sprite,4u),rect.zw*2.0/max(cardinalLogicalPixel(),0.000001));
+  result.color=vec4f(cardinalPanelLights(rgb,uv,role)*alpha,alpha);
  }else if(transport){
   let rect=bakedSprites.rows[input.sprite*8u];
   let uv=clamp((input.point-rect.xy)/max(rect.zw,vec2f(0.000001))*vec2f(0.5,-0.5)+0.5,vec2f(0.0),vec2f(1.0));
@@ -368,7 +380,8 @@ fn bakedSprite(input:BakedVertex)->BakedFragment{
   let frame=exp(-2.0*edge*edge)*select(0.22,0.75,connected||hovered);
   let halo=exp(-0.35*edge*edge)*select(0.035,0.12,connected||hovered);
   let cross=min(length(vec2<f32>(q.x,max(q.y-3.0,0.0))),length(vec2<f32>(max(q.x-3.0,0.0),q.y)));
-  let core=exp(-1.8*cross*cross)*select(0.0,1.8,connected);
+  // Toolbar cells carry text in the center instead of matrix crosspoints.
+  let core=exp(-1.8*cross*cross)*select(0.0,1.8,connected&&mode.y==0.0);
   let grain=0.72+0.28*bakedLaserHash(floor(input.point/(pixel*0.7)));
   let scan=0.5+0.5*cos(input.point.y/pixel*2.1);
   let field=select(0.0,0.035*scan,connected&&inside<0.0);
@@ -680,10 +693,17 @@ fn bakedLaserDensity(p:vec2<f32>)->f32{
  return mix(mix(bakedLaserHash(cell),bakedLaserHash(cell+vec2<f32>(1.0,0.0)),u.x),
             mix(bakedLaserHash(cell+vec2<f32>(0.0,1.0)),bakedLaserHash(cell+vec2<f32>(1.0,1.0)),u.x),u.y);
 }
-fn bakedLaserPlayhead(base:BakedFragment,point:vec3<f32>)->BakedFragment{
+// Quadratic B-spline over screen pixels. Adjacent columns share a unit
+// of energy and their weighted center follows the unsnapped playhead.
+fn bakedLaserWeight(d:f32)->f32{
+ let outer=clamp(1.5-d,0.0,1.5);
+ let inner=clamp(0.5-d,0.0,0.5);
+ return 0.5*(outer*outer-3.0*inner*inner);
+}
+fn bakedLaserPlayhead(base:BakedFragment,point:vec3<f32>,pitch:f32)->BakedFragment{
  let mark=gemRow(252);let ruler=gemRow(250);let pixel=gemRow(253).x;
  if(mark.w<0.5||pixel<=0.0||point.y<mark.y||point.y>mark.z||point.x<ruler.x||point.x>ruler.y){return base;}
- let distance=abs(point.x-mark.x)/pixel;
+ let distance=abs(point.x-mark.x)/pitch;
  if(distance>=5.0){return base;}
  // The old marker's front is 0.0155 (+0.00005 overlay bias). Stay just
  // ahead of it while retaining occlusion by the higher handle/popup faces.
@@ -691,11 +711,12 @@ fn bakedLaserPlayhead(base:BakedFragment,point:vec3<f32>)->BakedFragment{
  if(depth>base.depth){return base;}
  // Density belongs to the air: a moving beam crosses this stable field.
  // It never bends, scrolls an energy texture, or has an opaque center.
- let air=0.18+0.82*bakedLaserDensity(point.xy/(pixel*vec2<f32>(4.0,13.0)));
- let dust=bakedLaserDensity(point.xy/(pixel*vec2<f32>(1.7,2.3)));
+ // Sample the same air along the beam for every contributing column.
+ let beam=vec2<f32>(mark.x,point.y);
+ let air=0.18+0.82*bakedLaserDensity(beam/(pixel*vec2<f32>(4.0,13.0)));
+ let dust=bakedLaserDensity(beam/(pixel*vec2<f32>(1.7,2.3)));
  let t=clamp((mark.z-point.y)/max(mark.z-mark.y,pixel),0.0,1.0);
- let width=0.48+0.12*t;
- let shaft=exp(-2.0*distance*distance/(width*width));
+ let shaft=bakedLaserWeight(distance)*(0.9+0.2*t);
  let scatter=(0.95*shaft+0.012*exp(-2.0*distance*distance/2.25))*air*(0.65+0.7*dust);
  // The receiver is much brighter than the air path. Its small speckled
  // footprint ends the beam; there is no broad halo around the whole shaft.
@@ -714,6 +735,9 @@ fn bakedLaserPlayhead(base:BakedFragment,point:vec3<f32>)->BakedFragment{
  result.depth=depth;return result;
 }
 @fragment fn fs_baked_overlay(input:VertexOutput)->BakedFragment{
+ // Compute the raster pitch before divergent branches, including when
+ // the workstation is projected onto the in-world monitor.
+ let pitch=max(abs(dpdx(input.screen.x)*gemRow(2).x*gemRow(2).w+dpdx(input.screen.y)*gemRow(3).x*gemRow(3).w),1e-10);
  // The drum workspace has no timeline, mixer, or opaque panel overlay.
  if(gemRow(4041216).w>0.5){discard;}
  let origin=gemRow(1).xyz+gemRow(2).xyz*(input.screen.x*gemRow(2).w)+gemRow(3).xyz*(input.screen.y*gemRow(3).w);let direction=vec3<f32>(0.0,0.0,-1.0);
@@ -721,9 +745,9 @@ fn bakedLaserPlayhead(base:BakedFragment,point:vec3<f32>)->BakedFragment{
   let piano=gemPianoHit(origin,direction,1e20);var color=bakedStudioBackground(input.screen);if(cardinalPiano2d()&&bakedSprites.rows[CARDINAL_GLOBAL_BASE+29u].z>0.5){color=bakedSprites.rows[CARDINAL_GLOBAL_BASE+1u].xyz;}var depth=0.4999;var alpha=1.0;
   if(bakedSprites.rows[CARDINAL_GLOBAL_BASE+29u].z<0.5&&bakedSprites.rows[CARDINAL_GLOBAL_BASE+29u].y<0.5){let studio=bakedSprites.rows[65539u];color=bakedPlainBackground(input.screen);}
   if(piano.panel>=950000){let keyColor=gemRow(4041232+(piano.panel-950000)*3+2);color=select(gemDisplay(keyColor.xyz),keyColor.xyz,keyColor.w>0.5);depth=bakedDepth((origin+direction*piano.distance).z);}
-  else if(bakedSprites.rows[CARDINAL_GLOBAL_BASE+29u].y>0.5||(gemRow(9).z>0.5&&gemPianoField(input.screen))){alpha=0.0;}
+  else if(bakedSprites.rows[CARDINAL_GLOBAL_BASE+29u].y>0.5||(gemRow(9).z>0.5)){alpha=0.0;}
   let mark=gemTimelinePlayhead(origin,direction,1e20);if(mark.panel>=0&&!bakedLaserBody(origin)){color=gemDisplay(select(vec3<f32>(0.75,0.5,0.08),vec3<f32>(0.08,0.35,0.85),mark.panel==719998));depth=bakedDepth((origin+direction*mark.distance).z);alpha=1.0;}
-  var result:BakedFragment;if(alpha==0.0){let ink=gemPianoOverlay(vec3f(0.0),input.screen);let transmission=gemPianoOverlay(vec3f(1.0),input.screen)-ink;result.color=vec4f(ink,clamp(1.0-transmission.x,0.0,1.0));}else{result.color=vec4<f32>(gemPianoOverlay(color,input.screen)*alpha,alpha);}result.depth=depth;return bakedLaserPlayhead(result,origin);
+  var result:BakedFragment;if(alpha==0.0){let ink=gemPianoOverlay(vec3f(0.0),input.screen);let transmission=gemPianoOverlay(vec3f(1.0),input.screen)-ink;result.color=vec4f(ink,clamp(1.0-transmission.x,0.0,1.0));}else{result.color=vec4<f32>(gemPianoOverlay(color,input.screen)*alpha,alpha);}result.depth=depth;return bakedLaserPlayhead(result,origin,pitch);
  }
  var hit=gemBottomSurfaceHit(origin,direction,1e20);var color=vec3<f32>(0.0);var opacity=1.0;var timeline=false;
  if(hit.panel>=0){color=gemBottomSurfaceColor(origin+direction*hit.distance);}
@@ -732,7 +756,7 @@ fn bakedLaserPlayhead(base:BakedFragment,point:vec3<f32>)->BakedFragment{
  var output:BakedFragment;output.color=vec4<f32>(0.0);output.depth=1.0;
  if(hit.panel>=0){output.color=vec4<f32>(gemDisplay(color)*opacity,opacity);output.depth=bakedDepth((origin+direction*hit.distance).z+0.00005);}
  if(timeline){output.depth=bakedTimelineDepth(output.depth);}
- output=bakedLaserPlayhead(output,origin);
+ output=bakedLaserPlayhead(output,origin,pitch);
  if(output.color.w<=0.0&&all(output.color.xyz<=vec3<f32>(0.0001))){discard;}
  return output;
 }

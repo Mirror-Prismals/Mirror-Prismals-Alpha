@@ -38,7 +38,14 @@ void ww_remote_pairing_url(const char *url){
 @end
 // Graphics preferences belong to the game, independently of the launcher's
 // diagnostics directory. Commit both selections atomically.
+// Standalone native diagnostics have no engine preference provider.
+extern bool ww_preference_directory(unsigned char *,size_t) __attribute__((weak_import));
 static NSURL *graphicsFile(void) {
+    unsigned char path[4096];
+    if(ww_preference_directory && ww_preference_directory(path,sizeof(path))){
+        NSString *root=[NSString stringWithUTF8String:(const char *)path];
+        return [[NSURL fileURLWithPath:root isDirectory:YES] URLByAppendingPathComponent:@"graphics.plist"];
+    }
     // Isolated desktop diagnostics can exercise save/restart without editing
     // the player's preferences.
     NSString *directory=NSProcessInfo.processInfo.environment[@"WORMWOOD_SETTINGS_DIRECTORY"];
@@ -90,26 +97,22 @@ void ww_workstation_request_access(void) {
     }
     dispatch_async(dispatch_get_main_queue(),^{
         NSAlert *alert=[NSAlert new];
-        alert.messageText=@"Documents and audio access";
-        alert.informativeText=@"We will ask for permission to access your documents and audio now. macOS may ask for access when Mirror opens your audio files. Microphone access is optional and lets you record; playback works without it. You can choose Not now and keep editing without audio.";
+        alert.messageText=@"Audio in Mirror";
+        alert.informativeText=@"Continue to set up audio. If macOS asks about the microphone, you can decline and still play audio. Microphone access lets you record. Choose Not now to edit without audio.";
         [alert addButtonWithTitle:@"Continue"];
         [alert addButtonWithTitle:@"Not now"];
         void (^finish)(NSModalResponse)=^(NSModalResponse response){
             if(response!=NSAlertFirstButtonReturn){atomic_store(&workstationAccess,3);return;}
-            // Ask for Documents only after Continue, without enumerating or
-            // retaining filenames. Denial remains enforced by the OS.
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-                NSURL *documents=[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
-                if(documents){int fd=open(documents.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_CLOEXEC);if(fd>=0)close(fd);}
-                dispatch_async(dispatch_get_main_queue(),^{
-                    // Request input before JACK so its startup cannot sit
-                    // behind an unseen microphone authorization prompt.
-                    AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
-                    if(status==AVAuthorizationStatusNotDetermined){
-                        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted){(void)granted;ww_access_explanation_accept(NSUserDefaults.standardUserDefaults);atomic_store(&workstationAccess,2);}];
-                    }else{ww_access_explanation_accept(NSUserDefaults.standardUserDefaults);atomic_store(&workstationAccess,2);}
-                });
-            });
+            // Storage is resolved before launch. Never open Documents as an
+            // audio prerequisite. Only request capture before starting JACK.
+            void (^ready)(BOOL)=^(BOOL granted){
+                (void)granted;
+                ww_access_explanation_accept(NSUserDefaults.standardUserDefaults);
+                atomic_store(&workstationAccess,2);
+            };
+            if([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]==AVAuthorizationStatusNotDetermined){
+                [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:ready];
+            }else ready(ww_workstation_input_authorized());
         };
         NSWindow *window=NSApp.keyWindow ?: NSApp.mainWindow;
         if(window)[alert beginSheetModalForWindow:window completionHandler:finish];
@@ -121,6 +124,21 @@ void ww_workstation_retry_audio_access(void) {
     if(atomic_compare_exchange_strong(&workstationAccess,&expected,0))ww_workstation_request_access();
 }
 static char modeAssociation;
+static void fitWidescreenWindow(NSWindow *window) {
+    NSScreen *screen = window.screen ?: NSScreen.mainScreen;
+    NSSize aspect = NSMakeSize(16, 9);
+    NSSize size = NSMakeSize(960, 540);
+    if (screen) {
+        NSRect available = [window contentRectForFrameRect:screen.visibleFrame];
+        CGFloat units = floor(MIN(NSWidth(available) / aspect.width,
+                                  NSHeight(available) / aspect.height));
+        if (units >= 1) size = NSMakeSize(aspect.width * units, aspect.height * units);
+    }
+    window.contentAspectRatio = aspect;
+    [window setContentSize:size];
+    [window center];
+}
+
 void ww_apply_window_mode(void *pointer,uint32_t mode) {
     if(!pointer)return;NSWindow *window=(__bridge NSWindow *)pointer;
     // Borderless fills the desktop without entering a Space. Hide system chrome
@@ -137,13 +155,14 @@ void ww_apply_window_mode(void *pointer,uint32_t mode) {
     objc_setAssociatedObject(window,&modeAssociation,@(mode),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     window.level=NSNormalWindowLevel;
     window.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;
+    if(mode!=0)window.contentAspectRatio=NSZeroSize;
     if(mode==2) {
         if(!(window.styleMask&NSWindowStyleMaskFullScreen))[window toggleFullScreen:nil];
     }else{
         if(window.styleMask&NSWindowStyleMaskFullScreen)[window toggleFullScreen:nil];
         window.styleMask=mode==1?NSWindowStyleMaskBorderless:(NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable);
         if(mode==1)[window setFrame:window.screen.frame display:YES];
-        else {[window setContentSize:NSMakeSize(960,600)];[window center];}
+        else fitWidescreenWindow(window);
     }
 }
 uint32_t ww_cloud_divisor(void) { loadGraphics();return cloudScale; }

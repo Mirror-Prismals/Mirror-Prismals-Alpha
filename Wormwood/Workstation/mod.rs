@@ -81,7 +81,7 @@ pub(crate) mod midi_capture;
 
 pub(crate) use document::{State, SharedSnapshot, dispatch};
 #[path="SharedDocument.rs"] mod shared_document;
-pub(crate) use shared_document::Owner;
+pub(crate) use shared_document::{Owner, TransportSnapshot};
 
 #[path = "Export.rs"]
 mod export;
@@ -234,6 +234,9 @@ mod bottom_panel_backend_tests;
 
 #[path = "BottomPanelRuntime.rs"]
 pub(crate) mod bottom_panel_runtime;
+
+// Alpha hides audio warp editing. Existing maps still render and round-trip.
+pub(crate) const WARP_EDITOR_ENABLED: bool = false;
 
 #[path = "WarpDsp.rs"]
 pub(crate) mod warp_dsp;
@@ -464,3 +467,4 @@ pub(crate) const SPECTRAL_EDITING: bool = false;
 
 #[path = "Metronome.rs"]
 pub(crate) mod metronome;
+#[path="ExternalMidi.rs"] pub(crate) mod external_midi;

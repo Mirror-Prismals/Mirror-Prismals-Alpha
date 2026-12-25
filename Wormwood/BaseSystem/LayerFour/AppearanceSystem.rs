@@ -74,6 +74,7 @@ mod instance_exposure_tests {
 
 #[path = "TheatreAppearance.rs"]
 mod theatre_appearance;
+pub(crate) use theatre_appearance::venue_relights;
 pub(crate) fn theatre_shared_mesh(origin:[f64;3],venue:&std::sync::Arc<crate::theatre::Venue>,input:&Value)->Result<Vec<[f32;24]>,String> {
     theatre_appearance::project_shared(origin,venue,input)
 }
@@ -149,7 +150,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
 pub(crate) struct Scene {
     pub view: Value,
     pub triangles: Vec<[f32;24]>,
-    pub vegetation: Option<crate::vegetation::packet::Packet>,
+    pub vegetation: Option<crate::vegetation::packet::ValidatedPacket>,
     pub water: Vec<crate::water::presentation::Packet>,
 }
 pub(crate) fn scene(host:&mut Host,input:&Value)->Result<Scene,String>{
@@ -235,9 +236,28 @@ fn prepare(host:&mut Host,input:&Value)->Result<Prepared,String>{
  Ok(Prepared{view,entities,enabled,plants,canopy,venue,nightworld:host.theatre.nightworld.clone(),monitor:host.theatre.monitor_image.is_some(),phone,rays,geometry:host.ray_audio.terrain_geometry.clone(),security,
   reflections,recycle:None})
 }
+// Only immutable, accepted System data crosses to terrain preparation. The
+// same routine serves the synchronous path and the projection coordinator.
+fn vegetation_packet(
+    input: &Value,
+    surface: &Value,
+    plants: Option<&crate::vegetation::State>,
+) -> Result<Option<crate::vegetation::packet::ValidatedPacket>, String> {
+    let Some(plants) = plants else { return Ok(None); };
+    let mut request = input.clone();
+    // Leave room for water-plane clipping to double a reflected face.
+    request["max_triangles"] = serde_json::json!(crate::vegetation::packet::LIVE_TRIANGLES);
+    request["max_distance"] = serde_json::json!(6000.);
+    request["ground_cover_surface"] = surface.clone();
+    let geometry = crate::base_system::layer_two::vegetation_system::geometry_numeric(plants, &request)?;
+    let scene = crate::vegetation::packet::Scene::from_view(input)?;
+    crate::vegetation::packet::ValidatedPacket::from_numeric(geometry, scene).map(Some)
+}
+
 impl Prepared {
  fn build(mut self)->Result<Scene,String>{
             if let Some(recycle)=self.recycle.take(){SCENE_BUFFER.with(|buffer|*buffer.borrow_mut()=recycle);}
+            let plants = self.plants.take();
             let prepared=&self;let input=&prepared.view;
             if input["nightworld_loading"].as_f64().is_some_and(|t|t>0.) {
                 return Ok(Scene{view:input.clone(),triangles:nightworld_loading(input),vegetation:None,water:Vec::new()});
@@ -256,29 +276,20 @@ impl Prepared {
             // Their Host reads stay on the owning thread; the worker sees only
             // immutable accepted data and is joined for this exact camera View.
             let mut terrain_view=input.clone();
-            terrain_view["detailed_vegetation"]=serde_json::json!(shader=="planet_surface" && !deep_cave && prepared.system_enabled("VegetationSystem"));
+            let detailed = shader=="planet_surface" && !deep_cave && prepared.system_enabled("VegetationSystem");
+            let plants = if detailed { Some(plants.ok_or("vegetation snapshot missing")?) } else { None };
+            terrain_view["detailed_vegetation"]=serde_json::json!(detailed);
             // The shader lights surfaces in place. Keep the normal sky-first
             // batch even with the phone on, avoiding a full terrain copy.
             terrain_view["scene_sky_first"]=serde_json::json!(true);
-            let terrain_job=if shader=="planet_surface" && terrain_worker::enabled(){
+            let (terrain_job, mut vegetation)=if shader=="planet_surface" && terrain_worker::enabled(){
                 let recycle=SCENE_BUFFER.with(|buffer|std::mem::take(&mut *buffer.borrow_mut()));
-                Some(terrain_worker::begin(terrain_view,procedural.as_ref().clone(),material.clone(),prepared.canopy.clone(),recycle)?)
-            }else{None};
-            let vegetation = if shader == "planet_surface"
-                && !deep_cave && prepared.system_enabled("VegetationSystem")
-            {
-                let mut request = input.clone();
-                // Leave room for water-plane clipping to double a reflected face.
-                request["max_triangles"] = serde_json::json!(crate::vegetation::packet::LIVE_TRIANGLES);
-                request["max_distance"] = serde_json::json!(6000.);
-                request["ground_cover_surface"] = procedural.as_ref().clone();
-                let geometry = crate::base_system::layer_two::vegetation_system::geometry_numeric(prepared.plants.as_ref().ok_or("vegetation snapshot missing")?,&request)?;
-                Some(crate::vegetation::packet::Packet::from_numeric(geometry, crate::vegetation::packet::Scene::from_view(input)?)?)
+                (Some(terrain_worker::begin(terrain_view,procedural.as_ref().clone(),material.clone(),prepared.canopy.clone(),plants,recycle)?), None)
             } else {
-                None
+                (None, vegetation_packet(input, procedural.as_ref(), plants.as_ref())?)
             };
             let mut planet_view = input.clone();
-            planet_view["detailed_vegetation"] = serde_json::json!(vegetation.is_some());
+            planet_view["detailed_vegetation"] = serde_json::json!(detailed);
             let terrain_batch = match shader.as_str() {
                 "planet_surface" if terrain_job.is_some()=>Vec::new(),
                 "planet_surface" => {
@@ -398,6 +409,10 @@ impl Prepared {
                 {
                     return Err("scene appearance instance budget exceeded".into());
                 }
+                // These are properties of the view. Looking them up for each
+                // color channel costs nine JSON lookups per lit triangle.
+                let fullbright = input["diagnostic_cave_fullbright"] == true;
+                let tint = lighting.tint.map(|c| (c * lighting.brightness()) as f32);
                 for instance in instances {
                     // All render instances use the declared typed Entity/Get boundary.
                     // Validation occurs at creation/update, not by serializing and
@@ -425,8 +440,10 @@ impl Prepared {
                     if instance["laboratory"]==true && crate::audio::length(crate::audio::sub(crate::audio::vector(&instance["origin"])?,crate::audio::vector(&input["position"])?))>250. {continue;}
                     let base_vertices=vertices;
                     let object_surfaces=e.object_surfaces.as_deref();
-                    let mut source_indices:Vec<usize>=(0..vertices.len()).collect();
-                    let mut vertices=vertices.clone();
+                    // Motion is private to this instance. Keep the shared rest
+                    // mesh unchanged, including the original material indices.
+                    let mut source_indices=Vec::new();
+                    let mut vertices=vertices.to_vec();
                     if instance["prismasqueek"]==true {super::laboratory_appearance::shade_mouse(&mut vertices,instance,input)?;}
                     if !instance["bird_pose"].is_null() {
                         super::cardinal_rig::animate(&mut vertices, instance)?;
@@ -469,18 +486,22 @@ impl Prepared {
                         vertices=source_indices.iter().map(|&i|vertices[i]).collect();
                     }
                     // Placeholder emission never evaluates per-vertex illumination.
-                    if !unlit && input["diagnostic_cave_fullbright"]!=true {
+                    let lit = !unlit && !fullbright;
+                    if lit {
                         shade_instance(&mut vertices,camera,deep_cave);
                     }
                     let mut projected = projection::project(&vertices, &local);
                     for (face_index,triangle) in projected.iter_mut().enumerate() {
                         for v in 0..3 {
-                            for c in 0..3 {
-                                triangle[12 + v * 4 + c] *=
-                                    if unlit || input["diagnostic_cave_fullbright"]==true {1.}else{(lighting.tint[c] * lighting.brightness()) as f32};
+                            if lit {
+                                for c in 0..3 {
+                                    triangle[12 + v * 4 + c] *= tint[c];
+                                }
                             }
                             if let Some(surfaces)=&object_surfaces {
-                                let source=source_indices[face_index*3+v];let surface=surfaces[source];
+                                let index = face_index * 3 + v;
+                                let source = if deep_cave { source_indices[index] } else { index };
+                                let surface=surfaces[source];
                                 if surface[2]>=300. {
                                     let weights=[0.2126,0.7152,0.0722];
                                     let before=(0..3).map(|c|base_vertices[source][3+c]*weights[c]).sum::<f32>().max(0.001);
@@ -526,7 +547,8 @@ impl Prepared {
                 }
             }
             if let Some(job)=terrain_job {
-                let mut terrain=job.finish()?;
+                let (mut terrain, packet)=job.finish()?;
+                vegetation = packet;
                 terrain.append(&mut triangles);
                 EXTRA_SCENE_BUFFER.with(|buffer|*buffer.borrow_mut()=triangles);
                 triangles=terrain;
@@ -639,8 +661,10 @@ pub(crate) struct Worker {
 impl Worker {
  fn start(entity:u64)->Result<Self,String>{
   let(tx,rx)=std::sync::mpsc::sync_channel::<(Prepared,u64,Option<u64>)>(1);let(done_tx,done_rx)=std::sync::mpsc::sync_channel(2);
+  let join_first_view=environment_geometry::pair_first_views();
   let thread=std::thread::Builder::new().name("mirror-prepare-scene".into()).stack_size(16*1024*1024).spawn(move||{
    let _workers=ThreadWorkerScope;
+   join_first_view();
    while let Ok((prepared,sequence,audicle))=rx.recv(){
     let _scope=crate::host::performance_telemetry::Scope::new(crate::host::performance_telemetry::Category::GameGraphics);
     let start=std::time::Instant::now();let capture=prepared.view["capture"]==true;

@@ -55,7 +55,7 @@ pub(crate) struct Frame {
 pub(crate) struct ServiceAction { pub id:u32, pub fraction:f64 }
 #[derive(Default)]
 pub(crate) struct Menu {
-    pub visible:bool, flags:u32, minutes:i32, page:usize, selected:usize, scroll:f64,
+    pub visible:bool, flags:u32, flight_step:u8, minutes:i32, page:usize, selected:usize, scroll:f64,
     action:u32, pending:Vec<ServiceAction>, notice:String, binding_capture:Option<usize>,
     title_menu:Option<crate::title_menu::Menu>,
     show_prismals:bool, started:Option<std::time::Instant>,
@@ -76,6 +76,9 @@ impl Menu {
             self.show_prismals=context["prismals_enabled"]==true;self.started=Some(std::time::Instant::now());
             self.flags=["cheats","flying","noclip","sound_speakers","night_vision","hide_clouds","workstation","hosting","embedded"]
                 .iter().enumerate().fold(0,|flags,(i,key)|flags|if context[*key]==true{1<<i}else{0});
+            self.flight_step = if self.flags & 1 != 0 {
+                context["flight_step"].as_u64().unwrap_or(0).min(6) as u8
+            } else { 0 };
             self.minutes=context["time_override_minutes"].as_i64().filter(|m|(-1..1440).contains(m)).unwrap_or(-1) as i32;
         } else if visible {
             self.flags=(self.flags&!HOSTING)|if context["hosting"]==true{HOSTING}else{0};
@@ -119,6 +122,9 @@ impl Menu {
             3=>{
                 for (i,name) in ["CHEATS","FLIGHT","NOCLIP","SOUND SPEAKERS","NIGHT VISION","HIDE CLOUDS"].iter().enumerate(){
                     if i==0||self.flags&1!=0 {add(&format!("{name}: {}",if self.flags&(1<<i)!=0{"ON"}else{"OFF"}),40+i as u32,true);}
+                    if i == 1 && self.flags & (1 | WORKSTATION) == 1 {
+                        add(&format!("FLIGHT SPEED: {}X", 1u32 << self.flight_step),47,true);
+                    }
                 }
                 if self.flags&1!=0 {
                     add(&if self.minutes<0{"TIME: REAL TIME".into()}else{format!("TIME: {:02}:{:02}",self.minutes/60,self.minutes%60)},46,true);
@@ -180,12 +186,13 @@ impl Menu {
             10..=13=>{self.page=(id-9)as usize;self.selected=0;self.scroll=0.;},
             40..=45=>{
                 self.flags^=1<<(id-40);
-                if self.flags&1==0{self.flags&=WORKSTATION|HOSTING|EMBEDDED;self.minutes=-1;}
+                if self.flags&1==0{self.flags&=WORKSTATION|HOSTING|EMBEDDED;self.minutes=-1;self.flight_step=0;}
                 if id==41&&self.flags&2==0{self.flags&=!4;}
                 if self.flags&4!=0{self.flags|=2;}
                 if self.flags&2==0{self.flags&=!4;}
             },
             52=>self.action=7,
+            47=>self.flight_step=(self.flight_step+1)%7,
             46=>self.minutes=if self.minutes<0{0}else if self.minutes>=1380{-1}else{self.minutes+60},
             20..=23|30..=38|50|51=>{
                 self.pending.push(ServiceAction{id,fraction:fraction.clamp(0.,1.)});
@@ -271,7 +278,7 @@ impl Menu {
         let action=std::mem::take(&mut self.action);
         json!({"active":true,"resume":action==1,"quit":action==2,"exit_workstation":action==3,
             "save_world":action==7,"daw_only":action==4,"sleep_host":action==5,"host_project":action==6,"time_override_minutes":self.minutes,
-            "cheats":{"enabled":self.flags&1!=0,"flight":self.flags&2!=0,"noclip":self.flags&4!=0,
+            "cheats":{"flight_step":self.flight_step,"enabled":self.flags&1!=0,"flight":self.flags&2!=0,"noclip":self.flags&4!=0,
                 "sound_speakers":self.flags&8!=0,"night_vision":self.flags&16!=0,"hide_clouds":self.flags&32!=0,"sequence":0}})
     }
 }
@@ -297,6 +304,20 @@ fn pause_key_code(key:&str)->Option<i32>{Some(match key{
     fn click(m:&mut Menu,id:u32){let frame=m.frame([960.,900.],&services());let row=frame.rows.iter().find(|r|r.action==id).unwrap();m.input(Input::Pointer{x:row.rect[0]+row.rect[2]/2.,y:row.rect[1]+10.},[960.,900.],&services());}
     #[test] fn pause_actions_are_consumed_once(){let mut m=shown();key(&mut m,"enter");assert_eq!(m.packet()["resume"],true);assert_eq!(m.packet()["resume"],false);}
     #[test] fn embedded_escape_returns_to_world_but_standalone_backs_out(){let mut m=shown();click(&mut m,13);key(&mut m,"escape");assert_eq!(m.page,0);assert_eq!(m.packet()["resume"],false);key(&mut m,"escape");assert_eq!(m.packet()["resume"],true);m.show(false,&Value::Null);m.show(true,&json!({"embedded":true}));key(&mut m,"escape");assert_eq!(m.packet()["exit_workstation"],true);}
+    #[test]
+    fn flight_speed_cycles_only_with_game_cheats() {
+        let mut m=Menu::default();
+        m.show(true,&json!({}));
+        click(&mut m,12);
+        assert!(!m.items(&services()).iter().any(|row|row.1==47));
+        click(&mut m,40);
+        for step in [1,2,3,4,5,6,0,1] {
+            click(&mut m,47);
+            assert_eq!(m.packet()["cheats"]["flight_step"],step);
+        }
+        click(&mut m,40);
+        assert_eq!(m.packet()["cheats"]["flight_step"],0);
+    }
     #[test] fn cheats_keep_noclip_and_flight_consistent(){let mut m=shown();click(&mut m,12);click(&mut m,40);click(&mut m,42);assert_eq!(m.packet()["cheats"]["flight"],true);click(&mut m,41);assert_eq!(m.packet()["cheats"]["noclip"],false);click(&mut m,40);assert_eq!(m.packet()["time_override_minutes"],-1);}
     #[test] fn pointer_and_keyboard_share_the_same_rows(){let mut m=shown();click(&mut m,10);assert_eq!(m.page,1);key(&mut m,"enter");assert_eq!(m.take_services(),vec![ServiceAction{id:20,fraction:0.5}]);assert!(m.take_services().is_empty());}
     #[test] fn scroll_is_bounded_and_keyboard_keeps_selected_row_visible(){let mut m=shown();m.input(Input::Scroll{delta:1e9},[640.,480.],&services());assert!(m.scroll<1000.);for _ in 0..20{key(&mut m,"down");}let frame=m.frame([640.,480.],&services());let row=frame.rows.iter().find(|r|r.selected).unwrap();assert!(row.rect[1]+row.rect[3]<=frame.clip[1]+frame.clip[3]+0.01);}

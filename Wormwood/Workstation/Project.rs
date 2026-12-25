@@ -242,7 +242,7 @@ fn restore(p: Project, root: &str) -> Result<State, String> {
     } else {
         None
     };
-    restore_mode(p,root,preserve)
+    restore_with_consent(p,root,preserve,crate::native_services::allow_project_plugins)
 }
 
 #[cfg(target_os="ios")]
@@ -323,7 +323,11 @@ pub unsafe extern "C" fn ww_ios_plan_sync_review(
         std::fs::write(directory.join("plan.json"), json).map_err(|e|e.to_string())
     }).is_ok_and(|result| result.is_ok())
 }
+#[cfg(test)]
 fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginMode>) -> Result<State, String> {
+    restore_with_consent(p,root,preserve_plugins,||true)
+}
+fn restore_with_consent(p: Project, root: &str, preserve_plugins:Option<PreservedPluginMode>, allow_plugins:impl FnOnce()->bool) -> Result<State, String> {
     if p.version != 1 {
         return Err("Unsupported project version".into());
     }
@@ -375,6 +379,7 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
     s.clip_order = p.clip_order;
     s.sources = p.sources;
     s.buses = p.buses;
+    let has_summer=!p.summer.is_null();
     s.timeline_summer=crate::timeline_summer::Summer::from_state(p.summer).into();
     s.audio_playlists = p.playlists;
     s.musical_time = p.timing;
@@ -482,28 +487,39 @@ fn restore_mode(p: Project, root: &str, preserve_plugins:Option<PreservedPluginM
     // different case: the lane remains editable and can be reopened on its
     // original machine without having lost even a byte of plug-in state.
     validate_plugin_rows(&p.plugins,&s,false)?;
+    // Ask once per open, after validation but before even scanning the host.
+    // Stock rows can name native mods too. Never take consent from the file.
+    if (has_summer || !p.plugins.is_empty()) && !allow_plugins() {
+        s.timeline_summer.borrow_mut().keep_offline();
+        restore_inserts(&s,p.plugins,None)?;
+        return Ok(s);
+    }
     let catalog = if p.plugins.iter().any(|r| r["stock"] != true) {
         s.plugins.command(&json!({"op":"scan","root":root,"user_root":super::audio_library::user_root(Path::new(root))}))
             .unwrap_or_else(|_|s.plugins.status())
     } else {
         s.plugins.status()
     };
-    restore_inserts(&s, p.plugins, &catalog)?;
+    restore_inserts(&s, p.plugins, Some(&catalog))?;
     Ok(s)
 }
 
-fn restore_inserts(s:&State, rows:Vec<Value>, catalog:&Value)->Result<(),String> {
+fn restore_inserts(s:&State, rows:Vec<Value>, catalog:Option<&Value>)->Result<(),String> {
     let mut ordinals=BTreeMap::new();
     for row in rows {
         let track=row["track"].as_str().ok_or("Invalid plug-in owner")?;
         let chain=row["chain"].as_str().unwrap_or("playback");
         let order=ordinals.entry((track.to_owned(),chain.to_owned())).or_insert(0);
         let metronome=row["plugin_id"]=="Metronome";
-        if let Err(error)=restore_insert(s,&row,catalog){
-            // Do not silently turn malformed state into an offline placeholder
-            // if the host already changed its graph and could not unwind it.
-            if s.plugins.status()["inserts"].as_array().into_iter().flatten().any(|i|i["id"]==row["id"]){return Err(error);}
-            s.plugins.keep_missing(*order,row,error)?;
+        if let Some(catalog)=catalog {
+            if let Err(error)=restore_insert(s,&row,catalog){
+                // Do not silently turn malformed state into an offline placeholder
+                // if the host already changed its graph and could not unwind it.
+                if s.plugins.status()["inserts"].as_array().into_iter().flatten().any(|i|i["id"]==row["id"]){return Err(error);}
+                s.plugins.keep_missing(*order,row,error)?;
+            }
+        } else {
+            s.plugins.keep_missing(*order,row,"Opened offline. Reopen the project to enable plug-ins.".into())?;
         }
         if !metronome {*order+=1;}
     }
@@ -530,6 +546,10 @@ pub(super) fn restore_insert(s:&State,row:&Value,catalog:&Value)->Result<(),Stri
             .ok_or("Plug-in is not in the enabled catalog")?;
         if found["instrument"].is_boolean() && found["instrument"]!=row["instrument"]{return Err("Plug-in type has changed".into());}
         q["index"]=found["index"].clone();
+        if row["inline"]=="external" && row["custom_controls"]==true {
+            q["panel_controls"]=json!(row["inline_parameters"].as_array().into_iter().flatten()
+                .filter_map(|p|p["id"].as_u64()).take(4096).collect::<Vec<_>>());
+        }
     }
     let added=s.plugins.command(&q)?;
     let result=(|| {
@@ -1366,7 +1386,16 @@ mod extra_tests {
             s.plugins.command(&json!({"op":"stock_parameter","id":id,"parameter":parameter,"value":value})).unwrap();
         }
         let bytes=serde_json::to_vec(&capture(&s).unwrap()).unwrap();
-        let restored=restore(serde_json::from_slice(&bytes).unwrap(),".").unwrap();
+        // A headless native dialog defaults to offline. Verify that a save
+        // in this state preserves the data needed for a later trusted open.
+        let project:Project=serde_json::from_slice(&bytes).unwrap();
+        let expected=project.plugins.clone();
+        let offline=restore_with_consent(project,".",None,||false).unwrap();
+        assert_eq!(offline.plugins.status()["inserts"][0]["available"],false);
+        let saved=capture(&offline).unwrap();
+        assert_eq!(saved.plugins,expected);
+        let reopened=serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        let restored=restore_with_consent(reopened,".",None,||true).unwrap();
         let row=&restored.plugins.status()["inserts"][0];
         assert_eq!(row["id"],*id);
         assert_eq!(row["state"]["bpm"],103.);
@@ -1390,9 +1419,9 @@ mod extra_tests {
                 .command(&json!({"op":"bypass","id":id,"value":true}))
                 .unwrap();
             let p = capture(&s).unwrap();
-            let restored = restore(
+            let restored = restore_mode(
                 serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap(),
-                ".",
+                ".",None,
             )
             .unwrap();
             assert_eq!(
@@ -1417,6 +1446,43 @@ mod remote_preservation_tests {
         let mut state=State::default();
         super::super::document::dispatch(&mut state,"PutTrack",&json!({"document_revision":0,"id":"audio","name":"Audio","kind":"audio"})).unwrap();
         let mut project=capture(&state).unwrap();project.plugins.push(row());project
+    }
+    #[test]
+    fn desktop_offline_choice_preserves_native_and_stock_rows() {
+        let mut p=project();
+        let mut stock=row();
+        stock["stock"]=json!(true);
+        stock["format"]=json!("Stock");
+        stock["plugin_id"]=json!("LShaping");
+        stock["instrument"]=json!(false);
+        stock["id"]=json!(10);
+        p.plugins.push(stock);
+        let original=p.plugins.clone();
+        let restored=restore_with_consent(p,".",None,||false).unwrap();
+        assert_eq!(capture(&restored).unwrap().plugins,original);
+        assert!(restored.plugins.missing_row(9).is_some());
+        assert!(restored.plugins.missing_row(10).is_some());
+    }
+    #[test]
+    fn desktop_summer_only_project_keeps_offline_state_across_copies() {
+        let mut p=capture(&State::default()).unwrap();
+        let saved=json!([{},[]]);
+        p.summer=saved.clone();
+        let prompted=std::cell::Cell::new(false);
+        let restored=restore_with_consent(p,".",None,||{prompted.set(true);false}).unwrap();
+        assert!(prompted.get());
+        let mut copy=restored.timeline_summer.borrow().copy_for_document();
+        assert!(!copy.enabled());
+        assert_eq!(copy.snapshot(),saved);
+        assert_eq!(capture(&restored).unwrap().summer,saved);
+    }
+    #[test]
+    fn desktop_consent_only_for_valid_nonempty_inserts() {
+        let empty=capture(&State::default()).unwrap();
+        assert!(restore_with_consent(empty,".",None,||panic!("unexpected prompt")).is_ok());
+        let mut bad=project();
+        bad.plugins[0]["saved_state"]=json!([256]);
+        assert!(restore_with_consent(bad,".",None,||panic!("unexpected prompt")).is_err());
     }
     #[test]
     fn missing_insert_desktop_round_trip_keeps_state_unavailable_without_muting_other_lanes() {
@@ -1480,7 +1546,7 @@ mod remote_preservation_tests {
         missing["instrument"]=json!(false);
         let available=json!({"op":"add","stock":"Metronome","track":"audio","track_kind":"audio"});
         s.plugins.command(&available).unwrap();
-        restore_inserts(&s,vec![missing.clone()],&s.plugins.status()).unwrap();
+        restore_inserts(&s,vec![missing.clone()],Some(&s.plugins.status())).unwrap();
         assert_eq!(s.plugins.status()["inserts"][0]["plugin_id"],"Metronome");
         assert_eq!(s.plugins.status()["inserts"][1]["available"],false);
         assert!(s.plugins.clone_track("audio","audio",48000,".").is_err());

@@ -5,7 +5,7 @@ use crate::{
     terrain,
 };
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::HashMap, sync::{Arc,mpsc}};
+use std::{cell::RefCell, collections::HashMap, sync::{Arc,OnceLock,Weak,mpsc}};
 #[path="TerrainSurfaceFilter.rs"]
 mod surface_filter;
 #[path="SurfaceIllumination.rs"]
@@ -96,6 +96,57 @@ struct Cache {
     unmined: Option<Arc<Geometry>>,
     distant: Option<Distant>,
 }
+
+// The physical workstation monitor starts from the player's frozen view.
+// Its renderer has an independent terrain worker. Give the pair one chance
+// to share their immutable first meshes without pooling camera state or
+// keeping the spawn meshes alive after walking away. A direct DAW launch
+// may use a different security camera and must build that view normally.
+struct StartupMesh {
+    near: Weak<Geometry>,
+    unmined: Weak<Geometry>,
+    distant: Option<(Weak<Geometry>, Vec<[f64; 6]>)>,
+}
+impl StartupMesh {
+    fn capture(cache: &Cache) -> Self {
+        Self {
+            near: Arc::downgrade(cache.near.as_ref().unwrap()),
+            unmined: Arc::downgrade(cache.unmined.as_ref().unwrap()),
+            distant: cache.distant.as_ref().map(|d| (Arc::downgrade(&d.geometry),d.boundary.clone())),
+        }
+    }
+    fn matching(&self, surface: &Value, camera: V, lod: i32, anchor: [u64; 3], deep: bool) -> Option<Cache> {
+        let near = self.near.upgrade()?;
+        // The same rounded anchor can still have a different relative
+        // vertex origin or horizon. Require the original eye bit for bit.
+        if near.origin.map(f64::to_bits) != camera.map(f64::to_bits)
+            || near.lod != lod || near.anchor != anchor
+            || !accepted_geometry(&near,surface,camera,deep) {
+            return None;
+        }
+        let distant = match &self.distant {
+            Some((mesh, boundary)) => Some(Distant { geometry: mesh.upgrade()?, boundary: boundary.clone() }),
+            None => None,
+        };
+        Some(Cache { near: Some(near), unmined: Some(self.unmined.upgrade()?), distant })
+    }
+}
+
+// Each scene owner gets a new slot, never a process-global cache. Transfer
+// it once at thread creation. No locks or messaging on subsequent frames.
+thread_local! {
+    static FIRST_VIEW: RefCell<Option<Arc<OnceLock<StartupMesh>>>> = const { RefCell::new(None) };
+}
+pub(super) fn pair_first_views() -> impl FnOnce() {
+    let slot = Arc::new(OnceLock::new());
+    FIRST_VIEW.with(|v| *v.borrow_mut() = Some(slot.clone()));
+    move || FIRST_VIEW.with(|v| *v.borrow_mut() = Some(slot))
+}
+pub(super) fn transfer_first_view() -> impl FnOnce() {
+    let slot = FIRST_VIEW.with(RefCell::take);
+    move || FIRST_VIEW.with(|v| *v.borrow_mut() = slot)
+}
+
 thread_local! {static CACHE:RefCell<Cache>=RefCell::new(Cache::default());}
 // These are separate accepted geometry domains. Entering a cave must not
 // discard the exterior mesh that can be reused on return (and vice versa).
@@ -109,6 +160,75 @@ fn geometry_cache(camera:V,deep:bool)->&'static std::thread::LocalKey<RefCell<Ca
     match (terrain::nightworld::active(camera),deep) {
         (false,false)=>&CACHE,(false,true)=>&CAVE_CACHE,
         (true,false)=>&NIGHT_CACHE,(true,true)=>&NIGHT_CAVE_CACHE,
+    }
+}
+
+#[cfg(test)]
+mod startup_terrain_tests {
+    use super::*;
+
+    #[test]
+    fn sharing_requires_exact_origin_and_accepted_world_and_does_not_pin_meshes() {
+        let camera = [0., terrain::RADIUS + 2., 0.];
+        let surface = json!({"edits":[], "underground":null});
+        let mut g = finish(&surface, camera, Vec::new(), false);
+        let anchor = terrain::mesh_anchor(camera).map(f64::to_bits);
+        g.anchor = anchor;
+        g.lod = 0;
+        let near = Arc::new(g);
+        let cache = Cache {
+            near: Some(near.clone()), unmined: Some(near.clone()),
+            distant: Some(Distant { geometry: Arc::new((*near).clone()), boundary: vec![[1.;6]] }),
+        };
+        let slot = StartupMesh::capture(&cache);
+        let matched = slot.matching(&surface,camera,0,anchor,false).unwrap();
+        assert!(Arc::ptr_eq(matched.near.as_ref().unwrap(),&near));
+        assert!(Arc::ptr_eq(&matched.distant.as_ref().unwrap().geometry,&cache.distant.as_ref().unwrap().geometry));
+        assert_eq!(matched.distant.as_ref().unwrap().boundary,vec![[1.;6]]);
+        let mut moved = camera;
+        moved[1] += 0.01;
+        assert!(slot.matching(&surface,moved,0,anchor,false).is_none());
+        assert!(slot.matching(&surface,camera,1,anchor,false).is_none());
+        assert!(slot.matching(&surface,camera,0,anchor,true).is_none());
+        for changed in [json!({"edits":[{"mined":true}]}),json!({"edits":[],"underground":{}})] {
+            assert!(slot.matching(&changed,camera,0,anchor,false).is_none());
+        }
+        drop((matched,cache));
+        assert!(slot.matching(&surface,camera,0,anchor,false).is_none(),"partial mesh expired");
+        drop(near);
+        assert!(slot.near.upgrade().is_none());
+    }
+
+    #[test]
+    fn cold_observer_uses_game_mesh_but_its_own_camera_and_lighting() {
+        let camera = [0.,terrain::RADIUS + 1.8,0.];
+        let surface = json!({"edits":[], "underground":null});
+        let game = json!({"position":camera,"yaw":0.,"pitch":0.,"aspect":1.6,"day_night":{"fraction":0.5}});
+        let observer = json!({"position":camera,"yaw":1.,"pitch":0.1,"aspect":1.3,"day_night":{"fraction":0.25}});
+        let join = pair_first_views();
+        let producer = std::thread::spawn(move || {
+            join();
+            let transfer = transfer_first_view();
+            std::thread::spawn(move || {
+                transfer();
+                planet(&game,&json!({"edits":[],"underground":null}),None).unwrap();
+                CACHE.with(|c| c.borrow().clone())
+            }).join().unwrap()
+        }).join().unwrap();
+        let shared = planet(&observer,&surface,None).unwrap();
+        let consumer = CACHE.with(RefCell::take);
+        if std::env::var("WORMWOOD_GAME_SHARE_COLD_TERRAIN").as_deref()!=Ok("0") {
+            assert!(Arc::ptr_eq(producer.near.as_ref().unwrap(),consumer.near.as_ref().unwrap()));
+            assert!(Arc::ptr_eq(&producer.distant.as_ref().unwrap().geometry,&consumer.distant.as_ref().unwrap().geometry));
+        }
+        assert!(FIRST_VIEW.with(|v|v.borrow().is_none()));
+        // Another world with identical inputs must independently acquire its initial meshes.
+        let _other_owner = pair_first_views();
+        let fresh = planet(&observer,&surface,None).unwrap();
+        assert!(!CACHE.with(|c| Arc::ptr_eq(c.borrow().near.as_ref().unwrap(),consumer.near.as_ref().unwrap())));
+        assert!(!shared.is_empty());
+        assert_eq!(shared.len(),fresh.len());
+        for (a,b) in shared.iter().zip(&fresh) { assert_eq!(a.map(f32::to_bits),b.map(f32::to_bits)); }
     }
 }
 
@@ -317,6 +437,15 @@ pub(super) fn planet_with_canopy(
     material: Option<&[[f64; 6]]>,
     canopy: Option<Arc<crate::vegetation::canopy::Canopy>>,
 ) -> Result<Vec<[f32;24]>,String> {
+    planet_during_projection(view, surface, material, canopy, || {})
+}
+pub(super) fn planet_during_projection(
+    view: &Value,
+    surface: &Value,
+    material: Option<&[[f64; 6]]>,
+    canopy: Option<Arc<crate::vegetation::canopy::Canopy>>,
+    alongside: impl FnOnce(),
+) -> Result<Vec<[f32;24]>,String> {
     let shared_canopy=canopy.unwrap_or_else(||Arc::new(crate::vegetation::canopy::Canopy::from_view(view)));
     let camera = vector(view, "position");
     let deep = terrain::underground::deep_view(camera) && !surface["underground"].is_null();
@@ -336,11 +465,34 @@ pub(super) fn planet_with_canopy(
         let asynchronous=crate::platform_profile::CURRENT.scene_workers()&&!cfg!(test)
             &&std::env::var("WORMWOOD_GAME_GEOMETRY_SYNC").as_deref()!=Ok("1");
         let accepted=cache.near.as_ref().is_some_and(|g|accepted_geometry(g,surface,camera,deep));
+        let mut cold_trace = None;
         if asynchronous&&accepted {
             // Keep projecting accepted geometry with the CURRENT camera while
             // its next complete near/distant mesh is built. Never hold a camera
             // frame hostage to a view-cone or two-metre support-ring rebuild.
             stream_geometry(&mut cache,view,surface,camera,altitude,lod,anchor,deep)?;
+        } else if cache.near.is_none() {
+            let start = (std::env::var("WORMWOOD_GAME_MEASURE_TERRAIN").as_deref()==Ok("1"))
+                .then(std::time::Instant::now);
+            let slot = FIRST_VIEW.with(RefCell::take);
+            let shared = slot.as_ref().and_then(|pair| pair.get());
+            let matched = shared.and_then(|seed| seed.matching(surface,camera,lod,anchor,deep));
+            let outcome = match matched {
+                Some(seed) if std::env::var("WORMWOOD_GAME_SHARE_COLD_TERRAIN").as_deref()!=Ok("0") => {
+                    *cache = seed;
+                    "shared"
+                }
+                Some(_) => "matched-disabled",
+                None if shared.is_some() => "different-or-expired",
+                None if slot.is_some() => "first",
+                None => "independent",
+            };
+            // Recheck all normal cache invariants, even after a match.
+            prepare_cache(&mut cache,view,surface,camera,altitude,lod,anchor,deep)?;
+            if let Some(pair) = slot && pair.get().is_none() {
+                let _ = pair.set(StartupMesh::capture(&cache));
+            }
+            cold_trace = start.map(|s| (s.elapsed().as_micros(), outcome, std::time::Instant::now()));
         }else{
             prepare_cache(&mut cache,view,surface,camera,altitude,lod,anchor,deep)?;
         }
@@ -356,7 +508,11 @@ pub(super) fn planet_with_canopy(
         let projector=super::projection::Projector::new(&local);
         let geometries:Vec<_>=std::iter::once(cache.near.as_ref().unwrap().clone())
             .chain(cache.distant.as_ref().map(|d|d.geometry.clone())).collect();
-        let mut out=project_parallel(geometries,view,camera,deep,shared_canopy.clone())?;
+        let mut out=project_parallel(geometries,view,camera,deep,shared_canopy.clone(),alongside)?;
+        if let Some((build_us, outcome, projection)) = cold_trace {
+            eprintln!("terrain-cold outcome={outcome} build_us={build_us} project_us={} eye={camera:?} lod={lod} anchor={anchor:?} deep={deep} edits={} triangles={}",
+                projection.elapsed().as_micros(),surface["edits"].as_array().map_or(0,Vec::len),out.len());
+        }
         let append_material=|v:[f64;6]| {
             let mut p=[0.;6];
             for k in 0..3 {p[k]=(v[k]-camera[k]) as f32;p[3+k]=v[3+k] as f32;}
@@ -628,11 +784,11 @@ fn reference_planet(
         let fullbright=view["diagnostic_cave_fullbright"]==true;
         let outdoor=surface_illumination::Illumination::new(&lighting);
         let canopy=crate::vegetation::canopy::Canopy::from_view(view);
-        let lit = |mut v: Vertex, n: V| {
+        let lit = |mut v: Vertex, n: V, litter:f64| {
             // Review-only unlit albedo: preserve geometry, textures and culling.
             if fullbright {return v;}
             let world=std::array::from_fn(|i|camera[i]+v[i] as f64);
-            let diffuse=outdoor.ground([v[3] as f64,v[4] as f64,v[5] as f64],n,canopy.lighting(world),world,view["calendar"]["day_of_year"].as_f64().unwrap_or(180.));
+            let diffuse=outdoor.ground([v[3] as f64,v[4] as f64,v[5] as f64],n,canopy.ground_light(world,litter),world,view["calendar"]["day_of_year"].as_f64().unwrap_or(180.));
             let distance = v[..3]
                 .iter()
                 .map(|v| (*v as f64).powi(2))
@@ -663,7 +819,8 @@ fn reference_planet(
                     for k in 0..3 {
                         v[k] = (v[k] as f64 + shift[k]) as f32;
                     }
-                    vertices.push(lit(v, g.normals[i]));
+                    let points=geometry_point_ids(g);
+                    vertices.push(lit(v, g.normals[i],points.litter[points.ids[i]]));
                     rocks.push(g.rocks[i]);
                 }
             }
@@ -1085,9 +1242,12 @@ fn parallel_material_matches_serial_at_shared_and_filtered_points() {
 fn finish(
     surface: &Value,
     camera: V,
-    triangles: Vec<[[f64; 6]; 3]>,
+    mut triangles: Vec<[[f64; 6]; 3]>,
     texture: bool,
 ) -> Geometry {
+    if surface["underground"]["theatre_basement"]==true && camera[1]>0. {
+        crate::theatre::basement::trim_earth(&mut triangles);
+    }
     let mut g = Geometry {
         point_ids:std::sync::OnceLock::new(),
         origin: camera,
@@ -1264,6 +1424,7 @@ struct IndexedProjection {sources:Vec<Arc<Geometry>>,points:Vec<Vec<IndexedPoint
 struct GeometryPoints {
     ids: Vec<usize>,
     uniform: Vec<bool>,
+    litter: Vec<f64>,
 }
 fn geometry_point_ids(g: &Geometry) -> &GeometryPoints {
     g.point_ids.get_or_init(|| {
@@ -1274,10 +1435,13 @@ fn geometry_point_ids(g: &Geometry) -> &GeometryPoints {
         let estimate = g.vertices.len() / 6;
         let mut points = HashMap::with_capacity(estimate);
         let mut uniform = Vec::with_capacity(estimate);
+        let mut floor=crate::vegetation::canopy::ForestFloor::default();
+        let mut litter=Vec::with_capacity(estimate);
         let ids = g.vertices.iter().enumerate().map(|(i, v)| {
             let position = [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()];
             let (id, first) = *points.entry(position).or_insert_with(|| {
                 uniform.push(true);
+                litter.push(floor.cover(std::array::from_fn(|k|g.origin[k]+v[k] as f64)));
                 (uniform.len() - 1, i)
             });
             if i != first && uniform[id] {
@@ -1286,7 +1450,7 @@ fn geometry_point_ids(g: &Geometry) -> &GeometryPoints {
             }
             id
         }).collect();
-        GeometryPoints { ids, uniform }
+        GeometryPoints { ids, uniform, litter }
     })
 }
 fn prepare_indexed(cache:&mut IndexedProjection,input:&ProjectionInput,persistent:bool) {
@@ -1393,7 +1557,7 @@ fn project_span_impl(input:&ProjectionInput,range:std::ops::Range<usize>,mut poi
     if range.start==0 && view["scene_sky_first"]==true {out.extend(lighting.sky(view));}
     let mut project_block=|gi:usize,block:&Block| {
             let g=&input.geometries[gi];
-            let point_ids=indexed.as_ref().map(|_|geometry_point_ids(g));
+            let point_ids=geometry_point_ids(g);
             let shift=sub(g.origin,camera);
                 for start in (block.start..block.end).step_by(3) {
                     let tri:[Vertex;3]=std::array::from_fn(|i| {
@@ -1402,7 +1566,7 @@ fn project_span_impl(input:&ProjectionInput,range:std::ops::Range<usize>,mut poi
                         v
                     });
                     let mut face=if let Some(cache)=indexed.as_deref_mut(){
-                        let ids=&point_ids.unwrap().ids;
+                        let ids=&point_ids.ids;
                         let mut face=[0.;24];
                         for i in 0..3 {
                             let point=&mut cache.points[gi][ids[start+i]];
@@ -1423,7 +1587,7 @@ fn project_span_impl(input:&ProjectionInput,range:std::ops::Range<usize>,mut poi
                         for (i, &v) in tri.iter().enumerate() {
                             let normal = g.normals[start+i];
                             let rgb = if let Some(cache) = indexed.as_deref_mut() {
-                                let points = point_ids.unwrap();
+                                let points = point_ids;
                                 let id = points.ids[start+i];
                                 let point = &mut cache.points[gi][id];
                                 match point.shade {
@@ -1434,7 +1598,7 @@ fn project_span_impl(input:&ProjectionInput,range:std::ops::Range<usize>,mut poi
                                             point.lighting = point_lighting(v, camera, deep);
                                             point.light_epoch = cache.light_epoch;
                                         }
-                                        let light = canopy.lighting(std::array::from_fn(|k| camera[k]+v[k] as f64));
+                                        let light = canopy.ground_light(std::array::from_fn(|k| camera[k]+v[k] as f64),points.litter[id]);
                                         let rgb = lit(v, normal, Some(point.lighting), Some(light));
                                         point.shade = if points.uniform[id] { ViewShade::Shared(rgb) }
                                             else { ViewShade::Seam(light) };
@@ -1442,7 +1606,9 @@ fn project_span_impl(input:&ProjectionInput,range:std::ops::Range<usize>,mut poi
                                     }
                                 }
                             } else {
-                                lit(v, normal, None, None)
+                                let points=point_ids;
+                                let light=canopy.ground_light(std::array::from_fn(|k|camera[k]+v[k] as f64),points.litter[points.ids[start+i]]);
+                                lit(v, normal, None, Some(light))
                             };
                             face[12+i*4..15+i*4].copy_from_slice(&rgb);
                         }
@@ -1588,7 +1754,7 @@ fn visible_ranges(input:&mut ProjectionInput)->Result<[usize;4],String>{
     Ok(cuts)
 }
 
-fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool,canopy:Arc<crate::vegetation::canopy::Canopy>)->Result<Vec<[f32;24]>,String>{
+fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool,canopy:Arc<crate::vegetation::canopy::Canopy>,alongside: impl FnOnce())->Result<Vec<[f32;24]>,String>{
  let blocks=geometries.iter().map(|g|g.blocks.len()).sum::<usize>();
  let mut input=ProjectionInput{visible:None,geometries,view:view.clone(),camera,deep,canopy};
  // Preserve exact contiguous face order while projecting independent blocks.
@@ -1596,6 +1762,7 @@ fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool
  // explicit reference override for equivalence checks and measurements.
  if cfg!(test)||blocks<96||std::thread::available_parallelism().map_or(true,|n|n.get()<4)
      ||std::env::var("WORMWOOD_GAME_PROJECTION_PARALLEL").as_deref()==Ok("0"){
+  alongside();
   return project_span(&input,0..blocks);
  }
  let cuts=if std::env::var("WORMWOOD_GAME_BALANCE_TERRAIN").as_deref()==Ok("0"){
@@ -1603,7 +1770,7 @@ fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool
  }else{
      let ranges=visible_ranges(&mut input)?;
      // One owner for the sky even when the entire terrain is behind the eye.
-     if ranges[3]<24 {return project_span(&input,0..ranges[3]);}
+     if ranges[3]<24 {alongside();return project_span(&input,0..ranges[3]);}
      ranges
  };
  let input=Arc::new(input);
@@ -1612,6 +1779,10 @@ fn project_parallel(geometries:Vec<Arc<Geometry>>,view:&Value,camera:V,deep:bool
   for (i,worker) in pool.iter_mut().enumerate(){
    worker.input.as_ref().unwrap().send((input.clone(),cuts[i]..cuts[i+1],std::mem::take(&mut worker.recycle))).map_err(|_|"terrain projector terminated".to_owned())?;
   }
+  // The coordinator can prepare this view's vegetation while the spans run.
+  // It uses no projection workers, Host calls, or graphics API. Each span has
+  // a dedicated one-result channel, drained below in the original order.
+  alongside();
   let mut output=PROJECT_OUTPUT.with(|slot|std::mem::take(&mut *slot.borrow_mut()));output.clear();let mut failure=None;
   for worker in pool.iter_mut(){
    match worker.output.recv().map_err(|_|"terrain projector terminated".to_owned()).and_then(|r|r){
@@ -1835,6 +2006,7 @@ thread_local!{static GEOMETRY_WORKER:RefCell<Option<GeometryWorker>>=const{RefCe
 /// them. Windows process teardown terminates other threads before destroying
 /// main-thread TLS, so relying on the TLS destructors to join is too late.
 pub(super) fn close_workers(){
+ FIRST_VIEW.with(RefCell::take);
  let geometry=GEOMETRY_WORKER.with(|slot|slot.borrow_mut().take());
  drop(geometry);
  let projection=PROJECTION_POOL.with(|slot|std::mem::take(&mut *slot.borrow_mut()));

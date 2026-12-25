@@ -12,6 +12,19 @@ spec.loader.exec_module(module)
 
 
 class SourceRules(unittest.TestCase):
+    def test_public_policy_is_staged_and_in_both_downloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for directory in ("Wormwood", "Prismals", "tools/mirror-release"):
+                (root / directory).mkdir(parents=True)
+            (root / "Wormwood/SECURITY.md").write_text("Report privately")
+            module.stage(root, root / "public")
+            self.assertEqual((root / "public/SECURITY.md").read_text(), "Report privately")
+        for product, prefix in (("mirror", "Wormwood"), ("prismals", "Prismals")):
+            rows = {f"{prefix}/Cargo.standalone.toml": ("t",0),
+                    f"{prefix}/Cargo.standalone.lock": ("l",0), "SECURITY.md": ("p",0)}
+            self.assertEqual(module.archive_members(product, rows)[prefix + "/SECURITY.md"], ("p",0))
+
     def repository_fixture(self, root):
         files = {"Wormwood/main.rs": "mirror", "Wormwood/Cargo.standalone.toml": "mirror manifest",
                  "Wormwood/Cargo.standalone.lock": "mirror lock", "Prismals/src/lib.rs": "prismals",

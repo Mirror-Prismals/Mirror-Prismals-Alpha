@@ -1,5 +1,5 @@
 //! Saved appearance data, independent of audio/document state.
-//! July preserves the original red gem artwork with classic minimal handles.
+//! July preserves the original red gem artwork with lane-colored gem handles.
 //! Cardinal v1–5 presets remain 2D; v6 can mix 2D and baked 3D elements.
 //! All loading/editing runs on the control thread, never an audio callback.
 use serde_json::{json, Value};
@@ -405,7 +405,7 @@ impl Theme {
     }
     pub fn geometry_id(&self, kind:&str, id:&str)->Option<u8>{
         match self.target_value("element_geometry", &format!("{kind}:{id}")).as_str(){
-            Some("gem")=>Some(0),Some("classic-minimal")=>Some(1),Some("porcelain")=>Some(2),_=>None
+            Some("gem"|"modern"|"pill")=>Some(0),Some("classic-minimal")=>Some(1),Some("porcelain")=>Some(2),_=>None
         }
     }
     /// Surface selection is independent of the target's geometry and dimensions.
@@ -415,6 +415,7 @@ impl Theme {
             Some("original") => Some(0), Some("rainbow") => Some(1),
             Some("gem") => Some(2), Some("liquid-ink") => Some(3),
             Some("brushed-aluminum") => Some(4), Some("porcelain") => Some(5),
+            Some("black-brushed-aluminum") => Some(13),
             Some("amethyst-dye") => Some(6), Some("velvet-plum") => Some(7),
             Some("porcelain-colored") => Some(8), Some("liquid-ink-black") => Some(10), _ => None,
         }
@@ -552,7 +553,7 @@ impl Theme {
             if let Some(d)=doc.as_object_mut(){
                 for key in ["builtin","name","visual_layers","artwork_source","clip_finish",
                     "waveform_palette","workspace_background","background_parameters",
-                    "piano_appearance","font_percent","square_handles","edison_style"].into_iter().chain(INDICATOR_KEYS) {
+                    "piano_appearance","font_percent","square_handles","small_handles","edison_style"].into_iter().chain(INDICATOR_KEYS) {
                     d.remove(key);
                 }
             }
@@ -606,7 +607,10 @@ fn token() -> &'static Mutex<Option<String>> {
 static OVERRIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PREVIEW_ERROR:OnceLock<Mutex<Option<String>>>=OnceLock::new();
 pub(crate) fn reject_preview(previous:Option<Arc<Theme>>,previous_selection:String,error:String){
-    if let Ok(mut selected)=choice().lock(){*selected=Some(previous);}
+    if let Ok(mut selected)=choice().lock(){
+        super::track_handles::select_theme(previous.as_ref().map_or(&Value::Null, |theme| &theme.document));
+        *selected=Some(previous);
+    }
     if let Ok(mut selected)=token().lock(){*selected=Some(previous_selection);}
     if let Ok(mut notice)=PREVIEW_ERROR.get_or_init(||Mutex::new(None)).lock(){*notice=Some(format!("Theme preview could not be loaded: {error}"));}
     GENERATION.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
@@ -646,6 +650,7 @@ pub(crate) fn preview_document(document:Value)->Result<(),String>{
     if theme.needs_crystal_artwork(){return Err("This preview requires separately baked crystal artwork".into());}
     let mut current=choice().lock().map_err(|_|"theme selection lock poisoned")?;
     if current.as_ref().and_then(|v|v.as_ref()).is_some_and(|old|old.document==theme.document){return Ok(());}
+    super::track_handles::select_theme(&theme.document);
     *current=Some(Some(Arc::new(theme)));
     OVERRIDE.store(true,std::sync::atomic::Ordering::Relaxed);
     GENERATION.fetch_add(1,std::sync::atomic::Ordering::Relaxed);Ok(())
@@ -689,6 +694,7 @@ fn set_selection(root: &Path, name: &str) -> Result<(), String> {
         return Ok(());
     }
     *token().lock().map_err(|_| "theme token lock poisoned")? = Some(name.to_owned());
+    if let Some(selected)=&theme{super::track_handles::select_theme(&selected.document);}
     *current = Some(theme);
     GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(())
@@ -782,7 +788,7 @@ pub fn presets(root: &Path) -> Vec<String> {
         names.push(CLASSIC_MINIMAL.into());
     }
     // Completed onboarding themes live outside the immutable bundled presets.
-    if let Some(parent)=super::settings::preferences_path().and_then(|p|p.parent().map(Path::to_path_buf)) {
+    if let Some(parent)=super::settings::library_path().and_then(|p|p.parent().map(Path::to_path_buf)) {
         if let Ok(entries)=std::fs::read_dir(parent.join("Themes")) {
             let mut saved:Vec<String>=entries.flatten().filter_map(|entry|{
                 let path=entry.path();
@@ -806,7 +812,9 @@ pub fn selected(root: &Path) -> Result<Option<Arc<Theme>>, String> {
         let name = canonical_name(&name);
         validate_selection(root, name)?;
         *token().lock().map_err(|_| "theme token lock poisoned")? = Some(name.to_owned());
-        *c = Some(Some(Arc::new(load_choice(root, name)?)));
+        let theme=load_choice(root, name)?;
+        super::track_handles::select_theme(&theme.document);
+        *c = Some(Some(Arc::new(theme)));
     }
     Ok(c.as_ref().cloned().flatten())
 }
@@ -926,7 +934,7 @@ mod tests {
         assert_eq!(display_label(root, CLASSIC_MINIMAL), "Classic Minimal · 2D");
     }
     #[test]
-    fn monthly_gems_keep_july_as_the_default_with_classic_handles() {
+    fn monthly_gems_keep_july_as_the_default_with_gem_handles() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let names = presets(root);
         assert_eq!(names.first().map(String::as_str), Some(DEFAULT_THEME));
@@ -945,12 +953,12 @@ mod tests {
             let theme = load_choice(root, name).unwrap();
             assert_eq!(theme.document["month"], json!(index + 1));
             assert!(theme.needs_3d());
-            assert_eq!(theme.needs_2d(), *name == "July");
+            assert!(!theme.needs_2d());
             assert!(!theme.needs_crystal_artwork());
             assert_eq!(theme.dimension("panel", "panel_top"), Dimension::Three);
             if *name == "July" {
-                assert_eq!(theme.dimension("surface", "track:audio:1"), Dimension::Two);
-                assert_eq!(theme.shape("surface", "track:audio:1"), "classic");
+                assert_eq!(theme.dimension("surface", "track:audio:1"), Dimension::Three);
+                assert_ne!(theme.shape("surface", "track:audio:1"), "classic");
                 assert_eq!(theme.dimension("surface", "timeline_zoom"), Dimension::Three);
             }
             if *name != "July" {

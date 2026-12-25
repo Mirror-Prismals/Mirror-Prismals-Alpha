@@ -16,6 +16,7 @@ fn unused(s: &State) -> std::collections::BTreeSet<String> {
     for c in s.clips.values() {
         keep(c);
     }
+    for saved in &s.clip_board { keep(&saved.clip); }
     for c in s.audio_playlists.extra_clips() {
         keep(c);
     }
@@ -520,9 +521,52 @@ pub(super) fn selection_style(s: &mut State, v: &Value) -> Result<Value, String>
     }
     Ok(s.changed())
 }
+// Session-local snapshots survive cutting and subsequent edits. PCM stays
+// owned by the document, as it does for duplicated clips and playlists.
+pub(super) struct CopiedClip {
+    clip: Clip,
+    kind: String,
+    treatment: Option<super::clip_treatment::Treatment>,
+    warp: Option<super::warp_treatment::Entry>,
+    channel: Option<usize>,
+    page: Option<usize>,
+}
+impl State {
+    pub(crate) fn copy_timeline(&mut self, request: &Value) -> Result<(),String> {
+        let clips = selected(self, request)?;
+        self.clip_board = clips.into_iter().map(|c| CopiedClip {
+            clip:c.clone(), kind:self.tracks[&c.track].kind.clone(),
+            treatment:self.clip_treatments.get(&c.id).cloned(),
+            warp:self.warp.entries.get(&c.id).cloned(),
+            channel:self.drum_rack.instances.get(&c.id).copied(),
+            page:self.drum_rack.instance_pages.get(&c.id).copied(),
+        }).collect();
+        Ok(())
+    }
+    pub(crate) fn can_paste_timeline(&self, track: Option<&str>) -> bool {
+        let Some(first)=self.clip_board.first() else { return false; };
+        let single=self.clip_board.iter().all(|entry|entry.clip.track==first.clip.track);
+        self.clip_board.iter().all(|entry| {
+            let id=if single {track.unwrap_or(&entry.clip.track)} else {&entry.clip.track};
+            self.tracks.get(id).is_some_and(|t|t.kind==entry.kind)
+                && !self.freeze.frozen(id) && !self.recording.busy(id)
+                && (entry.clip.track==id || (matches!(entry.kind.as_str(),"audio"|"midi") && entry.channel.is_none()))
+                && match &entry.clip.content {
+                    Content::Audio{source,..}=>self.sources.contains_key(source),
+                    _=>true,
+                }
+        })
+    }
+}
 pub(super) fn duplicate(s: &mut State, v: &Value) -> Result<Value, String> {
     use super::limits::*;
-    let group = selected(s, v)?;
+    let paste=v["action"]=="paste";
+    let destination=v["track"].as_str();
+    let group = if paste {
+        if !s.can_paste_timeline(destination) {return Err("Choose a compatible idle lane for the copied clips".into());}
+        s.clip_board.iter().map(|entry| &entry.clip).collect()
+    } else {selected(s, v)?};
+    let single=group.iter().all(|c|c.track==group[0].track);
     if s.clips.len() + s.audio_playlists.extra_count() + group.len() > CLIPS
         || s.clips
             .values()
@@ -578,23 +622,27 @@ pub(super) fn duplicate(s: &mut State, v: &Value) -> Result<Value, String> {
                 break key;
             }
         };
+        if paste && single {
+            if let Some(track)=destination { copy.track=track.to_owned(); }
+        }
         copy.start = at + (c.start - from);
         copy.style.cross_in = c.style.cross_in.and_then(|old| pairs.get(&old).copied());
         copy.style.cross_out = c.style.cross_out.and_then(|old| pairs.get(&old).copied());
         pending.push((c.id.clone(), copy));
     }
     let mut added = Vec::with_capacity(pending.len());
-    for (old, copy) in pending {
+    for (index,(old, copy)) in pending.into_iter().enumerate() {
+        let saved=paste.then(|| &s.clip_board[index]);
         let key = copy.id.clone();
-        if let Some(t) = s.clip_treatments.get(&old).cloned() {
+        if let Some(t) = saved.map_or_else(|| s.clip_treatments.get(&old).cloned(), |entry|entry.treatment.clone()) {
             s.clip_treatments.insert(key.clone(), t);
         }
-        if let Some(w) = s.warp.entries.get(&old).cloned() {
+        if let Some(w) = saved.map_or_else(|| s.warp.entries.get(&old).cloned(), |entry|entry.warp.clone()) {
             s.warp.entries.insert(key.clone(), w);
         }
-        if let Some(channel) = s.drum_rack.instances.get(&old).copied() {
+        if let Some(channel) = saved.map_or_else(|| s.drum_rack.instances.get(&old).copied(), |entry|entry.channel.clone()) {
             s.drum_rack.instances.insert(key.clone(), channel);
-            if let Some(page) = s.drum_rack.instance_pages.get(&old).copied() {
+            if let Some(page) = saved.map_or_else(|| s.drum_rack.instance_pages.get(&old).copied(), |entry|entry.page.clone()) {
                 s.drum_rack.instance_pages.insert(key.clone(), page);
             }
         }

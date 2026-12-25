@@ -18,6 +18,9 @@ pub(super) fn run(root: &Path, output: &Path, backend: &str) -> Result<(), Strin
         ("midnight-clouds-hidden", 0., 0., 0.65, true),
         ("midnight-clouds-restored", 0., 0., 0.65, true),
         ("dawn", 5.5, 0., 0.65, false),
+        ("dawn-clouds", 5.5, 0., 0.18, true),
+        ("noon-clouds", 12., 0., 0.65, true),
+        ("noon-clouds-zenith", 12., 1.57, 1.50, true),
         ("noon", 12., 0., 0.65, false),
         ("before-midnight", 23.9999, 0., 0.65, false),
     ].into_iter().map(|(n,h,y,p,c)|(n.to_owned(),h,y,p,c,0.)).collect();

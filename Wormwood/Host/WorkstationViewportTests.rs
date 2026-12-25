@@ -119,3 +119,34 @@ fn workstation_mix_preview_registered_step_preserves_document_and_stays_hidden()
     assert_eq!(result["phase"],"empty");
     h.invoke("AudioWorkstationSystem.Close",Value::Null).unwrap();
 }
+
+#[test]
+fn edge_hover_layers_over_manual_arrow_toggles() {
+    let mut h = traced_host();
+    workstation_bubble_begin(&mut h);
+    h.audio_workstation.enable_edge_hover_fixture();
+    let mut step = |point: [f64;2], arrow: bool| {
+        let status = h.invoke("AudioWorkstationSystem.Step",json!({
+            "dt":0.05,"aspect":1280./720.,"viewport":[1280.,720.],
+            "framebuffer":[2560.,1440.],"canvas_scale":1.,
+            "keys":[false,false,arrow,false,false],
+            "editor":{"focused":true,"left":false,"right":false,"pointer":point}
+        })).unwrap();
+        status["panels"][2]["open"].as_bool().unwrap()
+    };
+    let center = [640.,360.];
+    let outside = [-43.,360.];
+    assert!(!step(center,true));
+    for _ in 0..12 { assert!(!step(center,false)); }
+    for _ in 0..6 { step(outside,false); }
+    assert!(step(outside,false));
+    for _ in 0..6 { step(center,false); }
+    assert!(!step(center,false));
+    for _ in 0..6 { step([2.,360.],false); }
+    assert!(step(outside,true));
+    for _ in 0..12 { assert!(step(center,false)); }
+    assert!(!step(outside,true));
+    for _ in 0..8 { assert!(!step(outside,false)); }
+    workstation_bubble_close(&mut h);
+    workstation_bubble_remove_trace(h);
+}

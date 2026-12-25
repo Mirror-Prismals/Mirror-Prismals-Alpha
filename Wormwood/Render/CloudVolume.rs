@@ -25,8 +25,8 @@ fn level_pixels(level: usize) -> Vec<u8> {
 }
 
 pub(super) fn specialize(source: &mut String) -> Result<(), String> {
-    // Only the separated transport pipeline binds this volume. The scene
-    // shader's full-resolution path and other backends retain their atlas.
+    // Used by the full-size depth-tested sky and the separate transport pass.
+    // Leave the atlas in the base scene shader and on other backends.
     let start = source
         .find("fn cloudVolumeLevel(")
         .ok_or("missing cloud level sampler")?;
@@ -50,11 +50,16 @@ fn cloudVolumeLevel(p:vec3<f32>,level:i32)->vec4<f32> {
 pub(super) struct Volume {
     api: &'static Api,
     texture: WGPUTexture,
-    pub view: WGPUTextureView,
-    pub sampler: WGPUSampler,
+    view: WGPUTextureView,
+    sampler: WGPUSampler,
 }
 
 impl Volume {
+    pub fn bind(&self, entries: &mut Vec<WGPUBindGroupEntry>) {
+        entries.push(WGPUBindGroupEntry { binding: 2, textureView: self.view, ..Default::default() });
+        entries.push(WGPUBindGroupEntry { binding: 3, sampler: self.sampler, ..Default::default() });
+    }
+
     pub unsafe fn new(c: &Client) -> Result<Self, String> {
         let api = c.api;
         let mut volume = Self {
@@ -152,6 +157,27 @@ impl Drop for Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_resolution_clouds_only_replace_the_level_fetch() {
+        let original = include_str!("../Procedures/Shaders/triangle.wgsl");
+        for layout in [SceneVertexLayout::TriangleRows, SceneVertexLayout::Interleaved] {
+            let scene = layout.source(original).unwrap();
+            let mut shader = format!("{scene}\n{}\n{}",world_backdrop::SKY_FRAGMENT,
+                world_backdrop::opaque_entry(&scene).unwrap());
+            let equations = shader[shader.find("fn cloudVolume(").unwrap()..].to_owned();
+            specialize(&mut shader).unwrap();
+            assert!(shader.ends_with(&equations));
+            let module = naga::front::wgsl::parse_str(&shader).unwrap();
+            let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all()).validate(&module).unwrap();
+            let sky = module.entry_points.iter().position(|e| e.name=="fs_deferred_sky").unwrap();
+            let used:Vec<_> = module.global_variables.iter()
+                .filter(|(h,_)| !info.get_entry_point(sky)[*h].is_empty())
+                .filter_map(|(_,v)| v.binding.as_ref().map(|b| (b.group,b.binding))).collect();
+            assert_eq!(used, [(0,1), (0,2), (0,3)]);
+        }
+    }
 
     #[test]
     fn volume_matches_every_atlas_texel_including_wrap_borders() {

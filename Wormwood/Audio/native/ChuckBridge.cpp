@@ -6,13 +6,21 @@
 #include <string>
 #include <cstring>
 #include <memory>
+#include <mutex>
+
+// ChucK instances share the lexer input (yyin), parser and compiler globals.
+// Serialize lifecycle and compilation across the onboarding and live workers.
+// VM rendering and the device callback do not acquire this lock.
+static std::mutex compilerMutex;
 #include <vector>
 #include <exception>
 struct MirrorChuck {ChucK vm;};
 static void error(char* p,size_t n,const char* s) {if(p&&n){std::strncpy(p,s,n-1);p[n-1]=0;}}
 extern "C" {
 void* mirror_chuck_open(uint32_t rate,char* e,size_t n) noexcept {
-    try {auto c=std::make_unique<MirrorChuck>();
+    try {
+        std::lock_guard<std::mutex> lock(compilerMutex);
+        auto c=std::make_unique<MirrorChuck>();
         c->vm.setParam(CHUCK_PARAM_SAMPLE_RATE,static_cast<t_CKINT>(rate));
         c->vm.setParam(CHUCK_PARAM_INPUT_CHANNELS,static_cast<t_CKINT>(0));
         c->vm.setParam(CHUCK_PARAM_OUTPUT_CHANNELS,static_cast<t_CKINT>(18));
@@ -37,6 +45,7 @@ uint64_t mirror_chuck_compile(void* p,const char* path,const char* args,char* e,
         }
         std::replace(script.begin(), script.end(), '\\', '/');
 #endif
+        std::lock_guard<std::mutex> lock(compilerMutex);
         if(!static_cast<MirrorChuck*>(p)->vm.compileFile(script,args,1,FALSE,&ids)||ids.empty()){error(e,n,"ChucK script compilation failed");return 0;}return uint64_t(ids.front());
     }catch(const std::exception& x){error(e,n,x.what());}catch(...){error(e,n,"ChucK compilation exception");}return 0;
 }
@@ -60,5 +69,10 @@ int mirror_chuck_remove(void* p,uint64_t id) noexcept {
 int mirror_chuck_active(void* p,uint64_t id) noexcept {
     try {return p && static_cast<MirrorChuck*>(p)->vm.vm()->shreduler()->lookup(static_cast<t_CKUINT>(id)) ? 1 : 0;}catch(...){return -1;}
 }
-void mirror_chuck_close(void* p) noexcept {try {delete static_cast<MirrorChuck*>(p);}catch(...) {}}
+void mirror_chuck_close(void* p) noexcept {
+    try {
+        std::lock_guard<std::mutex> lock(compilerMutex);
+        delete static_cast<MirrorChuck*>(p);
+    } catch(...) {}
+}
 }

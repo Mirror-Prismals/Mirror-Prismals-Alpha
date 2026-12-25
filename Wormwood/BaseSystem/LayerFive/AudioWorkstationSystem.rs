@@ -8,6 +8,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+#[path="../../Workstation/EdgeHover.rs"]
+mod edge_hover;
 
 // Application world entry owns this reset; DAW/session and theatre re-entry do not.
 pub(super) fn begin_world_onboarding(host:&mut Host){
@@ -15,6 +17,9 @@ pub(super) fn begin_world_onboarding(host:&mut Host){
  let stop_music=state.onboarding.open;
  state.settings.set_onboarding_sounds(false);
  state.onboarding.sounds_cancel_for_world(&mut state.settings);
+ if state.onboarding.started(){
+    if let Err(e)=crate::workstation::settings::session::next_world(&mut state.settings){state.settings.notice=Some(e);}
+ }
  state.onboarding=Default::default();
  state.tutorial.open=false;
  if stop_music{state.onboarding.music_request=Some(false);}
@@ -151,6 +156,7 @@ pub(crate) struct State {
     keyboard_popout:crate::workstation::keyboard_popout::Popout,
     event: Option<Value>,
     motion: Motion,
+    hover: edge_hover::Hover,
     previous: [bool; 5],
     sfx_pointer_down: bool,
     sfx_button_down:bool,
@@ -194,6 +200,7 @@ pub(crate) struct State {
     audio_import: crate::workstation::audio_import::Importer,
     rate_import: crate::workstation::rate_import::Dialog,
     plugin_surface: Value,
+    insert_holograms: Vec<Value>,
     browser_ghost: Value,
     localization_revision:u64,
     range_overlay:Value,
@@ -233,7 +240,7 @@ impl State {
     }
     fn showing_piano(&self)->bool{self.onboarding_stage.piano.is_some()||self.piano_workspace.active}
     fn passthrough(&self)->bool{
-        if self.showing_piano(){crate::workstation::piano_appearance::passthrough()}else{self.settings.passthrough()}
+        if self.showing_piano(){crate::workstation::piano_appearance::editor_passthrough(self.piano_workspace.active && self.editor.is_cc())}else{self.settings.passthrough()}
     }
 
     pub(crate) fn saved_session_path(&self)->Option<std::path::PathBuf>{self.project.selected_path().map(std::path::Path::to_owned)}
@@ -245,6 +252,10 @@ impl State {
         let mut catalog=self.plugins.catalog();catalog.extend(self.plugin_browser.library.entries.iter().cloned());catalog.extend(self.arrangement.browser_midi_clips());
         let groups=crate::workstation::plugin_browser::layout_sections(view,motion,options,&catalog,self.plugin_browser.category,self.plugin_browser.scroll,&self.plugin_browser.query,self.plugin_browser.error.as_deref().or(self.audio_import.notice.as_deref()),&self.plugin_browser.collapsed)?.search_focus(self.plugin_browser.search_active).presentation(self.plugin_browser.category,self.plugin_browser.selected());
         self.arrangement.viewports.presentation(view,motion,options,if self.browser_enabled(){groups}else{json!([])})
+    }
+    #[cfg(test)]
+    pub(crate) fn enable_edge_hover_fixture(&mut self) {
+        self.settings.enable_edge_hover_fixture();
     }
     #[cfg(test)] pub(crate) fn frozen_observer(&self)->&Value { &self.frozen_view }
     #[cfg(test)] pub(crate) fn mobile_test_layout(&mut self){self.motion.set_mobile_page(Some(MobilePage::Timeline));self.viewport=None;}
@@ -369,6 +380,9 @@ impl State {
                 } else { Value::Null },
                 "timeline":timeline
             });
+        if !self.insert_holograms.is_empty() && !self.galaxy.active() && !piano_active {
+            request["track_io"]["insert_holograms"]=json!(self.insert_holograms);
+        }
         request["mixer_panel"]=self.side_mixer.packet.clone();
         self.galaxy.section_layout(viewport);
         let galaxy=self.galaxy.frame(viewport[0],viewport[1]);
@@ -419,7 +433,9 @@ impl State {
         Ok(())
     }
     fn close(&mut self, host: &mut Host, retain: bool) -> Result<(), String> {
-        crate::workstation::background::set_vr_available(false);
+        for event in self.settings.midi.close(){
+            let _=host.invoke("EnvironmentAudioSystem.MidiInput",event);
+        }
         self.rhythm.close();
         crate::workstation::sample_galaxy::publish(Default::default());
         crate::workstation::localization::clear_input();
@@ -453,6 +469,7 @@ impl State {
         self.loop_control.cancel();
         self.origami_control.cancel();
         self.settings.cancel();
+        crate::workstation::background::set_vr_available(false);
         self.tutorial.cancel_pointer();
         self.camera_view=Value::Null;
         self.keyboard_controls.cancel();
@@ -512,7 +529,7 @@ impl State {
         self.plugin_browser.cancel();
         self.plugin_browser.close_quick();
         self.plugin_browser.quick=Default::default();
-        self.plugin_surface=Value::Null;
+        self.plugin_surface=Value::Null;self.insert_holograms.clear();
         self.browser_ghost=Value::Null;
         self.range_overlay=Value::Null;
         self.caption.clear();
@@ -584,6 +601,77 @@ impl State {
         } else {None};
         host.workstation.with(|s|if toggle{s.toggle_audio_punch(range)}else{s.set_audio_punch(range)})
     }
+    fn timeline_choice(&mut self,host:&mut Host,item:&Value)->Result<(),String>{
+        let doc=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+        if item["revision"]!=doc["revision"] {return Err("Timeline changed. Reopen the menu.".into());}
+        let track=item["track"].as_str().unwrap_or("");
+        let action=item["timeline"].as_str().ok_or("Missing timeline action")?;
+        let mut request=json!({"document_revision":doc["revision"],"ids":item["ids"]});
+        let hook=match action {
+            "copy"|"cut"|"delete"=>{
+                if action!="delete" {
+                    host.workstation.with(|s|s.copy_timeline(&request))?;
+                    if action=="copy" {return Ok(());}
+                }
+                request["undo_label"]=json!(if action=="cut"{"Cut clips"}else{"Delete clips"});
+                "WorkstationDataSystem.RemoveClip"
+            }
+            "paste"=>{
+                request=json!({"action":"paste","document_revision":doc["revision"],"start_seconds":item["seconds"],"track":track,"undo_label":"Paste clips"});
+                "WorkstationDataSystem.EditClip"
+            }
+            "create"=>return self.arrangement_action(host,arrangement::create_clip(&doc,track,item["seconds"].as_f64().ok_or("Missing time")?)?),
+            "freeze"=>{
+                if !doc["tracks"].as_array().is_some_and(|rows|rows.iter().any(|t|t["id"]==track&&t["frozen"]!=true)){return Err("Choose an unfrozen track".into());}
+                return self.track_freeze.start(host,track)
+            }
+            "remove_track"=>{
+                request=json!({"id":track,"document_revision":doc["revision"],"undo_label":"Delete track"});
+                "WorkstationDataSystem.RemoveTrack"
+            }
+            "track_option"=>{
+                if let Some(children)=item["children"].as_array(){
+                    let mut rows=children.clone();
+                    for row in &mut rows {
+                        row["timeline"]=json!("track_option");row["track"]=json!(track);row["revision"]=doc["revision"].clone();
+                    }
+                    self.choice.context("TRACK COLOR",rows,self.choice_origin);
+                }else{
+                    crate::workstation::track_color::apply(host,track,item["value"].as_i64().ok_or("Missing track option")?)?;
+                    self.arrangement.sync(&host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?)?;
+                }
+                return Ok(())
+            }
+            "rename_bus" => {
+                let bus = doc["buses"].as_array().into_iter().flatten()
+                    .find(|b| b["id"] == track).ok_or("Bus no longer exists")?;
+                let reply = host.invoke("PluginConnectionSystem.Menu",
+                    json!({"text_entry":{"title":"RENAME BUS","value":bus["name"]}}))?;
+                if reply["cancelled"] == true { return Ok(()); }
+                let name = reply["name"].as_str().unwrap_or("").trim();
+                if name.is_empty() { return Err("Enter a bus name".into()); }
+                if bus["name"] == name { return Ok(()); }
+                self.begin_event(host)?;
+                host.invoke("WorkstationDataSystem.SetBus",json!({
+                    "document_revision":doc["revision"],"id":track,"name":name,"undo_label":"Rename bus"
+                }))?;
+                self.viewport=None;
+                return Ok(());
+            }
+            _=>return Err("Unknown timeline action".into())
+        };
+        self.begin_event(host)?;
+        let result=host.invoke(hook,request)?;
+        self.arrangement.sync(&host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?)?;
+        if let Some(ids)=result["selected_clips"].as_array(){self.arrangement.select_copies(ids);}
+        else if let Some(id)=result["selected_clip"].as_str(){self.arrangement.select_clip(id);}
+        else {self.arrangement.deselect();}
+        Ok(())
+    }
+    fn paste_row(&self,host:&Host,track:&str,seconds:f64,revision:&Value)->Result<Value,String>{
+        let enabled=seconds>=0. && host.workstation.with(|s|Ok(s.can_paste_timeline(Some(track))))?;
+        Ok(json!({"timeline":"paste","label":"Paste here","track":track,"seconds":seconds,"enabled":enabled,"revision":revision}))
+    }
     fn arrangement_action(&mut self, host:&mut Host, action:Action)->Result<(),String> {
         self.begin_event(host)?;
         match action {
@@ -610,20 +698,32 @@ impl State {
                 crate::workstation::meter_track::open_menu(host,&id)?;
                 let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;self.arrangement.sync(&snapshot)?;
             }
-            Action::TimeMenu(t)=>{
+            Action::TimeMenu(t,target)=>{
                 let ((count,bytes,revision),punch)=host.workstation.with(|s|Ok((s.unused_audio_summary(),s.audio_punch())))?;
                 let mut rows=self.arrangement.time_choices(t,punch);
                 if count>0 {
                     rows.push(json!({"label":format!("Remove {count} unused sources from project ({:.1} MiB) · Keep files",bytes as f64/1048576.),
                         "edit":{"action":"clear_unused","reviewed_revision":revision,"undo_label":"Remove unused sources"}}));
                 }
-                self.choice.open(rows,self.choice_origin)
+                if let Some(track)=target {
+                    let doc=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+                    if doc["tracks"].as_array().is_some_and(|ts|ts.iter().any(|tr|tr["id"]==track&&tr["kind"]=="midi"&&tr["frozen"]!=true)) {
+                        rows.insert(0,json!({"label":"Create MIDI clip","timeline":"create","track":track,"seconds":t,"revision":doc["revision"],"enabled":t>=0.}));
+                    }
+                    rows.insert(0,self.paste_row(host,&track,t,&doc["revision"])?);
+                }
+                self.choice.context("TIMELINE",rows,self.choice_origin)
             },
             Action::ClipMenu(id)=>{
                 let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;let clip=snapshot["clips"].as_array().and_then(|a|a.iter().find(|c|c["id"]==id)).cloned().ok_or("clip disappeared")?;
                 let group=self.arrangement.selection_ids().len()>1;
                 let audio=clip["kind"]=="audio";let musical=clip["kind"]=="midi";let mut items=vec![json!({"label":if group{"Duplicate selection"}else{"DUPLICATE CLIP"},"value":2})];
-                if audio||musical{items.insert(0,json!({"label":if audio{"OPEN AUDIO EDITOR..."}else{"OPEN PIANO ROLL..."},"value":0}));items.push(json!({"label":if clip["loop_range"].is_array(){"DISABLE CLIP LOOP"}else{"ENABLE CLIP LOOP"},"value":1}));items.push(json!({"label":"SOURCE START... (CMD/CTRL+OPTION-DRAG)","value":3}));items.push(json!({"label":"STRETCH TO HALF LENGTH (OPTION+RIGHT EDGE)","value":4}));items.push(json!({"label":"STRETCH TO DOUBLE LENGTH","value":5}));}
+                if audio||musical{items.insert(0,json!({"label":if audio{"OPEN AUDIO EDITOR..."}else{"OPEN PIANO ROLL..."},"value":0}));items.push(json!({"label":if clip["loop_range"].is_array(){"DISABLE CLIP LOOP"}else{"ENABLE CLIP LOOP"},"value":1}));items.push(json!({"label":"SOURCE START...","value":3}));
+                    if musical || crate::workstation::WARP_EDITOR_ENABLED {
+                        items.push(json!({"label":"STRETCH TO HALF LENGTH","value":4}));
+                        items.push(json!({"label":"STRETCH TO DOUBLE LENGTH","value":5}));
+                    }
+                }
                 if audio||musical {
                     items.push(json!({"label":match (group,clip["clip_style"]["muted"]==true){(true,true)=>"Unmute selection",(true,false)=>"Mute selection",(false,true)=>"Unmute clip",_=>"Mute clip"},"value":6}));
                 }
@@ -636,11 +736,19 @@ impl State {
                     }
                 }
                 if self.arrangement.selection_ids().len()>1{
-                    items.insert(0,json!({"label":"Consolidate selected clips","value":9}));
+                    let same_lane=snapshot["clips"].as_array().into_iter().flatten()
+                        .filter(|c|c["id"].as_str().is_some_and(|key|self.arrangement.selection_ids().contains(key)))
+                        .all(|c|c["track"]==clip["track"] && c["lane"]==clip["lane"] && c["output"]==clip["output"]);
+                    items.insert(0,json!({"label":"Consolidate selected clips","value":9,"enabled":same_lane}));
                 }
                 let Some(choice)=self.choice_reply.take() else {
                     for item in &mut items {item["clip"]=json!(id);}
-                    self.choice.open(items,self.choice_origin);return Ok(())
+                    let ids=if group {json!(self.arrangement.selection_ids())}else{json!([id])};
+                    let command=|label:&str,op:&str|json!({"label":label,"timeline":op,"ids":ids,"revision":snapshot["revision"]});
+                    let mut rows=vec![command("Cut","cut"),command("Copy","copy"),self.paste_row(host,clip["track"].as_str().unwrap_or(""),self.arrangement.menu_time,&snapshot["revision"])?];
+                    rows.extend(items);
+                    rows.push(command(if group{"Delete selection"}else{"Delete clip"},"delete"));
+                    self.choice.context(if group{"SELECTED CLIPS"}else{"CLIP"},rows,self.choice_origin);return Ok(())
                 };
                 let choice=json!({"selection":choice["value"]});
                 let mut edit=None;match choice["selection"].as_u64(){
@@ -649,7 +757,7 @@ impl State {
                     Some(2)=>{edit=Some(("WorkstationDataSystem.EditClip",json!({"id":id,"action":"duplicate"})));},
                     Some(3)=>{
                         let source=if audio{clip["source_offset_seconds"].as_f64().unwrap_or(0.)}else{clip["clip_window"]["offset"].as_f64().unwrap_or(0.)};
-                        self.choice.open([-1.,-0.1,-0.01,-0.001,0.001,0.01,0.1,1.,-source].iter().enumerate().map(|(i,d)|json!({"label":format!("Source start  {:.6} s",(source+d).max(0.)),"clip":id,"value":300+i})).collect(),self.choice_origin);
+                        self.choice.context("SOURCE START",[-1.,-0.1,-0.01,-0.001,0.001,0.01,0.1,1.,-source].iter().enumerate().map(|(i,d)|json!({"label":format!("Source start  {:.6} s",(source+d).max(0.)),"clip":id,"value":300+i})).collect(),self.choice_origin);
                     },
                     Some(i @ 300..=308)=>{
                         let source=if audio{clip["source_offset_seconds"].as_f64().unwrap_or(0.)}else{clip["clip_window"]["offset"].as_f64().unwrap_or(0.)};
@@ -661,17 +769,17 @@ impl State {
                     Some(7)=>{
                         let mut colors=vec![json!({"label":"Follow lane color","clip":id,"value":99})];
                         for (i,(label,color)) in crate::workstation::track_color::PRESETS.iter().enumerate(){colors.push(json!({"label":label,"clip":id,"value":100+i,"color":color}));}
-                        self.choice.open(colors,self.choice_origin);
+                        self.choice.context("CLIP COLOR",colors,self.choice_origin);
                     },
                     Some(11)=>edit=Some(("WorkstationDataSystem.EditClip",json!({"action":"crossfade","ids":self.arrangement.selection_ids(),"undo_label":"Crossfade clips"}))),
                     Some(which @ (8|10))=>{
                         let offset=if which==8 {200}else{210};
                         let selected=if which==10{clip["clip_style"]["out_curve"].as_u64()}else{None}.or_else(||clip["clip_style"]["curve"].as_u64()).unwrap_or(0);
-                        self.choice.open(["Linear","Quadratic","Square root","Smooth S","Equal power"].iter().enumerate().map(|(i,label)|json!({"label":if selected==i as u64{format!("✓ {label}")}else{label.to_string()},"clip":id,"value":offset+i})).collect(),self.choice_origin)
+                        self.choice.context("FADE CURVE",["Linear","Quadratic","Square root","Smooth S","Equal power"].iter().enumerate().map(|(i,label)|json!({"label":if selected==i as u64{format!("✓ {label}")}else{label.to_string()},"clip":id,"value":offset+i})).collect(),self.choice_origin)
                     },
                     Some(i @ 99..=109)=>edit=Some(("WorkstationDataSystem.EditClip",json!({"id":id,"action":"style","color":if i==99{None}else{Some(crate::workstation::track_color::PRESETS[i as usize-100].1)}}))),
                     Some(i @ (200..=204|210..=214))=>edit=Some(("WorkstationDataSystem.EditClip",json!({"id":id,"action":"style","edge":if i>=210{"out"}else{"in"},"curve":i%10}))),
-                    Some(i @ 4..=5)=>{edit=Some(("WorkstationDataSystem.EditClip",json!({"id":id,"action":"stretch","duration_seconds":clip["duration_seconds"].as_f64().unwrap()*if i==4{0.5}else{2.}})));},_=>{}
+                    Some(i @ 4..=5) if musical || crate::workstation::WARP_EDITOR_ENABLED =>{edit=Some(("WorkstationDataSystem.EditClip",json!({"id":id,"action":"stretch","duration_seconds":clip["duration_seconds"].as_f64().unwrap()*if i==4{0.5}else{2.}})));},_=>{}
                 }
                 if let Some((hook,mut request))=edit{
                     if group && (request["action"]=="duplicate" || (request["action"]=="style" && request.get("curve").is_none())) {
@@ -689,10 +797,16 @@ impl State {
             }
             Action::TrackMenu(id)=>{
                 self.arrangement.cancel_interaction();
-                let result=crate::workstation::track_color::open(host,&id);
-                let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
-                self.arrangement.sync(&snapshot)?;
-                result?;
+                let doc=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+                let track=doc["tracks"].as_array().and_then(|ts|ts.iter().find(|t|t["id"]==id)).ok_or("Track disappeared")?;
+                let mut rows=crate::workstation::track_color::menu(track);
+                for row in &mut rows {row["timeline"]=json!("track_option");}
+                if matches!(track["kind"].as_str(),Some("audio"|"midi")) {
+                    rows.push(json!({"label":if track["frozen"]==true{"Track frozen"}else{"Freeze track"},"timeline":"freeze","enabled":track["frozen"]!=true}));
+                }
+                rows.push(json!({"label":"Delete track","timeline":"remove_track"}));
+                for row in &mut rows {row["track"]=json!(id);row["revision"]=doc["revision"].clone();}
+                self.choice.context("TRACK",rows,self.choice_origin);
             }
             Action::OpenWaveform(id)=>{self.arrangement.select_clip(&id);self.bottom.follow_pad(None,None);self.bottom.controls.open_clip_editor(false);self.bottom_open_requested=true;}
             Action::OpenTrackPlugins(id)=>{
@@ -766,7 +880,7 @@ impl State {
             browser::Action::InsertTrack(kind,_) if matches!(kind,"matrix"|"mix"|"channel")=>{
                 let occupied:Vec<Value>=snapshot["buses"].as_array().into_iter().flatten().chain(snapshot["tracks"].as_array().into_iter().flatten()).cloned().chain(snapshot["plugins"]["inserts"].as_array().into_iter().flatten().map(|p|json!({"id":p["track"]}))).collect();
                 let id=unused_id(&json!(occupied),kind);
-                host.invoke("WorkstationDataSystem.PutBus",json!({"document_revision":snapshot["revision"],"id":id,"kind":kind,"name":format!("{} Bus {}",if kind=="matrix"{"Matrix"}else if kind=="channel"{"Channel"}else{"Mix"},snapshot["buses"].as_array().into_iter().flatten().filter(|b|b["kind"]==kind).count()+1)}))?;
+                host.invoke("WorkstationDataSystem.PutBus",json!({"document_revision":snapshot["revision"],"id":id,"kind":kind,"name":crate::workstation::buses::next_name(&snapshot["buses"],kind)}))?;
                 self.bottom.selected_bus=Some(id.clone());self.side_mixer.selected_bus=Some(id.clone());if kind!="matrix"{self.plugins.selected=Some(id);}self.bottom.controls.page=crate::workstation::bottom_panel::Page::Mixer;self.bottom_open_requested=true;
                 return Ok(());
             }
@@ -896,7 +1010,20 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     if let Some(p)=choice_input.pointer{state.choice_origin=p;}
     let choice_guard=if state.choice.captures_input() {
         if let Some(item)=state.choice.update(&choice_input,viewport){
-            if item["stock_change"].is_object(){
+            if item["timeline"].is_string(){
+                if let Err(error)=state.timeline_choice(host,&item){state.arrangement.set_notice(Some(error));}
+            }else if item["automation"].is_object(){
+                let doc=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+                let id=unused_id(&doc["tracks"],"automation");
+                let mut spec=item["automation"].clone();
+                spec["clip"]=json!(unused_id(&doc["clips"],"curve"));
+                spec["span"]=json!(state.arrangement.automation_span());
+                let label=spec["name"].as_str().unwrap_or("Automation").chars().filter(|c|!c.is_control()).take(30).collect::<String>();
+                let at=doc["tracks"].as_array().and_then(|rows|rows.iter().position(|t|t["id"]==spec["track"])).map(|i|i+1);
+                let result=host.invoke("WorkstationDataSystem.PutTrack",json!({"document_revision":doc["revision"],"id":id,
+                    "kind":"cc","name":if label.is_empty(){"Automation"}else{&label},"insert_index":at,"automation":spec}));
+                if let Err(error)=result{state.arrangement.set_notice(Some(error));}
+            }else if item["stock_change"].is_object(){
                 match host.invoke("PluginConnectionSystem.Command",item["stock_change"].clone()){
                     Ok(status)=>state.plugins.refresh(status),
                     Err(error)=>state.arrangement.set_notice(Some(error))
@@ -993,16 +1120,19 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     let input=&guarded;
     state.settings.load();
     state.onboarding.start_if_needed(&mut state.settings);
-    if std::mem::take(&mut state.onboarding.reset_workspace) {
+    let fresh_guide=std::mem::take(&mut state.onboarding.reset_workspace);
+    if fresh_guide {
         // Restore UI state only. Leave the session, hardware, transport,
         // routing data and any running library operations alone.
         state.settings.onboarding_panel_defaults();
+        state.arrangement.lane_layout=0;
         crate::workstation::panel_pages::onboarding_defaults();
         state.plugin_browser.onboarding_home();
         state.track_io=Default::default();
         state.keyboard_controls=Default::default();
         state.audio_rays=false;
         state.bottom.controls.set_page(crate::workstation::bottom_panel::Page::Mixer,false);
+        state.hover=Default::default();
         state.motion.onboarding_defaults();
         state.viewport=None;
     }
@@ -1195,21 +1325,39 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     }else{None};
     let input=guarded_input.as_ref().unwrap_or(input);
     let mut motion = state.motion.clone();
+    state.hover.set_mode(&mut motion, overview_requested);
     if !overview_requested {
         for edge in Edge::ALL { motion.set_overview_hidden(edge,false); }
+    }
+    let edge_options=state.origami_control.mode.options(swap_sides,swap_horizontal);
+    let editor=&input["editor"];
+    let manual=std::array::from_fn(|i|pressed[i] && !state.previous[i]);
+    // Arrow toggles operate on the manual layout. A temporary reveal
+    // counts as retracted, so its first arrow press pins it without moving.
+    let preview = state.hover.preview();
+    if state.settings.edge_hover() && desktop_presentation && motion.mobile_page().is_none()
+        && (overview_requested || canvas_scale>=0.999) && motion.fullscreen_target().is_none()
+        && !motion.fullscreen_animating() && !state.galaxy.active() && !state.summer_visible
+        && !state.piano_workspace.active && !state.rhythm.active() && !state.onboarding.open
+        && !state.spatial_view && editor["focused"]!=false {
+        let busy=editor["left"]==true || editor["right"]==true || editor["middle"]==true
+            || input["modal_open"]==true || input["text_input_active"]==true || state.settings.open
+            || state.choice.active() || state.tutorial.open || state.arrangement.is_interacting()
+            || state.browser_capture || state.plugin_browser.owns_pointer() || state.plugins.owns_pointer()
+            || state.track_io.owns_pointer() || state.bottom.controls.consumes_pointer()
+            || state.transport_controls.owns_pointer() || host.workstation_export.blocks_timeline_commands();
+        let pointer=editor["pointer"].as_array().and_then(|p|Some([p.first()?.as_f64()?,p.get(1)?.as_f64()?]));
+        state.hover.update(&mut motion,Viewport{width:viewport[0],height:viewport[1],canvas_scale},
+            edge_options,pointer,dt,manual,busy)?;
+    } else {
+        state.hover.cancel(&mut motion);
     }
     let fullscreen_escape=!state.piano_workspace.active && input["editor"]["escape"]==true && !state.settings.open && motion.fullscreen_target().is_some();
     if fullscreen_escape {motion.set_fullscreen(motion.fullscreen_target().unwrap(),false);}
     for edge in Edge::ALL {
         let index = edge as usize;
         if pressed[index] && !state.previous[index] {
-            let logical = match edge {
-                Edge::Left if swap_sides => Edge::Right,
-                Edge::Right if swap_sides => Edge::Left,
-                Edge::Top if swap_horizontal => Edge::Bottom,
-                Edge::Bottom if swap_horizontal => Edge::Top,
-                _ => edge,
-            };
+            let logical = edge_hover::logical(edge,edge_options);
             if input["expand"] == true {
                 // The Shift overview changes the camera, not the panel size cycle.
                 motion.set_overview_hidden(logical,false);
@@ -1220,9 +1368,11 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
                 // Overview presents every panel at its outer edge, independently
                 // of the remembered native slide/size. One arrow hides that
                 // visible panel without changing the layout restored on zoom-in.
-                let hidden = !motion.is_overview_hidden(logical);
+                let hidden = preview != Some(logical) && !motion.is_overview_hidden(logical);
                 motion.set_overview_hidden(logical, hidden);
 
+            } else if preview == Some(logical) {
+                motion.set_open(logical, true);
             } else if motion.is_slim(logical) {
                 motion.set_slim(logical,false);
             } else if motion.is_expanded(logical) {
@@ -1233,10 +1383,16 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         }
     }
     if pressed[4] && !state.previous[4] {
-        let open = !Edge::ALL.iter().all(|edge| motion.is_open(*edge));
+        let open = preview.is_some() || !Edge::ALL.iter().all(|edge| motion.is_open(*edge));
         motion.set_all_open(open);
     }
-    if pressed.iter().zip(state.previous).any(|(held,previous)| *held && !previous) { feedback(state,host,"panel_motion"); }
+    // A hover preview can move a panel without a key event. Compare the
+    // target pose once, so dwell frames and animation frames stay silent.
+    let hover_motion = preview != state.hover.preview()
+        && Edge::ALL.iter().any(|&edge| motion.is_open(edge) != state.motion.is_open(edge));
+    if hover_motion || pressed.iter().zip(state.previous).any(|(held,previous)| *held && !previous) {
+        feedback(state,host,"panel_motion");
+    }
     // Overview follows the original silent Shift+wheel navigation.
     if motion.fullscreen_target()==Some(Edge::Bottom) && state.motion.fullscreen_target()!=Some(Edge::Bottom) && state.bottom.controls.page!=crate::workstation::bottom_panel::Page::Plugins {
         state.bottom.controls.page=crate::workstation::bottom_panel::Page::Mixer;
@@ -1257,12 +1413,13 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     let input=fullscreen_guard.as_ref().unwrap_or(input);
     let capture = input["capture"] == true;
     let view=Viewport {width:viewport[0],height:viewport[1],canvas_scale};
-    // The floating instrument consumes pointer input without blocking its MIDI keys.
+    let key_page=crate::workstation::panel_pages::rect(10,view,&motion.snapshot(),state.origami_control.mode.options(swap_sides,swap_horizontal))?;
+    let key_view=state.keyboard_popout.mount(key_page,&state.midi_sender);
     let popout_blocked=state.bottom.controls.consumes_pointer() || state.computer_screen || state.settings.open || state.onboarding.open || state.track_freeze.active()
         || state.arrangement.is_interacting() || state.plugins.consumes_input() || state.browser_selection.owns_pointer()
         || state.plugin_browser.owns_pointer() || state.transport_controls.owns_pointer() || state.track_io.owns_pointer()
         || input["text_input_active"]==true || input["modal_open"]==true;
-    let popout_owns=state.keyboard_popout.update(&input["editor"],view,&mut state.midi_sender,popout_blocked);
+    let popout_owns=state.keyboard_popout.update(&input["editor"],key_view,&mut state.midi_sender,popout_blocked);
     state.keyboard_controls.chord_mode=state.midi_sender.chord_mode;
     let popout_guard=if popout_owns {
         let mut guarded=input.clone();
@@ -1284,9 +1441,6 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     let capturing_shortcut=state.settings.capture_shortcut(&input["editor"]);
     let mut settings_input=piano_roll_scene::input(&input["editor"]);
     if capturing_shortcut {settings_input.escape=false;}
-    let settings_gear_visible=!state.computer_screen;
-    let settings_open_hit=|pointer:Option<[f64;2]>|pointer.is_some_and(|p|
-        settings_gear_visible && crate::workstation::settings::Settings::gear_hit(view,p));
     let settings_blocked=state.arrangement.cc3d_editor_open() ||state.arrangement.is_interacting()||state.plugins.consumes_input()
         ||state.browser_selection.owns_pointer()||state.plugin_browser.owns_pointer()||state.keyboard_controls.owns_pointer()
         ||state.track_io.owns_pointer()||state.transport_controls.owns_pointer()||state.loop_control.owns_pointer()
@@ -1297,15 +1451,21 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     for event in input["editor"]["transport_pointer_events"].as_array().into_iter().flatten().take(16){
         if let (Some(left),Ok(pointer))=(event["left"].as_bool(),serde_json::from_value::<[f64;2]>(event["pointer"].clone())){
             let mut sample=settings_input.clone();sample.left=left;sample.pointer=Some(pointer);sample.wheel=[0.;2];
-            modal_owns_input|=state.settings.update(&sample,view,settings_open_hit(sample.pointer),settings_blocked,settings_focused);
+            modal_owns_input|=state.settings.update(&sample,view,false,settings_blocked,settings_focused);
         }
     }
-    modal_owns_input|=state.settings.update(&settings_input,view,settings_open_hit(settings_input.pointer),settings_blocked,settings_focused);
+    modal_owns_input|=state.settings.update(&settings_input,view,false,settings_blocked,settings_focused);
     if let Some((script,gain))=state.settings.sound_preview.take() {
         if gain>0. {
             let result=if state.onboarding.open&&crate::workstation::onboarding_audio::native(){crate::workstation::onboarding_audio::cue(host.root(),script,gain);Ok(Value::Null)}else if host.chuck.prepared_entity().is_some(){state.begin_event(host).and_then(|()|host.invoke("ChuckConnectionSystem.Compile",json!({"script":script,"feedback_gain":gain})))}else{Err("Audio is not ready. Choose an audio device in Settings.".into())};
             if let Err(error)=result {let message=format!("Could not preview sound: {error}");state.onboarding.sound_error(message.clone());state.settings.notice=Some(message);}
         }
+    }
+    if std::mem::take(&mut state.settings.create_theme) {
+        state.tutorial.open=false;
+        state.tutorial.cancel_pointer();
+        state.onboarding.open_theme_builder(&mut state.settings);
+        state.viewport=None;
     }
     if std::mem::take(&mut state.settings.redo_onboarding) {
         state.tutorial.open=false;
@@ -1501,7 +1661,12 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     editor_input.deselect_pressed &= !timeline_input_blocked && input["text_input_active"]!=true && input["browser_search_active"]!=true;
     editor_input.create_range_pressed &= !timeline_input_blocked;
     editor_input.split_clip_pressed &= !timeline_input_blocked;
-    editor_input.loop_range_pressed &= !timeline_input_blocked;
+    let shortcuts_active=!timeline_input_blocked && input["text_input_active"]!=true && input["browser_search_active"]!=true;
+    editor_input.loop_range_pressed &= shortcuts_active;
+    editor_input.copy_notes &= shortcuts_active;
+    editor_input.paste_notes &= shortcuts_active;
+    editor_input.mute_selection &= shortcuts_active;
+    editor_input.select_all &= shortcuts_active;
     if input["editor"]["audio_punch_pressed"] == true && !timeline_input_blocked
         && input["text_input_active"]!=true && input["browser_search_active"]!=true
         && !state.settings.open && !state.piano_workspace.active && !state.spatial_view
@@ -1530,7 +1695,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     if search_owns {editor_input.wheel=[0.;2];}
     let editor_was_open=state.piano_workspace.active;
     let raw_left=editor_input.left;
-    state.keyboard_controls.window_open=state.keyboard_popout.open;
+    state.keyboard_controls.input_allowed=state.midi_sender.input_allowed;
     let keyboard_controls_before=state.keyboard_controls.presentation(state.midi_sender.enabled());
     let keyboard_was_captured=state.keyboard_controls.owns_pointer();
     let keyboard_panel=crate::workstation::panel_pages::rect(9,view,&motion.snapshot(),options)?;
@@ -1545,8 +1710,8 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     state.keyboard_controls.grid=state.track_io.options_grid();
     state.keyboard_controls.ui_scale=view.ui_scale();
     if state.keyboard_controls.update(&input["editor"],keyboard_panel,&mut state.track_io.page,state.midi_sender.enabled(),keyboard_blocked,dt){
-        state.keyboard_popout.toggle(&mut state.midi_sender);
-        state.keyboard_controls.window_open=state.keyboard_popout.open;
+        state.midi_sender.allow_input(!state.midi_sender.input_allowed);
+        state.keyboard_controls.input_allowed=state.midi_sender.input_allowed;
         state.keyboard_controls.chord_mode = state.midi_sender.chord_mode;
         state.midi_sender_error=state.flush_midi(host).err();
     }
@@ -1682,7 +1847,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     stages.mark();
     // Cardinal components select on down; creation happens only at a valid drop.
     let component_was_captured=state.browser_selection.owns_pointer();
-    let mut theatre_camera_requested=false;
+    let mut theatre_camera_requested=fresh_guide;
     let io_before=state.track_io.presentation();
     let preview=&io_audio["browser_preview"];
     state.galaxy.set_audio_status(io_audio["active"]==true,if preview["playing"]==true{preview["path"].as_str()}else{None},preview["envelope"].as_f64().unwrap_or(0.)as f32,false,1);
@@ -1693,14 +1858,19 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     state.track_io.options_scroll=state.keyboard_controls.scroll/view.ui_scale();
     state.track_io.set_origami_mode(state.origami_control.mode);
     state.track_io.set_panel_animations(state.settings.panel_animations());
+    state.track_io.edge_hover=state.settings.edge_hover();
     state.track_io.set_audio_rays(state.audio_rays);
     state.track_io.set_virtual_mic_available(io_audio["virtual_mic_available"]==true);
     state.track_io.set_desktop_status(io_audio["desktop_audio_available"]==true,io_audio["desktop_audio_error"].as_str().map(str::to_owned));
     let io_blocked=state.arrangement.cc3d_editor_open() || rack_owns_input || keyboard_owns_input || settings_owns_input||transport_owns_pointer||state.piano_workspace.active||state.browser_capture||state.browser_selection.owns_pointer()||state.plugin_browser.owns_pointer()
         ||state.arrangement.is_interacting()||state.spatial_mix.consumes_pointer()||state.plugins.owns_pointer()||timeline_input_blocked;
     state.track_io.lane_layout=state.arrangement.lane_layout;
+    // Capture changes without document edits. Shared snapshots keep it in live metadata.
+    let active_tracks=&live.as_ref().unwrap_or(snapshot.as_ref())["recording"]["active_record_tracks"];
+    state.arrangement.lane_record_tracks=active_tracks.clone();
+    state.track_io.active_record_tracks=active_tracks.clone();
     state.arrangement.lane_recording=io_audio["transport"]["recording"]==true;
-    state.arrangement.lane_time=state.style_time;
+
     let io_was_captured=state.track_io.owns_pointer();
     let io_events:Vec<_>=input["editor"]["transport_pointer_events"].as_array().into_iter().flatten().take(16)
         .filter_map(|event|Some((event["left"].as_bool()?,serde_json::from_value::<[f64;2]>(event["pointer"].clone()).ok()
@@ -1712,6 +1882,11 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
             state.choice.open(crate::workstation::choice_menu::inputs(request["id"].as_str().unwrap(),n as usize,None),state.choice_origin);None
         }else if let Some(save)=request["project_save"].as_bool(){
             let result=state.project.action(host,save);if result.is_ok()&&!save{state.editor=Default::default();state.arrangement.deselect();state.piano_workspace.active=false;}state.viewport=None;result.err()
+        }else if request["open_settings"]==true {
+            state.settings.show();
+            state.viewport=None;
+            feedback(state,host,"daw_open");
+            None
         }else if request["origami_cycle"]==true {
             state.origami_control.mode=state.origami_control.mode.next();state.origami_control.changed_once=true;state.viewport=None;None
         }else if request["lane_layout_cycle"]==true {
@@ -1727,6 +1902,13 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
             state.arrangement.input_monitoring_visible=enabled;None
         }else if let Some(enabled)=request["follow_playhead"].as_bool(){
             state.track_io.follow_playhead=enabled;None
+        }else if let Some(enabled)=request["edge_hover"].as_bool(){
+            let result=state.settings.set_edge_hover(enabled);
+            if result.is_ok(){
+                state.track_io.edge_hover=enabled;
+                state.viewport=None;
+            }
+            result.err()
         }else if let Some(enabled)=request["panel_animations"].as_bool(){
             let result=state.settings.set_panel_animations(enabled);
             if result.is_ok() {
@@ -2023,7 +2205,15 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     }
     if browser_owns_pointer {editor_input=Default::default();}
     // Cardinal bottom pages share one owner; release frames stay consumed.
-    let bottom_rect=if crate::workstation::panel_pages::enabled(){crate::workstation::panel_pages::rect(crate::workstation::panel_pages::active_bottom().unwrap_or(2),view,&motion.snapshot(),options)?}else{crate::workstation::panel_layout::visual_bounds(view,&motion.snapshot(),options)?[1]};
+    let bottom_rect=if crate::workstation::panel_pages::enabled(){
+        let page=crate::workstation::panel_pages::active_bottom().unwrap_or(2);
+        let edge=crate::workstation::panel_pages::config().location[page];
+        // The inserts selector shares the upper bevel with the page gems;
+        // the insert chain itself still uses the inset page-content rectangle.
+        if page==2 && edge<2 && crate::workstation::panel_pages::visible(page,&motion.snapshot()){
+            crate::workstation::panel_layout::visual_bounds(view,&motion.snapshot(),options)?[edge]
+        }else{crate::workstation::panel_pages::rect(page,view,&motion.snapshot(),options)?}
+    }else{crate::workstation::panel_layout::visual_bounds(view,&motion.snapshot(),options)?[1]};
     let bottom_clip=state.arrangement.selected_clip().map(str::to_owned);
     let bottom_track=state.arrangement.selected_track().map(str::to_owned);
     let bottom_plugin=state.plugins.selected.clone();
@@ -2040,8 +2230,12 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         state.side_mixer.controls.external_pages=true;state.side_mixer.controls.horizontal=crate::workstation::panel_pages::config().location[1]>=2;
         let (owned,changed)=state.side_mixer.update(host,&input["editor"],crate::workstation::bottom_panel::Rect{x:p.x,y:p.y,w:p.width,h:p.height},bottom_clip.as_deref(),bottom_plugin.as_deref(),dt,bottom_blocked||!motion.snapshot().panel_visible(Edge::ALL[crate::workstation::panel_pages::config().location[1]]),observation,bottom_track.as_deref(),state.settings.waveform_palette(),state.settings.liquid_ink_color())?;
         bottom_owns_pointer|=owned;bottom_changed|=changed;
-        for a in &state.side_mixer.pending{if let crate::workstation::bottom_panel::Action::SelectTrack(id)=a{state.arrangement.select_track(id);state.plugins.selected=Some(id.clone());}if let crate::workstation::bottom_panel::Action::SelectBus(id)=a{state.bottom.selected_bus=Some(id.clone());state.plugins.selected=Some(id.clone());}}
+        for a in &state.side_mixer.pending{if let crate::workstation::bottom_panel::Action::SelectTrack(id)=a{state.bottom.selected_bus=None;state.arrangement.select_track(id);state.plugins.selected=Some(id.clone());}if let crate::workstation::bottom_panel::Action::SelectBus(id)=a{state.bottom.selected_bus=Some(id.clone());state.plugins.selected=Some(id.clone());}}
     }else{if !state.side_mixer.packet.is_null(){bottom_changed=true;}state.side_mixer.packet=Value::Null;}
+    if let Some(id) = state.side_mixer.bus_menu.take().or(state.bottom.bus_menu.take()) {
+        state.choice.context("BUS",vec![json!({"label":"Rename","timeline":"rename_bus",
+            "track":id,"revision":snapshot["revision"]})],state.choice_origin);
+    }
     if let Some(id)=state.bottom.recalled_clip.take(){let fresh=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;state.arrangement.sync(&fresh)?;state.arrangement.select_clip(&id);}
     let pending = std::mem::take(&mut state.bottom.pending);
     for action in &pending {
@@ -2097,7 +2291,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     let plugin_changed=state.plugins.update(host,plugin_snapshot,if keyboard_owns_input || io_owns_input || settings_owns_input || transport_owns_pointer {&Value::Null}else{&input["editor"]},dt,view,&motion.snapshot(),options,
         plugin_preferred,plugin_blocked)? || plugin_loaded;
 
-    if let Some(items)=state.plugins.parameter_choices.take(){state.choice.open(items,state.choice_origin);}
+    if let Some(items)=state.plugins.parameter_choices.take().filter(|v|!v.is_empty()){state.choice.open(items,state.choice_origin);}
     let plugin_owns_input=state.plugins.consumes_input()||state.choice.active();
     stages.mark();
     // An insert Delete must not also delete a selected tape/note. A captured
@@ -2132,7 +2326,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
                 .is_ok_and(|panels| panels.iter().any(|r| p[0]>=r.x && p[0]<r.x+r.width && p[1]>=r.y && p[1]<r.y+r.height))
         });
     if !state.piano_workspace.active && !state.spatial_view && !browser_owns_pointer
-        && !io_owns_input && !settings_owns_input && !transport_owns_pointer && !plugin_owns_input && !timeline_input_blocked && !timeline_panel_covered {
+        && !io_owns_input && !settings_owns_input && !transport_owns_pointer && !plugin_owns_input && !timeline_input_blocked && (!timeline_panel_covered || editor_input.loop_range_pressed) {
         state.arrangement.set_playhead(state.playhead_seconds);
         state.arrangement.set_screen_height(viewport[1]);
         let actions=state.arrangement.update(&editor_input,rect);
@@ -2237,6 +2431,20 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     let roll_track=midi_snapshot["clips"].as_array().and_then(|clips|clips.iter().find(|c|c["id"]==roll_id))
         .and_then(|clip|clip["track"].as_str());
     let target=state.midi_sender.target(midi_snapshot,state.arrangement.selected_track(),roll_track);
+    let hardware_target=if state.track_freeze.active() || host.workstation_export.blocks_timeline_commands() || input["loading"]==true {None}else{target.as_deref()};
+    let midi_before=state.settings.open.then(||(state.settings.midi.status.clone(),state.settings.midi.last.clone(),state.settings.midi.learn,state.settings.midi.error.clone()));
+    let batch=state.settings.midi.poll(hardware_target);
+    for event in batch.notes{
+        if let Err(err)=host.invoke("EnvironmentAudioSystem.MidiInput",event){state.settings.midi.error=Some(err);}
+    }
+    if let Some(mut patch)=batch.mix{
+        patch["document_revision"]=midi_snapshot["revision"].clone();
+        state.begin_event(host)?;
+        match host.invoke("WorkstationDataSystem.SetTrackMix",patch){
+            Ok(_)=>snapshot=std::sync::Arc::new(host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?),
+            Err(err)=>state.settings.midi.error=Some(err),
+        }
+    }
     let mut keys=crate::workstation::midi_keyboard::Keys::parse(&input["editor"]);
     let midi_blocked=state.arrangement.cc3d_editor_open() || state.track_freeze.active() || host.workstation_export.blocks_timeline_commands() || input["daw_keyboard_navigation"]==true
         || input["loading"]==true || input["text_input_active"]==true || input["modal_open"]==true
@@ -2321,13 +2529,21 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
             crate::workstation::plugin_surface::strip_embedded_panel_text(&mut groups);
         }
         let sparkle=state.plugin_browser.drop_feedback(layout.screen);
-        let inserts=if crate::platform_profile::CURRENT.insert_controls()&&(!crate::workstation::panel_pages::enabled()||crate::workstation::panel_pages::visible(2,&motion.snapshot())){state.plugins.surface(view,&motion.snapshot(),options)?}else{Value::Null};
+        let mut holograms=Vec::new();
+        let baked=host.backend()=="WebGPU" && !crate::platform_profile::CURRENT.browser_host()
+            && std::env::var("WORMWOOD_WORKSTATION_REFERENCE_OPTICS").as_deref()!=Ok("1");
+        let inserts=if crate::platform_profile::CURRENT.insert_controls()&&(!crate::workstation::panel_pages::enabled()||crate::workstation::panel_pages::visible(2,&motion.snapshot())){state.plugins.panel_surface(view,&motion.snapshot(),options,baked.then_some((&mut holograms,raw_editor_input.pointer)))?}else{Value::Null};
         if let Some(inserts)=inserts.as_array(){groups.extend(inserts.iter().cloned());}
         if !sparkle.is_null(){groups.push(sparkle);}
         let bottom_visible=if crate::workstation::panel_pages::enabled(){crate::workstation::panel_pages::active_bottom().is_some_and(|page|crate::workstation::panel_pages::visible(page,&motion.snapshot()))}else{motion.snapshot().panel_visible(Edge::Bottom)};
         let bottom_packet=if bottom_visible{&state.bottom.packet}else{&Value::Null};
-        let bottom_feedback=crate::workstation::bottom_overlay::surface(bottom_packet,
-            if input["editor"]["focused"]==false{None}else{raw_editor_input.pointer});
+        if baked {
+            if let Some(selector)=crate::workstation::bottom_overlay::insert_selector_hologram(bottom_packet){
+                holograms.push(selector);
+            }
+        }
+        let bottom_feedback=crate::workstation::bottom_overlay::surface_with_selector(bottom_packet,
+            if input["editor"]["focused"]==false{None}else{raw_editor_input.pointer},!baked);
         if !bottom_feedback.is_null(){groups.push(bottom_feedback);}
         if !state.settings.open&&!state.piano_workspace.active&&!state.spatial_view&&motion.snapshot().timeline_visible(){
             // Punch is transport state. Its live range can change without a document revision.
@@ -2371,9 +2587,6 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         }
         let trash_surface=state.plugin_browser.trash_surface();
         if !trash_surface.is_null(){groups.push(trash_surface);}
-        if settings_gear_visible && !state.piano_workspace.active && !state.settings.open {
-            groups.push(crate::workstation::settings::Settings::gear_surface(view));
-        }
         let settings_surface=state.settings.surface(view,raw_editor_input.pointer);
         if !settings_surface.is_null(){groups.push(settings_surface);}
         if !state.settings.open {
@@ -2415,6 +2628,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
             if !editor.is_null(){groups.push(editor);}
         }
         if !state.computer_screen && !state.settings.open && !state.onboarding.open {
+            state.keyboard_popout.mount(crate::workstation::panel_pages::rect(10,view,&motion.snapshot(),options)?,&state.midi_sender);
             let instrument=state.keyboard_popout.surface(view,&state.midi_sender);
             if !instrument.is_null(){groups.push(instrument);}
         }
@@ -2449,7 +2663,7 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         }
         if state.onboarding.open||state.settings.open {
             let prefix=if state.onboarding.open {if groups.iter().any(|g|g["accessibility"].as_array().is_some_and(|a|a.iter().any(|v|v["id"].as_str().is_some_and(|s|s.starts_with("intro-"))))){"intro-"}else{"onboarding-"}}else{"settings-"};
-            for group in &mut groups{group["accessibility_hidden"]=json!(!group["accessibility"].as_array().is_some_and(|a|a.iter().any(|v|v["id"].as_str().is_some_and(|s|s.starts_with(prefix)))));}
+            for group in &mut groups{group["accessibility_hidden"]=json!(!group["accessibility"].as_array().is_some_and(|a|a.iter().any(|v|v["id"].as_str().is_some_and(|s|s.starts_with(prefix) || (state.settings.open && (s.starts_with("theme-studio-") || s.starts_with("color-")))))));}
         }
         if state.galaxy.active()&&!galaxy_modal{
             groups=state.galaxy.overlay(view.width,view.height)["groups"].as_array().cloned().unwrap_or_default();
@@ -2464,6 +2678,8 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
             groups.clear();
             groups.push(panel.surface(viewport));
         }
+        if host.workstation_export.panel.is_some(){holograms.clear();}
+        if holograms!=state.insert_holograms {state.insert_holograms=holograms;state.viewport=None;}
         let mut surface=json!({"groups":groups});crate::workstation::localization::decorate(&mut surface);
         if surface!=state.plugin_surface {
             if !crate::workstation::plugin_surface::valid(&surface) {
@@ -2501,11 +2717,14 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
         }
     }
     #[cfg(any(target_os="macos",target_os="ios",target_arch="wasm32"))]{
-        let mut overlay=if state.galaxy.active()||state.computer_screen||state.settings.open||state.piano_workspace.active||state.spatial_view||!motion.snapshot().timeline_visible(){Value::Null}else{state.arrangement.range_overlay(rect)};
+        let mut overlay=if state.galaxy.active()||state.computer_screen||state.settings.open||state.spatial_view {Value::Null}
+        else if state.piano_workspace.active && crate::platform_profile::CURRENT.native_desktop(){
+            crate::workstation::automation_workspace::overlay(&state.editor,rect)
+        }else if state.piano_workspace.active||!motion.snapshot().timeline_visible(){Value::Null}else{state.arrangement.range_overlay_with_ribbons(rect,crate::platform_profile::CURRENT.native_desktop())};
         // The native fade/CC/selection view sits above GPU content and cannot
         // share its depth buffer. Clip it to the current exposed editor area,
         // while retaining the unfitted canvas for every curve coordinate.
-        if !overlay.is_null() && state.keyboard_controls.timeline_unfitted {
+        if !overlay.is_null() && !state.piano_workspace.active && state.keyboard_controls.timeline_unfitted {
             let exposed=piano_roll_scene::canvas(view,&motion.snapshot(),options)?;
             overlay["clip"]=json!([exposed.left,exposed.top,exposed.width,exposed.height]);
         }
@@ -2537,7 +2756,11 @@ fn step(state: &mut State, host: &mut Host, input: &Value) -> Result<Value, Stri
     let style_due = state.style_animated && state.style_time >= state.style_next_draw;
     let revision=crate::workstation::piano_appearance::revision();
     if revision!=state.piano_revision{state.piano_revision=revision;state.viewport=None;}
-    let changed_view = galaxy_was_active != state.galaxy.active() || state.galaxy.active() || trash_menu_before!=state.plugin_browser.trash_surface() || state.rate_import.active() || browser_feedback_before!=(state.audio_import.notice.clone(),state.plugin_browser.error.clone()) || library_before!=state.plugin_browser.library.entries || browser_before!=(state.plugin_browser.category,state.plugin_browser.scroll,state.plugin_browser.collapsed.len()) || piano_scene_before!=state.piano_workspace.scene(&state.editor,rect) || rack_changed || workspace_before!=state.piano_workspace.status() || mobile_changed || camera_changed || (state.audio_rays && state.camera_view.is_object()) || lightbox_changed || keyboard_controls_changed || bottom_changed || io_changed || loop_before!=state.loop_control.pressure || transport_before!=state.transport_controls.pressure || style_due || plugin_changed || before!=after || previous_view!=state.spatial_view
+    let midi_changed=midi_before.is_some_and(|(status,last,learn,error)|{
+        let midi=&state.settings.midi;
+        status!=midi.status || last!=midi.last || learn!=midi.learn || error!=midi.error
+    });
+    let changed_view = midi_changed || galaxy_was_active != state.galaxy.active() || state.galaxy.active() || trash_menu_before!=state.plugin_browser.trash_surface() || state.rate_import.active() || browser_feedback_before!=(state.audio_import.notice.clone(),state.plugin_browser.error.clone()) || library_before!=state.plugin_browser.library.entries || browser_before!=(state.plugin_browser.category,state.plugin_browser.scroll,state.plugin_browser.collapsed.len()) || piano_scene_before!=state.piano_workspace.scene(&state.editor,rect) || rack_changed || workspace_before!=state.piano_workspace.status() || mobile_changed || camera_changed || (state.audio_rays && state.camera_view.is_object()) || lightbox_changed || keyboard_controls_changed || bottom_changed || io_changed || loop_before!=state.loop_control.pressure || transport_before!=state.transport_controls.pressure || style_due || plugin_changed || before!=after || previous_view!=state.spatial_view
         || arrangement_key.as_ref().map_or_else(
             ||arrangement_before!=state.arrangement.presentation(rect,state.playhead_seconds,Value::Null),
             |key|*key!=state.arrangement.presentation_key(rect,state.playhead_seconds))
@@ -2787,6 +3010,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 let restore=hook=="Resume" && state.retained;
                 if !restore {
                     state.motion = Motion::default();
+                state.hover=Default::default();
                     if crate::platform_profile::CURRENT.touch() {
                         state.motion.set_mobile_page(Some(MobilePage::Timeline));
                     }
@@ -2811,10 +3035,8 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 state.settings.load();
                 state.motion.set_animations_enabled(state.settings.panel_animations());
                 state.track_io.set_panel_animations(state.settings.panel_animations());
-                // A saved theatre camera choice has no camera in standalone mode.
-                // Select the existing plain studio backdrop for this session only.
-                if !state.embedded {state.settings.use_plain_backdrop();}
-                if state.eyewear.is_some(){state.settings.enable_camera_passthrough();}else if state.computer_screen{state.settings.use_plain_backdrop();}
+                state.track_io.edge_hover=state.settings.edge_hover();
+                state.settings.enter_backdrop(!state.embedded);
                 // A resident window can retain a different size from the initial
                 // 1280x720 layout. Build its first packet at the actual hidden
                 // dimensions instead of preparing a throwaway camera scene.
@@ -2842,12 +3064,13 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
         }
         "ComputerKeyboard" => {
             let enabled=match input["action"].as_str(){
-                Some("toggle")=>!state.midi_sender.enabled(),
+                Some("toggle")=>!state.midi_sender.input_allowed,
                 Some("set")=>input["enabled"].as_bool().ok_or("computer keyboard enabled must be boolean")?,
                 _=>return Err("computer keyboard action must be toggle or set".into()),
             };
-            state.midi_sender.set_enabled(enabled);
-            crate::native_services::stock_performance_keyboard(enabled);
+            state.midi_sender.allow_input(enabled);
+            state.keyboard_controls.input_allowed=enabled;
+            crate::native_services::stock_performance_keyboard(state.midi_sender.enabled());
             state.flush_midi(host)?;
             Ok(state.status())
         },
@@ -2913,6 +3136,7 @@ pub(crate) fn dispatch(host: &mut Host, hook: &str, input: &Value) -> Result<Val
                 state.begin_event(host)?;
                 state.motion = motion;
             }
+            state.hover.take_over(edge);
             Ok(state.status())
         }
         "Close" | "Suspend" => {
@@ -3189,6 +3413,32 @@ pub(crate) fn run_embedded(host: &mut Host, input: &Value) -> Result<Value, Stri
     run_mode(host,input,true)
 }
 
+// Both finite routes use the same clip. Only standalone may open a device.
+// Never put fixture data into a user's existing arrangement.
+fn fader_packet(state:&State)->&Value {
+    if crate::workstation::panel_pages::enabled(){&state.side_mixer.packet}else{&state.bottom.packet}
+}
+
+fn install_benchmark_clip(host: &mut Host, mut snapshot: Value) -> Result<(), String> {
+    if ["tracks", "clips"].iter().any(|&key| snapshot[key].as_array().is_none_or(|rows| !rows.is_empty())) {
+        return Err("PCM benchmark requires an empty document".into());
+    }
+    // Finite opt-in fixture exercises continuous audio-clip snapshots,
+    // which an empty/MIDI-only performance check cannot cover.
+    host.invoke("WorkstationDataSystem.PutTrack",json!({"document_revision":snapshot["revision"],"id":"benchmark-pcm","name":"PCM playback","kind":"audio"}))?;
+    snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+    let samples:Vec<f32>=(0..48000*4).flat_map(|i|{let t=i as f32/48000.;let v=(std::f32::consts::TAU*443.*t).sin()*0.35;[v,v*0.8]}).collect();
+    host.invoke("WorkstationDataSystem.PutSource",json!({"document_revision":snapshot["revision"],"id":"benchmark-pcm-source","sample_rate":48000,"channels":2,"samples":samples}))?;
+    snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+    host.invoke("WorkstationDataSystem.PutClip",json!({"document_revision":snapshot["revision"],"id":"benchmark-pcm-clip","track":"benchmark-pcm","kind":"audio","source":"benchmark-pcm-source","source_offset_seconds":0.,"start_seconds":0.,"duration_seconds":4.}))?;
+    Ok(())
+}
+fn play_benchmark_clip(host: &mut Host) -> Result<(),String> {
+    host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"loop","enabled":true,"loop_start_frame":0,"loop_end_frame":192000}))?;
+    host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"play","start_frame":0,"master_gain":0.05}))?;
+    Ok(())
+}
+
 // Opt-in finite benchmark only, on a fresh process-local document. It uses the
 // normal MIDI renderer/native output and does not instrument the audio callback.
 fn prepare_benchmark_audio(host: &mut Host, attempted: &mut bool) -> Result<Value, String> {
@@ -3201,18 +3451,10 @@ fn prepare_benchmark_audio(host: &mut Host, attempted: &mut bool) -> Result<Valu
         return Err("audio benchmark requires a fresh empty document".into());
     }
     if std::env::var("WORMWOOD_WORKSTATION_BENCHMARK_PCM").as_deref()==Ok("1") {
-        // Finite opt-in fixture exercises continuous audio-clip snapshots,
-        // which an empty/MIDI-only performance check cannot cover.
-        host.invoke("WorkstationDataSystem.PutTrack",json!({"document_revision":snapshot["revision"],"id":"benchmark-pcm","name":"PCM playback","kind":"audio"}))?;
-        snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
-        let samples:Vec<f32>=(0..48000*4).flat_map(|i|{let t=i as f32/48000.;let v=(std::f32::consts::TAU*443.*t).sin()*0.35;[v,v*0.8]}).collect();
-        host.invoke("WorkstationDataSystem.PutSource",json!({"document_revision":snapshot["revision"],"id":"benchmark-pcm-source","sample_rate":48000,"channels":2,"samples":samples}))?;
-        snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
-        host.invoke("WorkstationDataSystem.PutClip",json!({"document_revision":snapshot["revision"],"id":"benchmark-pcm-clip","track":"benchmark-pcm","kind":"audio","source":"benchmark-pcm-source","source_offset_seconds":0.,"start_seconds":0.,"duration_seconds":4.}))?;
+        install_benchmark_clip(host, snapshot)?;
         *attempted=true;
         let opened=host.invoke("EnvironmentAudioSystem.Begin",json!({"mode":"stereo"}))?;
-        host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"loop","enabled":true,"loop_start_frame":0,"loop_end_frame":192000}))?;
-        host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"play","start_frame":0,"master_gain":0.05}))?;
+        play_benchmark_clip(host)?;
         return Ok(opened);
     }
     host.invoke("WorkstationDataSystem.PutTrack", json!({"document_revision":snapshot["revision"],
@@ -3282,6 +3524,8 @@ fn run_mode(host: &mut Host, input: &Value, embedded: bool) -> Result<Value, Str
     let mut fader_values=Vec::new();
     let mut track_fixture_id=None;
     let playback_fixture=crate::workstation::benchmark::combined_playback_fixture(require_passthrough,std::env::var("WORMWOOD_COMBINED_TRANSPORT_PLAYBACK").ok().as_deref())?;
+    let combined_pcm = playback_fixture && benchmark.is_some() && embedded
+        && std::env::var("WORMWOOD_WORKSTATION_BENCHMARK_PCM").as_deref() == Ok("1");
     let stage_lighting_replay=std::env::var("WORMWOOD_STAGE_LIGHTING_REPLAY").as_deref()==Ok("1");
     if stage_lighting_replay&&(!require_passthrough||!playback_fixture){return Err("stage lighting replay requires finite embedded transport playback".into());}
     let mut stage_lighting_evidence=Vec::new();
@@ -3348,6 +3592,10 @@ fn run_mode(host: &mut Host, input: &Value, embedded: bool) -> Result<Value, Str
     let mut benchmark_started = None;
     let display_aware=(!embedded || crate::workstation::render_defaults::enabled("WORMWOOD_COMBINED_DISPLAY_CADENCE")) && host.backend()=="WebGPU" && crate::workstation::render_defaults::enabled("WORMWOOD_WORKSTATION_PRERENDER")
         && crate::workstation::render_defaults::enabled("WORMWOOD_WORKSTATION_DISPLAY_CADENCE");
+    // Keep a native-rate comparison with the same absolute timer, FIFO and
+    // input path. Unpaced benchmark runs still bypass all sleeping.
+    let adaptive_cadence=display_aware && std::env::var("WORMWOOD_WORKSTATION_ADAPTIVE_CADENCE").as_deref()!=Ok("0");
+    let pace_present=adaptive_cadence && std::env::var("WORMWOOD_WORKSTATION_PRESENT_PACING").as_deref()!=Ok("0");
     let benchmark_paced=benchmark.is_some() && std::env::var("WORMWOOD_WORKSTATION_BENCHMARK_PACED").as_deref()==Ok("1");
     let interactive_paced=benchmark.is_none()&&!bubble_diagnostic&&!controls_diagnostic&&capture_dt.is_none();
     let mut cadence=crate::workstation::frame_cadence::Stats::default();
@@ -3415,7 +3663,9 @@ fn run_mode(host: &mut Host, input: &Value, embedded: bool) -> Result<Value, Str
                 }))?;
             }
         }
-        if track_fixture || (fader_replay && !benchmark_audio) {
+        // The embedded PCM fixture installs the actual sounding lane below.
+        // Do not seed an empty lane first or it would absorb the replay gesture.
+        if track_fixture || (fader_replay && !benchmark_audio && !combined_pcm) {
             // One ordinary empty audio track exercises the real first I/O page
             // and its authored crosswalk. It is never armed or given a clip.
             let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
@@ -3431,7 +3681,12 @@ fn run_mode(host: &mut Host, input: &Value, embedded: bool) -> Result<Value, Str
             if status["active"]!=true||status["transport"]["playing"]==true||document["clips"].as_array().is_none_or(|v|!v.is_empty()){
                 return Err("combined playback fixture requires active idle audio and a fresh document without clips".into());
             }
-            host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"play","start_frame":0}))?;
+            if combined_pcm {
+                install_benchmark_clip(host, document)?;
+                play_benchmark_clip(host)?;
+            } else {
+                host.invoke("EnvironmentAudioSystem.Transport",json!({"action":"play","start_frame":0}))?;
+            }
             playback_fixture_started=true;
             if stage_lighting_replay {
                 host.audio_workstation.settings.enable_camera_passthrough();
@@ -3641,9 +3896,10 @@ fn run_mode(host: &mut Host, input: &Value, embedded: bool) -> Result<Value, Str
         let mut headset_window=Value::Null;let mut headset_e_down=true;
         let mut last = Instant::now();
         if input["startup_camera"]==true {
-            host.audio_workstation.settings.enable_camera_passthrough();
+            // The configured camera is already selected by SecurityCameraSystem.
+            // A synthetic cycle here would advance past it before the first draw.
             host.audio_workstation.camera_cycle_down=false;
-            editor_input=json!({"focused":true,"security_camera":{"cycle":true,"cycle_pressed":true}});
+            editor_input=json!({"focused":true});
         }
         if input["daw_only"]==true {host.audio_workstation.settings.use_plain_backdrop();}
         // Deferred permission can become ready without a click. Other
@@ -3825,18 +4081,30 @@ mark_frame(3);
             if fader_replay && frames>=benchmark.as_ref().unwrap().warmup {
                 let b=benchmark.as_ref().unwrap();
                 let n=frames-b.warmup;
-                let packet=&host.audio_workstation.bottom.packet;
-                let knob=&packet["faders"][0]["knob"];
-                let x=knob[0].as_f64().ok_or("replay requires visible mixer fader")?+12.5;
-                let area=&packet["content"];
-                let travel=(area[3].as_f64().ok_or("missing mixer height")?-71.).max(1.);
-                let progress=(n as f64/32.).fract();
-                let value=0.15+0.7*(1.-(2.*progress-1.).abs());
-                let y=if n==0{knob[1].as_f64().ok_or("missing fader knob")?+12.5}
-                    else{area[1].as_f64().ok_or("missing mixer top")?+24.5+(1.-value)*travel};
-                editor_input=json!({"left":n+1<b.measured,"pointer":[x,y],"focused":true});
+                // Mounted Mixer owns pointer handling and the authoritative packet.
+                // The dormant bottom editor can also publish static fader artwork.
+                let packet=fader_packet(&host.audio_workstation);
+                let fader=&packet["faders"][0];
+                if combined_pcm && fader["track"]!="benchmark-pcm" {
+                    return Err("fader replay requires the visible playing PCM lane".into());
+                }
+                let knob:[f64;4]=serde_json::from_value(fader["knob"].clone())
+                    .map_err(|_|"replay requires visible mixer knob")?;
+                let mut pointer=[knob[0]+knob[2]*0.5,knob[1]+knob[3]*0.5];
+                if n>0 {
+                    let housing:[f64;4]=serde_json::from_value(fader["housing"].clone())
+                        .map_err(|_|"replay requires mixer housing")?;
+                    let sweep=1.-(2.*(n as f64/32.).fract()-1.).abs();
+                    // Drag inside the rendered housing, including a rotated mixer.
+                    if packet["horizontal"]==true {pointer[0]=housing[0]+housing[2]*(0.40+0.4*sweep);}
+                    else {pointer[1]=housing[1]+housing[3]*(0.60-0.4*sweep);}
+                }
+                editor_input=json!({"left":n+1<b.measured,"pointer":pointer,"focused":true});
             }
-            if let Some(camera)=photo_camera.as_deref(){editor_input=json!({"security_camera":{"photo_camera":camera},"focused":true});}
+            if let Some(camera)=photo_camera.as_deref(){
+                if editor_input.is_null(){editor_input=json!({"focused":true});}
+                editor_input["security_camera"]=json!({"photo_camera":camera});
+            }
             if stage_lighting_replay {editor_input["security_camera"]=json!({"theatre":true});}
             if input["diagnostic_arrangement"]==true && frames==2 {
                 if let Ok(mode)=std::env::var("WORMWOOD_WORKSTATION_FFT_CHECK") {
@@ -3879,14 +4147,21 @@ mark_frame(3);
                 "spatial_view":if input["diagnostic_spheres"]==true {json!(true)} else {Value::Null}}),
             )?;
             if stage_lighting_replay {
-                stage_lighting_evidence.push(json!({"frame":frames,"seconds":host.audio_workstation.playhead_seconds,"camera":host.audio_workstation.camera_view["id"],"levels":host.audio_workstation.camera_view["stage_lighting"]}));
+                stage_lighting_evidence.push(json!({"frame":frames,"seconds":host.audio_workstation.playhead_seconds,
+                    "camera":host.audio_workstation.camera_view["id"],"levels":host.audio_workstation.camera_view["stage_lighting"],
+                    "venue_relights":crate::base_system::layer_four::appearance_system::venue_relights()}));
             }
             if embedded && audio_available && (host.audio_workstation.camera_view.is_object() || (host.audio_workstation.eyewear.as_deref()==Some("vr") && !host.audio_workstation.headset_camera)) {
                 let camera=if host.audio_workstation.camera_view.is_object(){&host.audio_workstation.camera_view}else{host.environment.view()};
                 host.invoke("EnvironmentAudioSystem.Frame",json!({"position":camera["position"],"forward":camera["forward"],"up":if camera["up"].is_array(){camera["up"].clone()}else{json!([0.,1.,0.])},"dt":dt.min(0.1)}))?;
             }
             if fader_replay && frames>=benchmark.as_ref().unwrap().warmup {
-                fader_values.push(host.audio_workstation.bottom.packet["faders"][0]["normalized"].as_f64().ok_or("missing applied fader value")?);
+                fader_values.push(fader_packet(&host.audio_workstation)["faders"][0]["normalized"]
+                    .as_f64().ok_or("missing applied fader value")?);
+                if fader_values.len()==benchmark.as_ref().unwrap().measured as usize && fader_values.len()>=4
+                    && !fader_values.windows(2).any(|pair|(pair[0]-pair[1]).abs()>0.001) {
+                    return Err("mixer replay finished without changing lane gain".into());
+                }
             }
             if wearable_verify || (observer_motion && frames%60==0){wearable_evidence.push(json!({"frame":frames,"player":host.environment.view()["position"],"camera":host.audio_workstation.camera_view["position"],"camera_id":host.audio_workstation.camera_view["id"],"eyewear":host.audio_workstation.eyewear,"camera_mode":host.audio_workstation.headset_camera,"water_time":host.audio_workstation.camera_view["time"],"rays":host.audio_workstation.audio_rays}));}
             if require_passthrough {
@@ -3912,7 +4187,13 @@ mark_frame(3);
             pump["force_draw"] = json!(limit.is_some());
             let render_start = Instant::now();
             mark_frame(5);
-            let window = host.invoke("GraphicsConnectionSystem.Pump", pump)?;
+            let window = {
+                // The performance keyboard must be able to interrupt at
+                // every Pump. It never waits for the presentation target.
+                let _scope=cadence.presentation_scope(start,pace_present && (interactive_paced || benchmark_paced)
+                    && !host.audio_workstation.midi_sender.enabled() && !capture_frame);
+                host.invoke("GraphicsConnectionSystem.Pump", pump)?
+            };
             if frames == 0 && window["drawn"] == true && input["startup_camera"] == true {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64()*1000.;
                 let launch = std::env::var("WORMWOOD_LAUNCH_STARTED_MS").ok().and_then(|s|s.parse::<f64>().ok());
@@ -4147,7 +4428,8 @@ mark_frame(3);
             let pacing_entry=timeline_enabled.then(Instant::now);
             // Pump has already delivered the key. Do not sleep for the rest
             // of a display period before the next Step can timestamp it.
-            if (interactive_paced||benchmark_paced) && !keyboard_edge {cadence.pace(display_aware,&window,start.elapsed());}
+            if keyboard_edge { cadence.interrupt(); }
+            else if interactive_paced||benchmark_paced { cadence.pace(display_aware,adaptive_cadence,&window,start); }
             if let Some(t)=&mut loop_trace{
                 t["pacing_entry_ms"]=json!(pacing_entry.map(stamp));
                 t["pacing"]=if keyboard_edge {json!({"requested_sleep_ms":0.,"disabled_by":"performance keyboard input"})}
@@ -4202,7 +4484,7 @@ mark_frame(3);
         }
         if let Some(replay)=&motion_input{report["motion_input"]=replay.report();report["scenario"]=json!("input-driven-stored-pose-candidate");report["fixed_simulation_step_seconds"]=if replay.gate{json!(1./30.)}else{Value::Null};}
         if fader_replay {report["scenario"]=json!("mixer-fader-drag");report["applied_fader_values"]=json!(fader_values);report["workload_limits"]=json!("Pointer down, continuous gain changes and release on a mixer track.");}
-        report["combined_transport_playback"]=json!({"requested":playback_fixture,"started":playback_fixture_started,"final_before_pause":playback_fixture_final,"scope":"Existing game audio session and normal Transport play/pause; empty timeline, no synthesized sound, plugin/source/recording stress or persistent settings change."});
+        report["combined_transport_playback"]=json!({"requested":playback_fixture,"started":playback_fixture_started,"final_before_pause":playback_fixture_final,"pcm_clip":combined_pcm,"scope":if combined_pcm {"Existing game audio session with the looping stereo PCM benchmark clip."}else{"Existing game audio session with no benchmark clip."}});
         if playback_fixture {report["audio_playback_requested"]=json!(true);}
         report["stage_lighting_replay"]=json!({"enabled":stage_lighting_replay,"samples":stage_lighting_evidence});
         report["capture_validation"]=json!(capture_validation);

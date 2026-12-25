@@ -19,6 +19,9 @@ unsafe extern "C" {
     fn ww_portable_stage(device: *mut c_void, pcm: *const f32, n: i32) -> bool;
 }
 pub(super) struct Device(*mut c_void);
+// The shared host owns an empty Windows rack even in a browser. WASI
+// cannot construct native devices or import their C++ destructor.
+#[cfg(not(target_arch="wasm32"))]
 impl Drop for Device {
     fn drop(&mut self) {
         unsafe { ww_portable_drop(self.0) }

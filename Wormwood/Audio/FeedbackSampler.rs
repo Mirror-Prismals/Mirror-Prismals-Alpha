@@ -71,6 +71,24 @@ impl Voices{
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]
+ fn concurrent_chuck_workers_compile_and_render_distinct_cues() {
+     let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("Procedures/chuck/daw");
+     let start=std::sync::Barrier::new(2);
+     std::thread::scope(|scope| {
+         let start=&start;
+         for cue in ["button_hover.ck","button_click.ck"] {
+             let path=root.join(cue);
+             scope.spawn(move || {
+                 start.wait();
+                 for _ in 0..12 {
+                     let pcm=render(&path,48000).unwrap();
+                     assert!(pcm.iter().flatten().any(|s|s.abs()>0.001));
+                 }
+             });
+         }
+     });
+ }
  #[test]fn rapid_cues_overlap_at_their_trigger_frames_without_a_backlog(){
   let s=Shared::new();s.samples[0].set(vec![[0.1,-0.2];20].into_boxed_slice()).unwrap();let mut v=Voices::default();
   for i in 0..10{s.trigger(0,1.).unwrap();v.begin_block(&s);let f=v.frame(&s);assert!((f[0]-0.1*(i+1)as f32).abs()<1e-6);}

@@ -86,16 +86,9 @@ pub(crate) fn menu(track: &Value) -> Vec<Value> {
     }
     menu
 }
-pub(crate) fn open(host: &mut crate::host::Host, id: &str) -> Result<(), String> {
-    let snapshot = host.invoke("WorkstationDataSystem.Snapshot", Value::Null)?;
-    let track = snapshot["tracks"]
-        .as_array()
-        .and_then(|r| r.iter().find(|t| t["id"] == id))
-        .ok_or("Track no longer exists")?;
-    let choice =
-        host.invoke("PluginConnectionSystem.Menu", json!({"items":menu(track)}))?["selection"]
-            .as_i64()
-            .unwrap_or(-1);
+pub(crate) fn apply(host:&mut crate::host::Host,id:&str,choice:i64)->Result<(),String>{
+    let snapshot=host.invoke("WorkstationDataSystem.Snapshot",Value::Null)?;
+    let track=snapshot["tracks"].as_array().and_then(|ts|ts.iter().find(|t|t["id"]==id)).ok_or("Track no longer exists")?;
     if choice == 302 {
         let clips=snapshot["clips"].as_array().ok_or("Missing clip list")?;
         let clip=clips.iter().find(|c|c["track"]==id).ok_or("Double-click the Mida lane to create its first clip")?;

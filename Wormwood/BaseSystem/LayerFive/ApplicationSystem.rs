@@ -181,6 +181,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
     let mut last_reset = false;
     let mut paused = false;
     let mut last_select = false;
+    let mut returning_to_game=false;
     let mut phone_was_equipped = false;
     let mut flight_state = Value::Null;
     let mut menu_settings = Value::Null;
@@ -260,6 +261,8 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
             // The Escape that leaves the computer cannot immediately pause the
             // restored world again. A release rearms ordinary game Escape.
             previous[1]=true;
+            last_select=true;
+            returning_to_game=true;
             // Exit audio workstation intentionally enters the retained theatre.
             last = std::time::Instant::now();
         }
@@ -280,6 +283,16 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
                 last = std::time::Instant::now();
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 continue;
+            }
+            // Unfocused samples during the native window swap are neither
+            // a pause request nor releases of the DAW's Escape / mouse press.
+            if returning_to_game && window["closed"]!=true && window["flight"]["quit"]!=true && window["keys"][2]!=true {
+                if window["flight"]["focused"]==false {
+                    last=std::time::Instant::now();
+                    std::thread::sleep(std::time::Duration::from_millis(8));
+                    continue;
+                }
+                returning_to_game=false;
             }
             frames += 1;
             if host.close_after_frames().is_some_and(|limit|frames>=limit as u64) {
@@ -485,7 +498,7 @@ pub(crate) fn run(host: &mut Host, input: &Value) -> Result<Value, String> {
                         // Rebuild the retained view before presenting the new
                         // surface; held controls cannot become a digging action.
                         flight_state=host.invoke(step,json!({"entity":visual["entity"],"dt":0.,"move":[false,false,false,false,false,false],"look":[0,0],"reset":false,"boost":false,"aspect":window["aspect"]}))?;
-                        previous=[false,true,false];last_select=true;last_reset=false;
+                        previous=[false,true,false];last_select=true;last_reset=false;returning_to_game=true;
                         last=std::time::Instant::now();
                         continue;
                     }

@@ -563,7 +563,9 @@ impl Pipeline{
    }
    if instance<192 && tree[3]== -6. {
     let surface=r(f,crate::workstation::timeline_scene::WAVE_BASE+instance*crate::workstation::timeline_scene::WAVE_STRIDE+1);
-    self.rows.extend_from_slice(&[[p[0],p[1],surface[0]*0.5,surface[1]*0.5],[p[2],1.,0.,0.],clip,[13.,0.,0.,0.],[0.015,0.11,0.13,0.8],[0.;4],[0.;4],[0.;4]]);
+    let tint=crate::workstation::cardinal_theme::indicator_color(2).unwrap_or([0.9,0.06,0.06,1.]);
+    self.rows.extend_from_slice(&[[p[0],p[1],surface[0]*0.5,surface[1]*0.5],[p[2],1.,0.,0.],clip,
+     [16.,1.,0.,0.],[tint[0],tint[1],tint[2],-5.-surface[2]],[0.;4],[0.;4],[0.;4]]);
    }else if instance<192 && tree[3]== -5. {
     // Pad labels are live display content and have no control body.
    }else if instance>=192 && r(f,bottom[0]as usize+2)[1]==3. {
@@ -622,7 +624,7 @@ impl Pipeline{
    let mut font=size[3];let mut y=p[1];let before=self.rows.len();
    if instance>=192{let count=(0..16).map(|n|r(f,letters+n/4)[n%4]).take_while(|c|*c>=32.).count().max(1) as f32;font=(crate::workstation::settings::font_size() as f32*r(f,bottom[0]as usize+2)[0]).min(size[0]*p[3]/(count*0.55));y+=size[1]*p[3]*0.5+font*0.85;}
    self.text(f,letters,if instance>=192{16}else{8},[p[0],y,p[2]+0.001],font,clip);
-   if tree[3]== -6. {for row in (before..self.rows.len()).step_by(STRIDE){self.rows[row+3][1]=2.;self.rows[row+4]=[0.1,0.95,1.,1.];}}
+   if tree[3]== -6. {for row in (before..self.rows.len()).step_by(STRIDE){self.rows[row+3][1]=2.;self.rows[row+4]=[0.95,0.93,0.90,1.];}}
    else if tree[3]== -5. {
     // Pale silicone needs dark ink regardless of the surrounding theme.
     // Glyph ID two keeps opacity and color independent of theme text styling.
@@ -714,7 +716,7 @@ impl Pipeline{
    let base=crate::workstation::piano_scene::BASE;
    let room=r(f,base);let mpp=1.3/room[2];let selected=r(f,base+6)[0]as usize;
    let count=(r(f,base+8)[0]as usize).min(19);
-   if r(f,base+8)[1]>0.5 {
+   if r(f,base+8)[1]>0.5 && !crate::platform_profile::CURRENT.native_desktop() {
     let field=r(f,base+1);let clip=[(field[0]-room[1]*0.5)*mpp,(room[2]*0.5-field[1]-field[3])*mpp,(field[0]+field[2]-room[1]*0.5)*mpp,(room[2]*0.5-field[1])*mpp];
     let n=(r(f,base+8)[2] as usize).min(4096);
     for i in 0..n {
@@ -733,7 +735,22 @@ impl Pipeline{
     let latched=i==selected;
     let center=[(bounds[0]+width*0.5-room[1]*0.5)*mpp,(room[2]*0.5-bounds[1]-height*0.5)*mpp];
     let z=if latched{0.009}else{0.012};
-    if let Some(image)=self.workflow_art.piano(match crate::workstation::piano_workspace::toolbar_action(r(f,base+8)[1]>0.5,i){18=>13,19=>16,20=>3,21=>11,index=>index}){
+    let action=crate::workstation::piano_workspace::toolbar_action(r(f,base+8)[1]>0.5,i);
+    if action==9 || action==10 {
+     // Selection corners and a blade crossing a note, in the toolbar's local coordinates.
+     let pieces:&[[f32;4]]=if action==9 {
+      &[[-9.,9.,5.,1.],[-13.,5.,1.,5.],[9.,9.,5.,1.],[13.,5.,1.,5.],
+        [-9.,-9.,5.,1.],[-13.,-5.,1.,5.],[9.,-9.,5.,1.],[13.,-5.,1.,5.]]
+     }else{
+      &[[-8.,0.,6.,3.],[8.,0.,6.,3.],[0.,0.,0.8,13.],[0.,12.,3.,1.],[0.,-12.,3.,1.]]
+     };
+     let scale=width.min(height)*mpp/44.;
+     for &[x,y,w,h] in pieces {
+      self.rows.extend_from_slice(&[
+       [center[0]+x*scale,center[1]+y*scale,w*scale,h*scale],[z,0.,0.,0.],unclip,[13.,0.,0.,0.],
+       [0.95,0.87,0.73,1.],[0.;4],[0.;4],[0.;4]]);
+     }
+    }else if let Some(image)=self.workflow_art.piano(match action{20=>3,21=>11,index=>index}){
      self.rows.extend_from_slice(&[
       [center[0],center[1],width*mpp*0.5,height*mpp*0.5],[z,0.,0.,0.],unclip,[19.,0.,0.,0.],
       [0.;4],[0.;4],image,[0.;4]]);
@@ -821,6 +838,20 @@ impl Pipeline{
     let (shape,paint)=sprite_overrides(t,sprite,kind,&target);
     (shape.unwrap_or(geometry),paint.unwrap_or(surface))
    }else{(geometry,surface)};
+   // Independent metal finishes use the same base and grain as the original
+   // flat metal controls, without replacing the chosen geometry.
+   if let Some(t)=self.theme.as_ref() {
+       let finish=match t.surface_id(kind,&target) {
+           Some(4)=>Some(0),
+           Some(13)=>Some(1),
+           _=>None
+       };
+       if let Some(index)=finish {
+           let base=self.clip_art.panel_base[index];
+           materials.push([(13+geometry as u16*16) as f32,base[0],base[1],base[2]]);
+           continue;
+       }
+   }
    let image=match surface {2=>self.clip_art.gem_surface[if sprite[0][2]/sprite[0][3]<0.5 {0}else if sprite[0][2]/sprite[0][3]>2. {2}else{1}],3|5|6|12=>self.clip_art.liquid,4=>self.clip_art.panel_base[0],_=>[0.;4]};
    let geo=if geometry==1 {if kind=="button" {"classic-native-button"}else{"classic-native"}}else if geometry==2 {"porcelain"}else{"gem"};
    let mat=match surface {2=>"gem",3=>"ink",4=>"metal",5=>"porcelain",7=>"matte-plum",8=>"porcelain-colored",10=>"ink-black",11=>"classic-painted",_=>""};
@@ -828,7 +859,7 @@ impl Pipeline{
    // Some finishes exist only as baked pairs. Prefer an exact geometry
    // match, then sample that finish on the independently chosen shape.
    let closest=|exact:bool|self.clip_art.pairs.iter().filter(|p|(!exact||p.0==geo)&&p.1==mat).min_by(|a,b|(a.2/aspect).ln().abs().total_cmp(&(b.2/aspect).ln().abs()));
-   let pair=closest(true).or_else(||if matches!(surface,7|8|10){closest(false)}else{None});
+   let pair=closest(true).or_else(||if matches!(surface,5|7|8|10|11){closest(false)}else{None});
    if let Some(pair)=pair{let image=pair.3;materials.push([((if surface==11 {11}else if pair.0.starts_with("classic-native") {9}else{7})+geometry as u16*16)as f32,image[0],image[1],image[2]]);}else{materials.push([(surface as u16+geometry as u16*16) as f32,image[0],image[1],image[2]]);}
   }
   if !materials.is_empty(){self.write_metadata(queue,(MATERIAL_BASE*16)as u64,materials.as_ptr().cast(),materials.len()*16);}
@@ -845,7 +876,19 @@ impl Pipeline{
    for sprite in self.rows.chunks_exact(STRIDE){
     let mut style=cardinal_style(theme,self.cardinal_atlas.as_ref(),sprite)?;
     let(kind,target,_)=sprite_theme_target(sprite);
-    if style[6][1]>0.5{if let Some(finish)=theme.metal_finish(kind,&target){style[7]=self.clip_art.panel_base[finish];style[7][3]=-1.;style[3]=self.clip_art.panel_grain[finish];style[6][1]=1.;}}
+    if style[6][1]>0.5 && theme.surface_id(kind,&target).is_none() {
+        if let Some(finish)=theme.metal_finish(kind,&target){
+            style[7]=self.clip_art.panel_base[finish];
+            style[7][3]=-1.;
+            style[3]=self.clip_art.panel_grain[finish];
+            style[6][1]=1.;
+        }
+    }
+    if let Some(index)=match theme.surface_id(kind,&target) {
+        Some(4)=>Some(0),Some(13)=>Some(1),_=>None
+    } {
+        style[7]=self.clip_art.panel_grain[index];
+    }
     styles.extend_from_slice(&style);
    }
    self.write_metadata(queue,(THEME_BASE*16)as u64,styles.as_ptr().cast(),styles.len()*16);
@@ -913,7 +956,7 @@ impl Pipeline{
   let plain_color=self.theme.as_ref().and_then(|t|t.document["plain_background_color"].as_str()).and_then(|s|crate::workstation::cardinal_theme::color_hex(s).ok());
   let packed_plain=plain_color.map(|c|{let b=c.map(|v|(v.clamp(0.,1.)*255.).round()as u32);((b[0]<<16)|(b[1]<<8)|b[2])as f32}).unwrap_or(0.);
   let (_,piano_source,piano_inherit,_)=crate::workstation::piano_appearance::frame();
-  let custom_piano=piano_source.is_some()||crate::workstation::piano_appearance::passthrough()||
+  let custom_piano=piano_source.is_some()||crate::workstation::piano_appearance::editor_passthrough(r(f,crate::workstation::piano_scene::BASE+8)[1]>0.5)||
       (piano_inherit&&crate::workstation::background::source().is_some());
   let piano=[crate::workstation::piano_appearance::style_code()as f32,if custom_piano{1.}else{0.},if piano_inherit{1.}else{0.},0.];
   self.write_metadata(queue,((THEME_BASE+MAX*8+29)*16)as u64,piano.as_ptr().cast(),16);
@@ -1053,7 +1096,7 @@ impl Drop for Pipeline{fn drop(&mut self){unsafe{let a=self.api;for p in [self.r
  // Evaluate the parsed production scalar functions, so changing their WGSL
  // constants or arithmetic changes the tested result. This deliberately
  // supports only the arithmetic used by the two depth functions.
- fn scalar_depth(function:&naga::Function,argument:f32)->f32 {
+ fn scalar_value(function:&naga::Function,argument:f32)->f32 {
   fn evaluate(function:&naga::Function,handle:naga::Handle<naga::Expression>,argument:f32)->f32 {
    use naga::{BinaryOperator as B,Expression as E,Literal as L,MathFunction as M};
    let value=|h|evaluate(function,h,argument);
@@ -1064,17 +1107,36 @@ impl Drop for Pipeline{fn drop(&mut self){unsafe{let a=self.api;for p in [self.r
     E::Binary{op,left,right}=>match op {
      B::Add=>value(*left)+value(*right),B::Subtract=>value(*left)-value(*right),
      B::Multiply=>value(*left)*value(*right),B::Divide=>value(*left)/value(*right),
-     _=>panic!("unexpected depth arithmetic {op:?}"),
+     _=>panic!("unexpected scalar arithmetic {op:?}"),
     },
     E::Math{fun:M::Clamp,arg,arg1,arg2,..}=>value(*arg).clamp(value(arg1.unwrap()),value(arg2.unwrap())),
     E::As{expr,..}=>value(*expr),
-    expression=>panic!("unexpected depth expression {expression:?}"),
+    expression=>panic!("unexpected scalar expression {expression:?}"),
    }
   }
   let result=function.body.iter().find_map(|statement|match statement {
    naga::Statement::Return{value}=>*value,_=>None,
-  }).expect("depth function return");
+  }).expect("scalar function return");
   evaluate(function,result,argument)
+ }
+
+ #[test]fn laser_brightness_and_position_hold_between_pixel_centers(){
+  let text=source(include_str!("../Procedures/Shaders/workstation.wgsl")).unwrap();
+  let module=naga::front::wgsl::parse_str(&text).unwrap();
+  let (_,weight)=module.functions.iter().find(|(_,f)|f.name.as_deref()==Some("bakedLaserWeight")).unwrap();
+  for step in 0..=1024{
+   let x=step as f32/1024.;
+   let mut energy=0.;
+   let mut center=0.;
+   for column in -2..=3{
+    let offset=column as f32-x;
+    let w=scalar_value(weight,offset.abs());
+    assert!((0.0..=1.0).contains(&w));
+    energy+=w;
+    center+=w*column as f32;
+   }
+   assert!((energy-1.).abs()<1e-5 && (center-x).abs()<1e-5,"{x}: {energy}, {center}");
+  }
  }
 
  #[test]fn parsed_timeline_depth_stays_behind_panels_and_ahead_of_background(){
@@ -1088,16 +1150,16 @@ impl Drop for Pipeline{fn drop(&mut self){unsafe{let a=self.api;for p in [self.r
   assert!(calls.contains(&timeline_handle),"sprite entry must apply the timeline depth band");
   let mut overlay_calls=Vec::new();called(&module.entry_points.iter().find(|entry|entry.name=="fs_baked_overlay").unwrap().function.body,&mut overlay_calls);
   assert!(overlay_calls.contains(&timeline_handle),"playhead overlay must share timeline depth");
-  let panel_back=scalar_depth(ordinary,-0.25);
+  let panel_back=scalar_value(ordinary,-0.25);
   let background=0.4999;
   let mut previous=0.;
   for sample in 0..=1024 {
-   let depth=scalar_depth(timeline,sample as f32/1024.*background);
+   let depth=scalar_value(timeline,sample as f32/1024.*background);
    assert!(depth>panel_back && depth<background,"depth {depth} must be occluded by panel {panel_back} and visible over backdrop {background}");
    assert!(depth>=previous,"timeline ordering must stay monotonic");previous=depth;
   }
   for z in [0.,0.0157,0.022,0.03,0.25] {
-   assert!(scalar_depth(timeline,scalar_depth(ordinary,z))>panel_back,"ruler/playhead depth {z} escaped behind-panel band");
+   assert!(scalar_value(timeline,scalar_value(ordinary,z))>panel_back,"ruler/playhead depth {z} escaped behind-panel band");
   }
  }
 
@@ -1199,18 +1261,25 @@ impl Drop for Pipeline{fn drop(&mut self){unsafe{let a=self.api;for p in [self.r
   let july=Theme::parse(d.clone()).unwrap();
   for s in [&panel,&play,&note,&clip]{assert!(!sprite_is_2d(&july,s));}
   let mut handle=panel;handle[3]=[4.,700000.,0.,0.];
+  // July uses the baked gem shader, which tints the handle with mode.w.
+  // A user can still switch back to classic without losing the pigment.
+  assert!(!sprite_is_2d(&july,&handle));
+  let mut classic=d.clone();
+  classic["element_dimensions"]=json!({"surface:track:*":"2d"});
+  classic["element_shapes"]=json!({"surface:track:*":"classic"});
+  let custom=Theme::parse(classic).unwrap();
   for color in [0xff0000u32,0x00ff80,0x8080ff] {
    handle[3][3]=-((color+1)as f32);
-   let style=cardinal_style(&july,None,&handle).unwrap();
-   assert!(sprite_is_2d(&july,&handle));
+   let style=cardinal_style(&custom,None,&handle).unwrap();
+   assert!(sprite_is_2d(&custom,&handle));
    let rgb=crate::workstation::track_color::rgb(color);
    assert_eq!(style[0],[rgb[0]as f32,rgb[1]as f32,rgb[2]as f32,1.]);
-   assert_eq!(style[6][1],2.,"default handles use classic faces");
+   assert_eq!(style[6][1],2.,"custom handles use classic faces");
    assert_eq!(style[7],[0.;4],"classic handles need no gem image");
   }
   handle[3]=[4.,700000.,1.,-((0x123456u32+1)as f32)];
-  let selected=cardinal_style(&july,None,&handle).unwrap();
-  handle[3][2]=0.;let idle=cardinal_style(&july,None,&handle).unwrap();
+  let selected=cardinal_style(&custom,None,&handle).unwrap();
+  handle[3][2]=0.;let idle=cardinal_style(&custom,None,&handle).unwrap();
   for channel in 0..3 {assert!((selected[0][channel]-idle[0][channel]*1.2).abs()<0.00001);}
   d["element_dimensions"]=json!({"panel:panel_top":"2d","button:transport_play":"2d","surface:clip:audio:*":"2d"});
   d["panel_top"]=json!("2468ACFF");
@@ -1433,7 +1502,7 @@ fn cardinal_style(t:&crate::workstation::cardinal_theme::Theme,atlas:Option<&car
  let meter=mode[0]==8.||(mode[0]==3.&&id>=800000&&(id-800000)/256%3==2);
  let image=if m.gem{atlas.map(|a|a.image(&format!("{kind}:{target}"),(s[0][2]/s[0][3]).max(0.001))).unwrap_or([0.;4])}else{[0.;4]};
  if m.gem&&image[3]<0.5{return Err(format!("Cardinal crystal atlas is missing {kind}:{target}"));}
- let control_classic=matches!(mode[0] as u32,1|4) && sprite_overrides(t,s,kind,&target).0==Some(1);
+ let control_classic=matches!(mode[0] as u32,0|1|4) && sprite_overrides(t,s,kind,&target).0==Some(1);
  let classic=(control_classic || t.shape(kind,&target)=="classic" || (mode[0]==0. && crate::workstation::theme_studio::panel_surface(Some(&t.document),id).0>0))&&!m.gem&&!m.jelly
   && ((mode[0]==0.&&id<4)||kind=="button"||mode[0]==4.);
  // Classic handles use the saved track pigment directly. Their front/top/side

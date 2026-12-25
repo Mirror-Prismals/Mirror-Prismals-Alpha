@@ -24,10 +24,10 @@ impl Bank {
   for name in ["follow","learn","loop","drum_rack","audio_rays","keyboard","input_monitoring","meters","faders","arming","theatre","headset_view","settings","load","save","origami","noise_canceling"]{if !images.contains_key(name){return Err(format!("Missing workflow image: {name}"));}}
   // New artwork travels in a separate bank. A client opening an older
   // installed art pack can still draw each control with its original sprites.
-  const PANEL: [(&str, &str); 5] = [
+  const PANEL: [(&str, &str); 6] = [
       ("fit_panels", "settings"), ("animation", "piano_play"),
       ("track_top", "piano_direction"), ("track_bottom", "piano_direction"),
-      ("track_free", "piano_direction"),
+      ("track_free", "piano_direction"), ("edge_hover","settings"),
   ];
   const TILE: usize = 192;
   let byte_count = PANEL.len() * TILE * TILE * 4;
@@ -35,8 +35,12 @@ impl Bank {
   match std::fs::File::open(dir.join("panel-controls.rgba8")) {
       Ok(file) => {
           let read = file.take(byte_count as u64 + 1).read_to_end(&mut pixels).map_err(|e|e.to_string())?;
-          if read != byte_count {return Err("Invalid panel image storage".into());}
-          for (i,(name,_)) in PANEL.into_iter().enumerate() {
+          if read != byte_count && read != byte_count - TILE*TILE*4 {return Err("Invalid panel image storage".into());}
+          for (i,(name,fallback)) in PANEL.into_iter().enumerate() {
+              if i*TILE*TILE*4 == read {
+                  images.insert(name.to_owned(),images[fallback]);
+                  continue;
+              }
               let address=base.checked_add(first+i*TILE*TILE).ok_or("Panel address overflow")?;
               if address>u32::MAX as usize || address as f32 as usize!=address {
                   return Err("Invalid panel image address".into());
@@ -61,7 +65,7 @@ impl Bank {
  pub fn image(&self,label:&str)->Option<[f32;4]>{
   let name=match label {
    "LEARN"=>"learn","LOOP"=>"loop","DRUM RACK"=>"drum_rack","KEYBOARD"|"PIANO"|"CHORDS"=>"keyboard",
-   "FIT PANELS"=>"fit_panels","ANIMATE ON"|"ANIMATE OFF"=>"animation",
+   "EDGE HOVER"=>"edge_hover","FIT PANELS"=>"fit_panels","ANIMATE ON"|"ANIMATE OFF"=>"animation",
    "TRACK TOP"=>"track_top","TRACK BOTTOM"=>"track_bottom","TRACK FREE"=>"track_free",
    "LANE METERS"=>"meters","LANE FADERS"=>"faders","LANE ARMING"=>"arming",
    "CAMERAS"|"PLAYER VIEW"=>"headset_view","SETTINGS"=>"settings","LOAD"=>"load","SAVE"=>"save",s if s.starts_with("ORIGAMI")=>"origami",
@@ -82,7 +86,7 @@ mod tests {
         for label in ["FOLLOW ON","FOLLOW OFF","LEARN","LOOP","DRUM RACK","RAYS OFF","RAYS ON",
                       "KEYBOARD","INPUT ON","INPUT OFF","LANE METERS","LANE FADERS","LANE ARMING",
                       "SPEAKERS ON","SPEAKERS OFF","CAMERAS","PLAYER VIEW","LOAD","SAVE",
-                      "ORIGAMI: FIX","FIT PANELS","NOISE CANCEL","ANIMATE ON","ANIMATE OFF",
+                      "ORIGAMI: FIX","EDGE HOVER","FIT PANELS","NOISE CANCEL","ANIMATE ON","ANIMATE OFF",
                       "TRACK TOP","TRACK BOTTOM","TRACK FREE"] {
             let [address,w,h,_]=bank.image(label).unwrap_or_else(||panic!("No icon for {label}"));
             let first=(address as usize-base)*4;

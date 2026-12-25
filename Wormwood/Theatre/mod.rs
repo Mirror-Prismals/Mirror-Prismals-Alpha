@@ -14,6 +14,8 @@ pub(crate) mod waterpark;
 pub(crate) mod lighting;
 #[path="Cameras.rs"]
 pub(crate) mod cameras;
+#[path="Foundation.rs"]
+mod foundation;
 #[path="Basement.rs"]
 pub(crate) mod basement;
 // Metric theatre architecture and authored cabinet meshes, independent of terrain.
@@ -169,6 +171,7 @@ pub(crate) fn load(root:&Path)->Result<Venue,String> {
     venue.place_mesh(&asset,"computer",venue.computer_position,180.,0.)?;
     lighting::install(root,&mut venue.vertices)?;
     basement::install(&mut venue);
+    foundation::install(&mut venue);
     if length(sub(vector(&microphone["capsule_local"])?,sub(MICROPHONE_CAPSULE,MICROPHONE_BASE)))>1e-6 || microphone["forward"]!=json!([0,0,-1]) {return Err("microphone asset/listener pose mismatch".into());}
     venue.acoustic=Snapshot::parse(&venue.geometry_snapshot([0.;3]))?;
     if venue.vertices.len()/3>MAX_TRIANGLES {return Err(format!("theatre triangle budget exceeded: {}",venue.vertices.len()/3));}
@@ -179,6 +182,7 @@ impl Venue {
     pub fn add_approach(&mut self, outside_height:f64)->Result<(),String> {
         if !outside_height.is_finite() || !(-100.0..=0.).contains(&outside_height) {return Err("invalid foundation approach height".into());}
         self.ramp(Ramp{x:[-5.,5.],z:[-94.,-82.],y:[outside_height,0.]},STONE);
+        foundation::support_ramp(self,outside_height-0.1);
         self.revision=self.revision.wrapping_add(1);
         self.acoustic=Snapshot::parse(&self.geometry_snapshot([0.;3]))?;
         Ok(())

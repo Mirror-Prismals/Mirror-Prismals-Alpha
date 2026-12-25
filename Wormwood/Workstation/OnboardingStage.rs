@@ -28,7 +28,7 @@ impl Stage{
    if !next.piano{self.piano=None;}
   }
   self.age+=if dt.is_finite(){dt.clamp(0.,0.1)}else{0.};
-  for edge in Edge::ALL{let i=edge as usize;let fit_demo=next.key[0]==2&&next.key[1]<=1&&i>=2;let demo_open=!fit_demo||(self.age/3.).floor()as u64%2==0;motion.set_open(edge,next.panels[i]&&demo_open&&(self.age>=i as f64*0.09));}
+  for edge in Edge::ALL{let i=edge as usize;motion.set_open(edge,next.panels[i]&&(self.age>=i as f64*0.09));}
   Ok(changed||self.age<0.65)
  }
 }

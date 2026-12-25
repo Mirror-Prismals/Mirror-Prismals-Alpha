@@ -92,8 +92,11 @@ fn facing(n:vec3<f32>,ray:vec3<f32>)->vec3<f32>{return select(n,-n,dot(n,-ray)<0
     // and lighting work for fragments already hidden by the opaque scene.
     let opaque_depth=textureLoad(scene_depth,vec2<i32>(input.clip.xy),0);
     if((input.clip.z-opaque_depth)*u.micro_phase.w>0.0){discard;}
+    // Screen-space distortion must shrink with projected water depth.
+    let view_range=length(input.position-u.camera_time.xyz);
+    let detail=1.0-smoothstep(18.0,140.0,view_range);
     let ray=normalize(input.position-u.camera_time.xyz);var base=normalize(input.shading_normal);
-    let slope=optical_gradient(input.uv_flow.xy,uv_dx,uv_dy,i32(round(input.class_flags.x))<5)*amplitude(i32(round(input.class_flags.x)));
+    let slope=detail*optical_gradient(input.uv_flow.xy,uv_dx,uv_dy,i32(round(input.class_flags.x))<5)*amplitude(i32(round(input.class_flags.x)));
     if(abs(dot(normalize(input.geometric_normal),normalize(u.up_ripple_count.xyz)))>0.05){
         base=normalize(base/max(abs(dot(base,normalize(u.up_ripple_count.xyz))),0.0001)-u.tangent_u.xyz*slope.x-u.tangent_v.xyz*slope.y);
     }
@@ -108,11 +111,11 @@ fn facing(n:vec3<f32>,ray:vec3<f32>)->vec3<f32>{return select(n,-n,dot(n,-ray)<0
     let base_uv=clamp(input.clip.xy/resolution,vec2<f32>(0.001),vec2<f32>(0.999));
     let flags=u32(max(0.0,round(input.class_flags.y)));let covered=(flags&1u)!=0u;
     var local:vec3<f32>;
-    if(covered){local=textureSampleLevel(scene_color,scene_sampler,base_uv,0.0).rgb;}
+    if(covered || detail<=0.0){local=textureSampleLevel(scene_color,scene_sampler,base_uv,0.0).rgb;}
     else{
         let red=normalize((u.view*vec4<f32>(refract(ray,normal,1.0/1.31),0.0)).xyz);
         let blue=normalize((u.view*vec4<f32>(refract(ray,normal,1.0/1.35),0.0)).xyz);
-        let pixels=clamp(depth*22.0,1.0,96.0);
+        let pixels=clamp(depth*22.0,1.0,96.0)*detail*min(1.0,18.0/max(view_range,0.01));
         let red_uv=clamp(base_uv+vec2<f32>(red.x,red.y*u.resolution_murkiness.w)*pixels/resolution,vec2<f32>(0.001),vec2<f32>(0.999));
         let blue_uv=clamp(base_uv+vec2<f32>(blue.x,blue.y*u.resolution_murkiness.w)*pixels/resolution,vec2<f32>(0.001),vec2<f32>(0.999));
         let a=textureSampleLevel(scene_color,scene_sampler,red_uv,0.0).rgb;
@@ -131,9 +134,9 @@ fn facing(n:vec3<f32>,ray:vec3<f32>)->vec3<f32>{return select(n,-n,dot(n,-ray)<0
     let live=mix(u.sky_bottom_reflection.rgb,u.sky_top_neutral.rgb,elevation)*mix(1.0,0.22,night);
     let sky_weight=clamp(u.light_sky.w,0.0,1.0);let neutral_weight=(1.0-sky_weight)*clamp(u.sky_top_neutral.w,0.0,1.0);
     var opacity=sky_weight+neutral_weight;var sky=(neutral*neutral_weight+live*sky_weight)/max(opacity,0.0001);
-    if(u.sky_bottom_reflection.w>0.5&&!covered){
-        let uv=clamp(base_uv+vec2<f32>(reflected_view.x,reflected_view.y*u.resolution_murkiness.w)*0.03,vec2<f32>(0.001),vec2<f32>(0.999));
-        sky=mix(sky,textureSampleLevel(reflection_color,scene_sampler,uv,0.0).rgb,0.6);opacity=mix(opacity,1.0,0.6);
+    if(u.sky_bottom_reflection.w>0.5&&!covered&&detail>0.0){
+        let uv=clamp(base_uv+vec2<f32>(reflected_view.x,reflected_view.y*u.resolution_murkiness.w)*(0.03*detail),vec2<f32>(0.001),vec2<f32>(0.999));
+        sky=mix(sky,textureSampleLevel(reflection_color,scene_sampler,uv,0.0).rgb,0.6*detail);opacity=mix(opacity,1.0,0.6*detail);
     }
     // Preserve reflected colors without the later Cardinal blue tint.
     let fresnel=0.02+0.98*pow(1.0-max(dot(-ray,normal),0.0),5.0);
@@ -148,11 +151,11 @@ fn facing(n:vec3<f32>,ray:vec3<f32>)->vec3<f32>{return select(n,-n,dot(n,-ray)<0
         let along=dot(river_uv,direction);let side=dot(river_uv,across);let t=u.camera_time.w;
         let broad=sin(along*0.82-t*2.15+sin(side*0.31)*0.75);
         let fine=sin(along*1.73-t*3.41+sin(side*0.57+t*0.19));
-        color=clamp(color*(1.0+(broad*0.65+fine*0.35)*0.065),vec3<f32>(0.0),vec3<f32>(1.0));
+        color=clamp(color*(1.0+(broad*0.65+fine*0.35)*0.065*detail),vec3<f32>(0.0),vec3<f32>(1.0));
     }
     // RGB already contains transmitted scene plus Fresnel reflection.
     // The composite must use this complete result once; low layer alpha would
     // suppress refraction, waves and reflected highlights a second time.
-    if(u.tangent_v.w>0.5 && u.tangent_u.w<0.5){color=color*(1.0-smoothstep(24.0,34.0,length(input.position-u.camera_time.xyz)));}
+    if(u.tangent_v.w>0.5 && u.tangent_u.w<0.5){color=color*(1.0-smoothstep(24.0,34.0,view_range));}
     return vec4<f32>(color,1.0);
 }

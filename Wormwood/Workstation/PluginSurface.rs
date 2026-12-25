@@ -148,7 +148,9 @@ pub(crate) fn valid(v: &Value) -> bool {
                     }))
                     && (g["preview_images"].is_null() || g["preview_images"].as_array().is_some_and(|images| {
                         images.len()<=32 && images.iter().all(|image| rect(&image["rect"])
-                            && if image["keyboard_key"].is_null() {
+                            && if !image["rack_frame"].is_null() {
+                                (image.get("rack_plugin").is_none_or(Value::is_string) && image.get("rack_full").is_none_or(Value::is_boolean)) && image["rack_frame"].as_u64().is_some_and(|v|v>0) && image["keyboard_key"].is_null() && image["png"].is_null()
+                            } else if image["keyboard_key"].is_null() {
                                 (image["liquid_color"].is_null() || image["liquid_color"].as_u64().is_some_and(|n|n<=0xffffff))
                                     && image["png"].as_str().is_some_and(|data|data.len()<=4_194_304 && data.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'+'|b'/'|b'=')))
                             } else {

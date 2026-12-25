@@ -17,11 +17,19 @@ pub struct Tree {
     pub frame: Option<[V; 3]>,
 }
 impl Tree {
-    pub fn generate(site: Site, state: &PlantState, profile: Profile) -> Self {
+    /// Baked silhouettes use the same growth law without constructing a
+    /// branch graph just to discard it before the first draw.
+    pub(super) fn dimensions(site: Site, state: &PlantState, profile: Profile) -> Self {
         let maturity =
             (1. - (-state.age_years.max(0.) / profile.growth_years).exp()).clamp(0.04, 1.);
         let h = profile.mature_height * (0.78 + random(site.id, 9) * 0.40) * maturity;
         let spread = h * profile.crown_spread;
+        Self { site, height: h, crown_radius: spread, branches: Vec::new(), frame: None }
+    }
+    pub fn generate(site: Site, state: &PlantState, profile: Profile) -> Self {
+        let shape = Self::dimensions(site, state, profile);
+        let h = shape.height;
+        let spread = shape.crown_radius;
         let mut branches = Vec::new();
         let lean = [
             (random(site.id, 12) - 0.5) * h * 0.08,
@@ -124,20 +132,23 @@ impl Tree {
         )
     }
     pub fn wind(&self, point: V, time: f64) -> V {
-        if self.frame.is_some() { return point; }
+        self.wind_points([point], time)[0]
+    }
+    pub(super) fn wind_points<const N: usize>(&self, points: [V; N], time: f64) -> [V; N] {
+        if self.frame.is_some() { return points; }
         // Root remains fixed; the same continuous displacement field moves wood,
         // attached leaves and queried perches. Flutter is a separate leaf rotation.
-        let t = (point[1] / self.height.max(0.1)).clamp(0., 1.);
         let phase = random(self.site.id, 77) * 6.283185307;
         let gust = (time * 0.83 + phase).sin() * 0.65 + (time * 1.71 + phase * 0.7).sin() * 0.35;
-        add(
-            point,
-            [
+        let cross = (time * 0.63 + phase).sin();
+        points.map(|point| {
+            let t = (point[1] / self.height.max(0.1)).clamp(0., 1.);
+            add(point, [
                 self.height * 0.009 * t * t * gust,
                 0.,
-                self.height * 0.004 * t * t * (time * 0.63 + phase).sin(),
-            ],
-        )
+                self.height * 0.004 * t * t * cross,
+            ])
+        })
     }
     pub fn wind_normal(&self, point: V, normal: V, time: f64) -> V {
         if self.frame.is_some() { return unit(normal); }

@@ -8,13 +8,28 @@ struct Face {
     normal: V,
     inside: bool,
     auditorium_inside:bool,
+    auditorium_cullable:bool,
     uv: [[f64; 2]; 3],
     // Both sides are needed: the original shading normal faces the observer.
     lamp: [[[f64; 3]; 3]; 2],
     stage: [[f64;crate::theatre::lighting::COUNT];3],
 }
+// One projected rehearsal per mesh. A lighting cue can recolor fixtures and
+// their receiving faces, but cannot move the camera or change depth ordering.
+struct Rehearsal {
+    key: Value,
+    triangles: Vec<[f32;24]>,
+    receivers: Vec<(usize,usize)>, // source face, projected destination
+    relights: u64,
+}
+
+// A fixed-camera replay should increase this on every lighting update. A
+// reprojection replaces the stored pose and starts the count again at zero.
+pub(crate) fn venue_relights() -> u64 {
+    VENUE_CACHE.with(|cache|cache.borrow().rehearsal.as_ref().map_or(0, |r|r.relights))
+}
 #[derive(Default)]
-struct Cache { source: Vec<[f32; 7]>, faces: Vec<Face>, bounds:Vec<Bounds>, owner:Option<std::sync::Arc<crate::theatre::Venue>>,
+struct Cache { rehearsal:Option<Rehearsal>, source: Vec<[f32; 7]>, faces: Vec<Face>, bounds:Vec<Bounds>, owner:Option<std::sync::Arc<crate::theatre::Venue>>,
     exposure_origin:Option<V>,exposure:Vec<Option<f64>>,
     position_ids:Vec<usize>,projected:Vec<Option<([f32;3],[f32;4])>> }
 struct Bounds {min:V,max:V,begin:usize,end:usize,children:Option<[usize;2]>}
@@ -28,9 +43,9 @@ fn bounds(vertices:&[[f32;7]],begin:usize,end:usize,nodes:&mut Vec<Bounds>)->usi
 // The original room portal is in the front wall z=-58. Keep its complete potential
 // view cone by never applying this rejection from the front of that wall.
 fn auditorium_hidden(camera:V)->bool {
- // The new backstage doorway opens directly onto the rear basement stair.
- if camera[0].abs()<2.6 && (49.3..72.5).contains(&camera[2]) && camera[1]<7. {return false;}
- camera[2]>-57.3&&(camera[0].abs()>34.3||camera[2]>50.4||camera[1]>18.5||camera[1]< -0.2)
+ // Both stairwells and the lobby have sight lines into the auditorium.
+ // Keep the front portal visible from outside as well.
+ camera[2]>-57.3 && (camera[1]>19.5 || camera[0].hypot(camera[2])>78.)
 }
 fn reflected_bounds(min:V,max:V,plane:[V;2])->(V,V) {
  let n=unit(plane[0]);let mut low=[f64::INFINITY;3];let mut high=[f64::NEG_INFINITY;3];
@@ -48,8 +63,22 @@ fn visible_reflected_ranges(cache:&Cache,camera:V,projector:&super::projection::
   if let Some([a,b])=b.children{stack.push(b);stack.push(a);}else{ranges.push(b.begin..b.end);}
  }ranges
 }
-thread_local! { static CACHE: RefCell<Cache> = RefCell::new(Cache::default()); static CHAIR_CACHE: RefCell<Cache> = RefCell::new(Cache::default()); static LAB_CACHE:RefCell<Cache>=RefCell::new(Cache::default()); static ZOO_CACHE:RefCell<Cache>=RefCell::new(Cache::default()); }
+thread_local! {
+    // Each slot holds just one mesh. Projecting a camera housing through the
+    // venue slot would evict the whole theatre on every frame within 180 m.
+    // Only the immutable venue goes in VENUE_CACHE. Small props and arbitrary
+    // diagnostic meshes share one bounded scratch slot, even across worlds.
+    static VENUE_CACHE: RefCell<Cache> = RefCell::new(Cache::default());
+    static SCRATCH_CACHE: RefCell<Cache> = RefCell::new(Cache::default());
+    static CHAIR_CACHE: RefCell<Cache> = RefCell::new(Cache::default());
+    static LAB_CACHE: RefCell<Cache> = RefCell::new(Cache::default());
+    static ZOO_CACHE: RefCell<Cache> = RefCell::new(Cache::default());
+    #[cfg(test)]
+    static PREPARATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 fn prepare(vertices: &[[f32; 7]]) -> Cache {
+    #[cfg(test)]
+    PREPARATIONS.with(|count| count.set(count.get()+1));
     let faces = vertices.chunks_exact(3).map(|triangle| {
         let p: [V; 3] = std::array::from_fn(|i| std::array::from_fn(|j| triangle[i][j] as f64));
         let center = mul(add(add(p[0], p[1]), p[2]), 1. / 3.);
@@ -85,7 +114,11 @@ fn prepare(vertices: &[[f32; 7]]) -> Cache {
             shade
         }));
         let stage=p.map(|point|crate::theatre::lighting::weights(point,normal));
-        Face { center, normal, inside, auditorium_inside:!regional && center[0].abs()<35. && center[2]>-59. && center[2]<51. && center[1]>=-0.1 && center[1]<19., uv, lamp, stage }
+        // Centroid lighting classification cannot establish that a whole
+        // triangle is hidden. Roof and floor faces can span the room boundary.
+        let auditorium_cullable = !regional && p.iter().all(|v|
+            v[0].abs()<35. && v[2]>-59. && v[2]<51. && v[1]>=-0.1 && v[1]<19.);
+        Face { center, normal, inside, auditorium_cullable, auditorium_inside:!regional && center[0].abs()<35. && center[2]>-59. && center[2]<51. && center[1]>=-0.1 && center[1]<19., uv, lamp, stage }
     }).collect();
     let mut nodes=Vec::new();if !vertices.is_empty(){bounds(vertices,0,vertices.len()/3,&mut nodes);}
     // Exact float-bit identity: no welding tolerance or geometry changes.
@@ -94,10 +127,10 @@ fn prepare(vertices: &[[f32; 7]]) -> Cache {
         let next=positions.len();*positions.entry([v[0].to_bits(),v[1].to_bits(),v[2].to_bits()]).or_insert(next)
     }).collect();
     let projected=vec![None;positions.len()];
-    Cache { source: vertices.to_vec(), faces, bounds:nodes,owner:None,exposure_origin:None,exposure:Vec::new(),position_ids,projected }
+    Cache { rehearsal:None, source: vertices.to_vec(), faces, bounds:nodes,owner:None,exposure_origin:None,exposure:Vec::new(),position_ids,projected }
 }
 pub(super) fn project(origin: V, vertices: &[[f32; 7]], input: &Value) -> Result<Vec<[f32; 24]>,String> {
-    project_owned(origin,vertices,input,None)
+    project_cached(origin,vertices,input,None,&SCRATCH_CACHE)
 }
 pub(super) fn project_shared(origin:V,venue:&std::sync::Arc<crate::theatre::Venue>,input:&Value)->Result<Vec<[f32;24]>,String>{
     let mut out=Vec::new();project_shared_into(&mut out,origin,venue,input)?;Ok(out)
@@ -105,9 +138,10 @@ pub(super) fn project_shared(origin:V,venue:&std::sync::Arc<crate::theatre::Venu
 pub(super) fn project_shared_into(out:&mut Vec<[f32;24]>,origin:V,venue:&std::sync::Arc<crate::theatre::Venue>,input:&Value)->Result<(),String>{
     // Remote housings share the actual camera site's root and authored yaw.
     let eye=vector(&input["position"])?;
+    let cache_exposure=std::env::var("WORMWOOD_THEATRE_EXPOSURE_CACHE").as_deref()!=Ok("0");
     for site in crate::theatre::cameras::sites() {
         if length(sub(site.position,eye))>180. {continue;}
-        let mut vertices=Vec::new();
+        let mut vertices=Vec::with_capacity(108);
         let yaw=90.-site.yaw;
         for (center,size,color) in [([0.,-1.5,0.],[0.10,3.,0.10],[0.25,0.24,0.22]),([0.,0.,0.],[0.34,0.24,0.65],[0.6,0.63,0.67]),([0.,0.,0.34],[0.20,0.17,0.04],[0.025,0.028,0.03])] {
             let corners:[V;8]=std::array::from_fn(|i|{
@@ -116,10 +150,9 @@ pub(super) fn project_shared_into(out:&mut Vec<[f32;24]>,origin:V,venue:&std::sy
             });
             for f in [[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3],[0,2,3,1],[4,5,7,6]] {for t in [[0,1,2],[0,2,3]] {for i in t {let p=corners[f[i]];vertices.push([p[0] as f32,p[1] as f32,p[2] as f32,color[0],color[1],color[2],0.]);}}}
         }
-        out.extend(project([0.;3],&vertices,input)?);
+        project_cached_into([0.;3],&vertices,input,None,&SCRATCH_CACHE,cache_exposure,out)?;
     }
-    let cache_exposure=std::env::var("WORMWOOD_THEATRE_EXPOSURE_CACHE").as_deref()!=Ok("0");
-    project_cached_into(origin,&venue.vertices,input,Some(venue),&CACHE,cache_exposure,out)?;
+    project_cached_into(origin,&venue.vertices,input,Some(venue),&VENUE_CACHE,cache_exposure,out)?;
     if let Some(site)=&venue.laboratory {
         let camera=sub(vector(&input["position"])?,origin);
         for (center,mesh,cache) in [(site.lab,&site.lab_vertices,&LAB_CACHE),(site.zoo,&site.zoo_vertices,&ZOO_CACHE)] {
@@ -129,9 +162,6 @@ pub(super) fn project_shared_into(out:&mut Vec<[f32;24]>,origin:V,venue:&std::sy
     Ok(())
 }
 
-fn project_owned(origin:V,vertices:&[[f32;7]],input:&Value,owner:Option<&std::sync::Arc<crate::theatre::Venue>>)->Result<Vec<[f32;24]>,String>{
-    project_cached(origin,vertices,input,owner,&CACHE)
-}
 pub(super) fn project_chair(origin:V,vertices:&[[f32;7]],input:&Value)->Result<Vec<[f32;24]>,String>{
     project_cached(origin,vertices,input,None,&CHAIR_CACHE)
 }
@@ -161,7 +191,7 @@ fn project_cached_into(origin:V,vertices:&[[f32;7]],input:&Value,owner:Option<&s
     storage.with(|cache| {
         let mut cache = cache.borrow_mut();
         // Exact contents, not an address-only key: reloads and in-place edits invalidate.
-        // One bounded venue is retained; no per-frame lighting or camera snapshots.
+        // The rehearsal projection belongs to this same immutable mesh.
         let shared=owner.is_some_and(|v|cache.owner.as_ref().is_some_and(|old|std::sync::Arc::ptr_eq(v,old)));
         if !shared {
             if cache.source != vertices { *cache = prepare(vertices); }
@@ -176,52 +206,13 @@ fn project_cached_into(origin:V,vertices:&[[f32;7]],input:&Value,owner:Option<&s
             cache.exposure=vec![None;vertices.len()];cache.exposure_origin=Some(origin);
         }
         let cache=&mut *cache;
-        let reuse_projection=cache_exposure&&std::env::var("WORMWOOD_THEATRE_VERTEX_REUSE").as_deref()!=Ok("0");
-        cache.projected.fill(None);
-        let mut view=input.clone();view["position"]=serde_json::json!([0.,0.,0.]);
-        view["two_sided"]=serde_json::json!(true);
-        view["far"]=serde_json::json!(length(eye)+2.*crate::terrain::RADIUS);
-        let projector=super::projection::Projector::new(&view);
-        out.reserve(vertices.len()/3);
-        // Reflections may need faces outside the primary camera. Until their
-        // reflected frustum is supplied, retain the complete venue for water.
-        let cull=if input["retain_offscreen_reflections"].is_boolean(){input["retain_offscreen_reflections"]!=true}
-            else{input["water_instances"].as_array().is_none_or(Vec::is_empty)};
-        let planes:Vec<[V;2]>=serde_json::from_value(input["reflection_planes"].clone()).ok().filter(|p:&Vec<[V;2]>|p.len()<=16&&p.iter().all(|p|p.iter().flatten().all(|n|n.is_finite())&&length(p[0])>0.9)).unwrap_or_default();
-        let reflected=!planes.is_empty()&&std::env::var("WORMWOOD_REFLECTION_CULL").as_deref()!=Ok("0");
-        let hide_auditorium=std::env::var("WORMWOOD_AUDITORIUM_OCCLUSION").as_deref()!=Ok("0")
-            && auditorium_hidden(camera)&&(cull||!planes.is_empty())
-            && planes.iter().all(|plane|{let n=unit(plane[0]);auditorium_hidden(sub(camera,mul(n,2.*dot(n,sub(camera,plane[1])))))});
-
-        for range in visible_reflected_ranges(&cache,camera,&projector,cull||reflected,if reflected{&planes}else{&[]}) {
-        for index in range {
-            let triangle=&vertices[index*3..index*3+3];let face=&cache.faces[index];
-            if face.auditorium_inside&&hide_auditorium {continue;}
-            // The finite deep terrain mesh replaces the exterior surface. Keep
-            // subterranean slide/grotto faces without leaking the surface town
-            // through the intentionally unmeshed distant world.
-            if deep && triangle.iter().all(|v|crate::terrain::underground::local(add(origin,[v[0] as f64,v[1] as f64,v[2] as f64]))[1]>=-18.) {continue;}
-
+        // Share the exact full renderer's shading, including chromaticity,
+        // exposure, saturation and the fixture lenses. Only the first twelve
+        // projected components (clip-space positions) survive a light update.
+        let shade_face=|cache:&mut Cache,index:usize,projected:&mut [f32;24]| {
+            let triangle=&vertices[index*3..index*3+3];
+            let face=&cache.faces[index];
             let mut local=[[0.;6];3];
-            for (i,v) in triangle.iter().enumerate() {
-                let id=cache.position_ids[index*3+i];
-                if reuse_projection {
-                    let (relative,_) = *cache.projected[id].get_or_insert_with(||{
-                        let r=sub(std::array::from_fn(|j|v[j] as f64),camera).map(|x|x as f32);
-                        (r,projector.position(r))
-                    });
-                    local[i][..3].copy_from_slice(&relative);
-                } else {
-                    let r=sub(std::array::from_fn(|j|v[j] as f64),camera);
-                    for j in 0..3 {local[i][j]=r[j] as f32;}
-                }
-            }
-            let mut projected=if reuse_projection {
-                let mut face=[0.;24];
-                for i in 0..3 {face[i*4..i*4+4].copy_from_slice(&cache.projected[cache.position_ids[index*3+i]].unwrap().1);face[15+i*4]=1.;}
-                face
-            }else{projector.triangle(&local).unwrap()};
-            if cull && !super::projection::in_frustum(&projected) {continue;}
             let side = usize::from(dot(face.normal,sub(camera,face.center)) < 0.);
             let normal = if side == 0 { face.normal } else { mul(face.normal,-1.) };
             let tag = triangle[0][6];
@@ -310,9 +301,86 @@ fn project_cached_into(origin:V,vertices:&[[f32;7]],input:&Value,owner:Option<&s
             } else if tag>=100. && tag!=207. && tag!=208. && !(stage_active&&(201.0..=206.0).contains(&tag)) {let level=if blackout && face.inside {0.}else if face.auditorium_inside {house_level}else{1.};
                 let encoded=if (face.auditorium_inside || (blackout && face.inside)) && ((106.0..=113.0).contains(&tag)||(115.0..=120.0).contains(&tag)){tag+0.0009765625+(level.min(1.)/4.) as f32+if work_level>0. {0.5}else{0.}}else{tag};
                 for i in [15,19,23] {projected[i]=encoded;}}
+        };
+        // The live camera includes the current wall clock, air and sun on
+        // every cue. None affects visibility or projection. Keep the actual
+        // camera basis, clipping policy and static lighting in this key.
+        // Exterior faces below still follow the current sun on every relight.
+        let rehearsal_key=(stage_active && input["stage_rehearsal"]==true &&
+            std::env::var("WORMWOOD_WORKSTATION_WORLD_CACHE").as_deref()!=Ok("0")).then(||
+            serde_json::json!([origin,eye,input["yaw"],input["pitch"],input["right"],input["forward"],
+                input["up"],input["aspect"],input["near"],input["retain_offscreen_reflections"],
+                input["reflection_planes"],input["water_instances"].as_array().is_some_and(|v|!v.is_empty()),
+                fullbright,house_level,work_level,blackout]));
+        let base=out.len();
+        if let Some(mut saved)=cache.rehearsal.take().filter(|saved|rehearsal_key.as_ref()==Some(&saved.key)) {
+            out.extend_from_slice(&saved.triangles);
+            for &(index,destination) in &saved.receivers {
+                shade_face(cache,index,&mut out[base+destination]);
+            }
+            saved.relights=saved.relights.saturating_add(1);
+            cache.rehearsal=Some(saved);
+            return Ok(());
+        }
+        let mut receivers=Vec::new();
+        let reuse_projection=cache_exposure&&std::env::var("WORMWOOD_THEATRE_VERTEX_REUSE").as_deref()!=Ok("0");
+        cache.projected.fill(None);
+        let mut view=input.clone();view["position"]=serde_json::json!([0.,0.,0.]);
+        view["two_sided"]=serde_json::json!(true);
+        view["far"]=serde_json::json!(length(eye)+2.*crate::terrain::RADIUS);
+        let projector=super::projection::Projector::new(&view);
+        out.reserve(vertices.len()/3);
+        // Reflections may need faces outside the primary camera. Until their
+        // reflected frustum is supplied, retain the complete venue for water.
+        let cull=if input["retain_offscreen_reflections"].is_boolean(){input["retain_offscreen_reflections"]!=true}
+            else{input["water_instances"].as_array().is_none_or(Vec::is_empty)};
+        let planes:Vec<[V;2]>=serde_json::from_value(input["reflection_planes"].clone()).ok().filter(|p:&Vec<[V;2]>|p.len()<=16&&p.iter().all(|p|p.iter().flatten().all(|n|n.is_finite())&&length(p[0])>0.9)).unwrap_or_default();
+        let reflected=!planes.is_empty()&&std::env::var("WORMWOOD_REFLECTION_CULL").as_deref()!=Ok("0");
+        let hide_auditorium=std::env::var("WORMWOOD_AUDITORIUM_OCCLUSION").as_deref()!=Ok("0")
+            && auditorium_hidden(camera)&&(cull||!planes.is_empty())
+            && planes.iter().all(|plane|{let n=unit(plane[0]);auditorium_hidden(sub(camera,mul(n,2.*dot(n,sub(camera,plane[1])))))});
+
+        for range in visible_reflected_ranges(&cache,camera,&projector,cull||reflected,if reflected{&planes}else{&[]}) {
+        for index in range {
+            let triangle=&vertices[index*3..index*3+3];let face=&cache.faces[index];
+            if face.auditorium_cullable&&hide_auditorium {continue;}
+            // The finite deep terrain mesh replaces the exterior surface. Keep
+            // subterranean slide/grotto faces without leaking the surface town
+            // through the intentionally unmeshed distant world.
+            if deep && triangle.iter().all(|v|crate::terrain::underground::local(add(origin,[v[0] as f64,v[1] as f64,v[2] as f64]))[1]>=-18.) {continue;}
+
+            let mut local=[[0.;6];3];
+            for (i,v) in triangle.iter().enumerate() {
+                let id=cache.position_ids[index*3+i];
+                if reuse_projection {
+                    let (relative,_) = *cache.projected[id].get_or_insert_with(||{
+                        let r=sub(std::array::from_fn(|j|v[j] as f64),camera).map(|x|x as f32);
+                        (r,projector.position(r))
+                    });
+                    local[i][..3].copy_from_slice(&relative);
+                } else {
+                    let r=sub(std::array::from_fn(|j|v[j] as f64),camera);
+                    for j in 0..3 {local[i][j]=r[j] as f32;}
+                }
+            }
+            let mut projected=if reuse_projection {
+                let mut face=[0.;24];
+                for i in 0..3 {face[i*4..i*4+4].copy_from_slice(&cache.projected[cache.position_ids[index*3+i]].unwrap().1);face[15+i*4]=1.;}
+                face
+            }else{projector.triangle(&local).unwrap()};
+            if cull && !super::projection::in_frustum(&projected) {continue;}
+            if rehearsal_key.is_some() &&
+                (!face.inside || (201.0..=206.0).contains(&triangle[0][6]) ||
+                 face.stage.iter().flatten().any(|w| *w != 0.)) {
+                receivers.push((index,out.len()-base));
+            }
+            shade_face(cache,index,&mut projected);
             out.push(projected);
         }
         }
+        cache.rehearsal=rehearsal_key.map(|key|Rehearsal{
+            key, triangles:out[base..].to_vec(), receivers, relights:0
+        });
         Ok(())
     })
 }
@@ -419,6 +487,77 @@ fn textured_stage_wood_keeps_rehearsal_light_response() {
 }
 
 #[test]
+fn rehearsal_relighting_matches_fresh_geometry_for_every_material_and_pose() {
+    let origin=[0.,crate::terrain::RADIUS,0.];
+    let mut mesh=Vec::new();
+    for tag in [106.,300.,0.,201.,206.,207.,102.] {
+        mesh.extend([[-1.,3.02,30.,0.,0.,1.,tag],[1.,3.02,30.,1.,0.,1.,tag],[0.,3.02,32.,0.5,1.,1.,tag]]);
+    }
+    let mut view=serde_json::json!({"position":add(origin,[0.,7.,40.]),"yaw":0.,"pitch":-0.4,"aspect":1.6,"day_night":{"fraction":0.5},"stage_rehearsal":true});
+    // An exterior surface follows daylight, independently of the stage cue.
+    mesh.extend([[-1.,22.,30.,1.,1.,1.,0.],[1.,22.,30.,1.,1.,1.,0.],[0.,22.,32.,1.,1.,1.,0.]]);
+    // Keep the high exterior triangle in the comparison even when the camera
+    // is looking down at the stage. Without it this test covers only lamps.
+    view["retain_offscreen_reflections"]=serde_json::json!(true);
+    let mut previous_exterior=None;
+    let mut first=None;
+    let mut previous=None;
+    for (angle,color) in [(0.,[1.,0.,0.,1.]),(0.,[0.,0.,1.,0.5]),(0.2,[0.,1.,0.,1.]),(0.2,[0.;4])] {
+        view["yaw"]=serde_json::json!(angle);
+        let same_pose=previous==Some(angle);
+        previous=Some(angle);
+        view["calendar"]=serde_json::json!({"unix_seconds":if same_pose {43200.}else{0.}});
+        view["day_night"]["fraction"]=serde_json::json!(if same_pose {0.5}else{0.});
+        view["stage_lighting"]=serde_json::json!([color,color,color,color,color,color]);
+        let mut uncached=view.clone();
+        uncached["stage_rehearsal"]=serde_json::json!(false);
+        let expected=project_cached_inner(origin,&mesh,&uncached,None,&UNCACHED,true).unwrap();
+        let mut actual=vec![[0.;24]]; // An earlier mesh already filled a slot.
+        project_cached_into(origin,&mesh,&view,None,&SCRATCH_CACHE,true,&mut actual).unwrap();
+        let enabled=std::env::var("WORMWOOD_WORKSTATION_WORLD_CACHE").as_deref()!=Ok("0");
+        SCRATCH_CACHE.with(|cache|assert_eq!(cache.borrow().rehearsal.as_ref().map(|r|r.relights),
+            enabled.then_some(u64::from(same_pose))));
+        assert_eq!(actual.len(),1+mesh.len()/3);
+        let exterior=actual.last().unwrap()[12];
+        if same_pose {assert_ne!(previous_exterior,Some(exterior));}
+        previous_exterior=Some(exterior);
+        assert_eq!(&actual[1..],expected.as_slice());
+        assert_eq!(actual[0],[0.;24]);
+        if let Some(red)=&first {assert_ne!(red,&actual);} else {first=Some(actual);}
+    }
+}
+
+#[test]
+fn crossing_camera_range_keeps_the_venue_prepared() {
+    let mut venue=crate::theatre::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    // Keep the fixture small while exercising the real housing and shared-owner path.
+    venue.vertices.truncate(3);
+    venue.laboratory=None;
+    let venue=std::sync::Arc::new(venue);
+    let origin=crate::theatre::cameras::sites()[0].position;
+    let view=|distance:f64| serde_json::json!({
+        "position":add(origin,[0.,0.,distance]),"yaw":0.,"pitch":0.,"aspect":1.6,
+        "day_night":{"fraction":0.5},"retain_offscreen_reflections":true
+    });
+    let outside=project_shared(origin,&venue,&view(181.)).unwrap();
+    let inside=project_shared(origin,&venue,&view(179.)).unwrap();
+    assert_eq!(inside.len(),outside.len()+36);
+    let builds=PREPARATIONS.with(|count| count.get());
+    for _ in 0..2 {
+        assert_eq!(project_shared(origin,&venue,&view(181.)).unwrap(),outside);
+        assert_eq!(project_shared(origin,&venue,&view(179.)).unwrap(),inside);
+    }
+    PREPARATIONS.with(|count| assert_eq!(count.get(),builds));
+
+    // Compare the output with independent projections, including the original
+    // housing-first draw order and its world-space rather than local origin.
+    let housing=SCRATCH_CACHE.with(|slot|slot.borrow().source.clone());
+    let mut expected=project_cached_inner([0.;3],&housing,&view(179.),None,&UNCACHED,false).unwrap();
+    expected.extend(project_cached_inner(origin,&venue.vertices,&view(179.),None,&UNCACHED,false).unwrap());
+    assert_eq!(inside,expected);
+}
+
+#[test]
 fn cached_venue_matches_uncached_across_views_light_and_replacement() {
     let venue = crate::theatre::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut vertices = venue.vertices.clone();
@@ -499,7 +638,11 @@ fn cached_exposure_follows_changed_world_placement() {
  #[test]fn auditorium_interior_and_front_portal_are_preserved(){
   assert!(!auditorium_hidden([0.,10.,0.]));assert!(!auditorium_hidden([0.,12.,-100.]));
   assert!(!auditorium_hidden([120.,30.,-60.]));
-  assert!(auditorium_hidden([580.,80.,355.]));assert!(auditorium_hidden([0.,30.,0.]));assert!(auditorium_hidden([0.,-5.,0.]));
+  assert!(auditorium_hidden([580.,80.,355.]));assert!(auditorium_hidden([0.,30.,0.]));assert!(!auditorium_hidden([0.,-5.,0.]));
+  for i in 0..=24 {
+   let t=i as f64;
+   assert!(!auditorium_hidden([38.,1.7-t/4.,-60.+t]));
+  }
  }
 }
 

@@ -266,6 +266,7 @@ enum Gesture {
 }
 #[derive(Debug)]
 pub(crate) struct State {
+    warp_tools: bool,
     editor_targets:bool,
     pub editor_style:u8,
     pub horizontal:bool,
@@ -299,6 +300,7 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            warp_tools: super::WARP_EDITOR_ENABLED,
             page: Page::Mixer,
             editor_tab: EditorTab::Waveform,
             editor_targets:false,editor_style:0,horizontal:false,external_pages:false,mixer_scroll: 0.,
@@ -382,6 +384,12 @@ impl State {
         }
     }
     pub(crate) fn sync(&mut self, context: &Context) {
+        if !self.warp_tools && self.editor_tab == EditorTab::Warp {
+            self.editor_tab = EditorTab::Waveform;
+            self.warp_selected = None;
+            self.warp_selection.clear();
+            self.gesture = None;
+        }
         if self.plugin_nav_selected != context.plugin_track_index {
             self.plugin_nav_selected = context.plugin_track_index;
             if context.plugin_track_index < self.plugin_nav_start || context.plugin_track_index >= self.plugin_nav_start + 3 {
@@ -477,9 +485,11 @@ impl State {
             Page::DrumRack => {},
             Page::Plugins => {
                 if context.plugin_track_count>0 {
-                    let w=(panel.w*0.3).clamp(96.,206.);
+                    // Keep the label on the upper bevel, away from the B/X
+                    // buttons above individual stock insert faces.
+                    let w=(panel.w*0.3).clamp(96.,206.).min((panel.w-48.).max(0.));
                     add(ControlId::SelectPluginTrack(context.plugin_track_index), "INSERTS",
-                        Rect{x:panel.x+panel.w-w-32.,y:panel.y+8.,w,h:24.},false,true);
+                        Rect{x:panel.x+panel.w-w-18.,y:panel.y+2.,w,h:16.},false,w>0.);
                 }
             }
             Page::Mixer => {
@@ -564,6 +574,8 @@ impl State {
                     );
                     add(ControlId::SelectTrack(track.id.clone()), &track.label,
                         Rect{x:column+20.,y,w:40.,h:housing_height},false,true);
+                    add(ControlId::SelectTrack(track.id.clone()), &track.label,
+                        Rect{x:column-4.,y:meter_y,w:18.,h:meter_height},false,true);
                 }
                 let master_start =
                     left + self.mixer_scroll + (context.tracks.len() as f64 * MIXER_STRIP_PITCH + 56.).max(content.w - context.buses.iter().map(|b|if b["kind"]!="matrix"{120.}else{80.}).sum::<f64>());
@@ -580,10 +592,11 @@ impl State {
                         let r=Rect{x:master_start+column as f64*master_spacing,y:master_y,w:10.,h:master_height};
                         let level=bus["meter"][ch].as_f64().unwrap_or(0.);
                         let name=bus["name"].as_str().unwrap_or(id);
-                        let label=if bus["kind"]=="channel"{format!("CH{}",if ch==0{"L"}else{"R"})}else if channels==2{format!("MX{}{}",context.buses.iter().filter(|b|b["kind"]=="mix").position(|b|b["id"]==id).unwrap_or(0)+1,if ch==0{"L"}else{"R"})}else{format!("M{}",bus["input"].as_str().unwrap_or("?"))};
-                        let _=name;
+                        let label=if channels==1 {name.to_owned()} else {
+                            format!("{name} {}", if ch==0 {"L"} else {"R"})
+                        };
                         result.master_meters.push((label.clone(),r,level));
-                        add(ControlId::SelectBus(id.into()),&label,Rect{x:r.x-10.,y:meter_y,w:30.,h:meter_height},context.selected_bus.as_deref()==Some(id),true);
+                        add(ControlId::SelectBus(id.into()),&label,Rect{x:r.x-12.,y:meter_y,w:34.,h:meter_height+20.},context.selected_bus.as_deref()==Some(id),true);
                         column+=1;
                     }
                     add(ControlId::Mute(id.into()), "M", Rect{x:master_start+(column-1) as f64*master_spacing+28.,y:mute_y,w:mute_size,h:mute_size},bus["mute"]==true,mute_size>0.);
@@ -614,6 +627,7 @@ impl State {
                 .into_iter()
                 .enumerate()
                 {
+                    if !self.warp_tools {continue;}
                     if tab==EditorTab::Warp && (context.rack_channel.is_some()||context.pad_sample.is_some()){continue;}
                     add(
                         id,
@@ -628,15 +642,16 @@ impl State {
                         tab != EditorTab::Spectral && (context.pad_sample.is_none() || tab==EditorTab::Waveform),
                     );
                 }
-                let context_label=context.rack_channel.map(|channel|format!("PAD {:02} >",channel+1)).unwrap_or_else(||"TIMELINE >".into());
-                add(ControlId::EditorContext,&context_label,Rect{x:left,y,w:100.,h:30.},false,true);
-                add(ControlId::EditorStyle,["WHITE","LASER ENGRAVED","CARDINAL","PCM RGB","LIQUID INK"][self.editor_style as usize],Rect{x:left,y,w:100.,h:30.},false,true);
+                let context_label=context.rack_channel.map(|channel|format!("PAD {:02}",channel+1)).unwrap_or_else(||"TIMELINE".into());
+                add(ControlId::EditorContext,&context_label,Rect{x:left,y,w:100.,h:30.},self.editor_targets,true);
+                let style = ["WHITE","LASER ENGRAVED","CARDINAL","PCM RGB","LIQUID INK"][self.editor_style as usize];
+                add(ControlId::EditorStyle,&format!("DISPLAY  {style}"),Rect{x:left,y,w:100.,h:30.},false,true);
                 if self.editor_tab==EditorTab::Waveform && context.rack_channel.is_some(){
                     for (i,name) in ["MODE","BANK","PLAY / STOP","LOAD","BPM -","BPM +","STEP PITCH","PITCH OK","OCT -","OCT +"].iter().enumerate(){
                         add(ControlId::RackTool(i as u8),name,Rect{x:left,y,w:92.,h:30.},false,true);
                     }
                 }
-                for (i,id,label) in [(0,ControlId::ZoomOut,"-"),(1,ControlId::ZoomIn,"+")] {
+                for (i,id,label) in [(0,ControlId::ZoomOut,"ZOOM OUT"),(1,ControlId::ZoomIn,"ZOOM IN")] {
                     add(id,label,Rect{x:left+212.+i as f64*54.,y,w:48.,h:30.},false,valid);
                 }
                 if valid && self.editor_tab == EditorTab::Waveform {
@@ -644,7 +659,7 @@ impl State {
                         add(ControlId::PadReset,"FULL SAMPLE",Rect{x:left,y:controls_y,w:140.,h:28.},false,true);
                     }else{
                     if let Some(c)=context.selected_audio.as_ref().filter(|c|c.trackless){
-                        let label=context.buses.iter().find(|b|b["id"]==c.output).map(|b|if b["kind"]=="matrix"{format!("TO {}",b["input"].as_str().unwrap_or("?"))}else{format!("TO {}",b["name"].as_str().unwrap_or("CHANNEL"))}).unwrap_or("TO OFF".into());
+                        let label=context.buses.iter().find(|b|b["id"]==c.output).map(|b|format!("TO {}",b["name"].as_str().unwrap_or("CHANNEL"))).unwrap_or("TO OFF".into());
                         add(ControlId::ClipOutput,&label.chars().take(16).collect::<String>(),Rect{x:left+604.,y:controls_y,w:124.,h:28.},false,true);
                     }
                     let c=context.selected_audio.as_ref().unwrap();
@@ -658,11 +673,11 @@ impl State {
                     }
                 }
                 }
-                if valid && context.pad_sample.is_none() && matches!(self.editor_tab,EditorTab::Waveform|EditorTab::Warp) {
+                if self.warp_tools && valid && context.pad_sample.is_none() && matches!(self.editor_tab,EditorTab::Waveform|EditorTab::Warp) {
                     add(ControlId::ClipBeatOne,"SET BEAT 1 HERE",Rect{x:left+if self.editor_tab==EditorTab::Warp{614.}else{734.},y:controls_y,w:142.,h:28.},false,
                         context.selected_audio.as_ref().is_some_and(|c|c.loop_range.is_none())&&self.wave_selection.is_some());
                 }
-                if valid && self.editor_tab == EditorTab::Warp {
+                if self.warp_tools && valid && self.editor_tab == EditorTab::Warp {
                     let enabled = context
                         .selected_audio
                         .as_ref()
@@ -680,7 +695,7 @@ impl State {
                         valid,
                     );
                 }
-                if valid && self.editor_tab == EditorTab::Warp {
+                if self.warp_tools && valid && self.editor_tab == EditorTab::Warp {
                     for (id,label,offset,width) in [(ControlId::WarpPitchDown,"PITCH -1",124.,86.),(ControlId::WarpPitchUp,"PITCH +1",216.,86.),(ControlId::WarpAdd,"ADD MARK",308.,90.),(ControlId::WarpRemove,"REMOVE",404.,86.),(ControlId::WarpBpm,"BPM",496.,112.)] {
                         let enabled = context.selected_audio.as_ref().is_some_and(|c| {
                             if !c.warp_enabled { return false; }
@@ -791,7 +806,8 @@ impl State {
             let mut row_y=face.y;
             for control in &mut result.controls {
                 if matches!(control.id,ControlId::SelectPage(_)){continue;}
-                let width=(control.label.len() as f64*8.+18.).clamp(32.,156.).min(face.w);
+                let padding = if control.id == ControlId::EditorContext { 38. } else { 22. };
+                let width = (control.label.chars().count() as f64 * 7. + padding).clamp(42., 180.).min(face.w);
                 if x>face.x && x+width>face.x+face.w{x=face.x;row_y+=30.;}
                 control.rect=Rect{x,y:row_y,w:width,h:26.};
                 x+=width+5.;
@@ -1078,6 +1094,12 @@ impl State {
         result
     }
     fn activate(&mut self, id: ControlId, context: &Context, result: &mut Vec<Action>) {
+        if !self.warp_tools && matches!(id, ControlId::Warp | ControlId::WarpToggle |
+            ControlId::WarpPitchDown | ControlId::WarpPitchUp | ControlId::WarpAdd |
+            ControlId::WarpRemove | ControlId::WarpBpm | ControlId::WarpSelectAll |
+            ControlId::ClipBeatOne) {
+            return;
+        }
         match id {
             ControlId::CapturePrevious|ControlId::CaptureNext=>{
                 let keys:Vec<_>=self.capture_status["sources"].as_array().into_iter().flatten().filter_map(|s|s["key"].as_str()).collect();
@@ -1436,6 +1458,9 @@ mod tests {
                 let layout=state.layout(panel,&context);
                 for fader in &layout.faders {
                     for meter in fader.meters {
+                        let center = [meter.x + meter.w * 0.5, meter.y + meter.h * 0.5];
+                        assert_eq!(layout.hit(center).map(|c| &c.id),
+                            Some(&ControlId::SelectTrack(fader.track.clone())));
                         if horizontal {
                             assert_eq!(meter.x,panel.x+24.);
                             assert_eq!(meter.w,expected_height);
@@ -1508,7 +1533,11 @@ mod tests {
     fn inserts_have_one_selector_even_for_large_sessions() {
         let mut c=context();c.plugin_track_count=32;c.plugin_track_index=7;
         let mut s=State{page:Page::Plugins,..Default::default()};
-        assert_eq!(s.layout(panel(),&c).controls.iter().filter(|c|matches!(c.id,ControlId::SelectPluginTrack(_))).count(),1);
+        let layout=s.layout(panel(),&c);
+        let selectors=layout.controls.iter().filter(|c|matches!(c.id,ControlId::SelectPluginTrack(_))).collect::<Vec<_>>();
+        assert_eq!(selectors.len(),1);
+        let r=selectors[0].rect;
+        assert!(r.y>=panel().y && r.y+r.h<=panel().y+18.,"selector stays on the upper bevel");
         assert!(matches!(click(&mut s,&c,ControlId::SelectPluginTrack(7)).as_slice(),[Action::SelectPluginTrack(7)]));
     }
     #[test]
@@ -1817,6 +1846,19 @@ mod tests {
 
     }
     #[test]
+    fn alpha_waveform_hides_warp_even_for_existing_maps() {
+        let mut c = context();
+        c.selected_audio.as_mut().unwrap().warp_enabled = true;
+        let mut state = State {page: Page::ClipEditor, ..Default::default()};
+        let mut actions = Vec::new();
+        state.activate(ControlId::Warp, &c, &mut actions);
+        assert!(actions.is_empty());
+        assert_eq!(state.editor_tab, EditorTab::Waveform);
+        for control in state.layout(panel(), &c).controls {
+            assert!(!matches!(control.id, ControlId::Warp | ControlId::ClipBeatOne | ControlId::Waveform));
+        }
+    }
+    #[test]
     fn warp_marker_actions_require_an_editable_selection() {
         let mut c=context();
         let clip=c.selected_audio.as_mut().unwrap();
@@ -1825,7 +1867,7 @@ mod tests {
             {"source_frame":1000.,"destination_beat":0.},
             {"source_frame":25000.,"destination_beat":1.},
             {"source_frame":49000.,"destination_beat":2.}]});
-        let mut s=State{page:Page::ClipEditor,editor_tab:EditorTab::Warp,..Default::default()};
+        let mut s=State{page:Page::ClipEditor,editor_tab:EditorTab::Warp,warp_tools:true,..Default::default()};
         assert!(click(&mut s,&c,ControlId::WarpAdd).is_empty());
         s.wave_selection=Some([0.25,0.25]);
         let out=click(&mut s,&c,ControlId::WarpAdd);
@@ -1868,11 +1910,15 @@ mod tests {
         let mut s = State::default();
         let labels = |layout: Layout| layout.master_meters.into_iter().map(|m| m.0).collect::<Vec<_>>();
         c.buses = session.buses.snapshot().as_array().unwrap().clone();
-        assert_eq!(labels(s.layout(panel(), &c)), ["ML", "MS", "MFF", "MR"]);
+        assert_eq!(labels(s.layout(panel(), &c)), ["M1", "M2", "M3", "M4"]);
+        c.buses[0]["input"]=serde_json::json!("FF");
+        assert_eq!(labels(s.layout(panel(), &c))[0],"M1");
+        c.buses[0]["name"]=serde_json::json!("Drums");
+        assert_eq!(labels(s.layout(panel(), &c))[0],"Drums");
         // A stereo pair appears only when the user adds a listening bus.
         super::super::buses::patch_test_mix(&mut session, "listen", &[]);
         c.buses = session.buses.snapshot().as_array().unwrap().clone();
-        assert_eq!(labels(s.layout(panel(), &c)), ["ML", "MS", "MFF", "MR", "MX1L", "MX1R"]);
+        assert_eq!(labels(s.layout(panel(), &c)), ["M1", "M2", "M3", "M4", "listen L", "listen R"]);
         s.update(
             &Input {
                 pointer: Some([200., 600.]),
@@ -1917,9 +1963,9 @@ mod tests {
  fn panel()->Rect{Rect{x:0.,y:0.,w:900.,h:300.}}
  fn pointer(p:[f64;2],left:bool)->Input{Input{pointer:Some(p),left,focused:true,..Default::default()}}
  fn click(s:&mut State,c:&Context,id:ControlId)->Vec<Action>{let r=s.layout(panel(),c).controls.into_iter().find(|x|x.id==id).unwrap().rect;let p=[r.x+r.w*0.5,r.y+r.h*0.5];s.update(&pointer(p,true),panel(),c);s.update(&pointer(p,false),panel(),c)}
- #[test]fn warp_select_all_delete_keeps_only_fixed_endpoints(){let c=context();let mut s=State{page:Page::ClipEditor,editor_tab:EditorTab::Warp,..Default::default()};s.sync(&c);let mut input=pointer([200.,150.],false);input.select_all=true;s.update(&input,panel(),&c);assert_eq!(s.warp_selection,vec![1]);input.select_all=false;input.delete=true;let out=s.update(&input,panel(),&c);assert!(matches!(&out[0],Action::ClipEdit{hook:"WorkstationDataSystem.SetWarpMap",input,..}if input["markers"].as_array().unwrap().len()==2));}
+ #[test]fn warp_select_all_delete_keeps_only_fixed_endpoints(){let c=context();let mut s=State{page:Page::ClipEditor,editor_tab:EditorTab::Warp,warp_tools:true,..Default::default()};s.sync(&c);let mut input=pointer([200.,150.],false);input.select_all=true;s.update(&input,panel(),&c);assert_eq!(s.warp_selection,vec![1]);input.select_all=false;input.delete=true;let out=s.update(&input,panel(),&c);assert!(matches!(&out[0],Action::ClipEdit{hook:"WorkstationDataSystem.SetWarpMap",input,..}if input["markers"].as_array().unwrap().len()==2));}
 
- #[test]fn warp_drag_previews_then_commits_and_revision_change_cancels(){let c=context();let mut s=State{page:Page::ClipEditor,editor_tab:EditorTab::Warp,..Default::default()};let view=s.layout(panel(),&c).view;let p=[view.x+view.w*0.5,view.y+view.h*0.5];assert!(s.update(&pointer(p,true),panel(),&c).is_empty());assert!(s.update(&pointer([p[0]+20.,p[1]],true),panel(),&c).is_empty());assert!(s.warp_preview().is_some());let out=s.update(&pointer([p[0]+20.,p[1]],false),panel(),&c);assert!(matches!(&out[0],Action::ClipEdit{revision:7,hook:"WorkstationDataSystem.SetWarpMap",input,..}if input["markers"][1]["source_frame"]==24000. && input["markers"][1]["destination_seconds"].as_f64().unwrap()>0.5));s.update(&pointer(p,true),panel(),&c);let mut changed=c.clone();changed.revision+=1;assert!(s.update(&pointer(p,false),panel(),&changed).is_empty());assert!(s.warp_preview().is_none());let out=click(&mut s,&changed,ControlId::WarpPitchUp);assert!(matches!(&out[0],Action::ClipEdit{input,..}if input["transpose_semitones"]==1.));}
+ #[test]fn warp_drag_previews_then_commits_and_revision_change_cancels(){let c=context();let mut s=State{page:Page::ClipEditor,editor_tab:EditorTab::Warp,warp_tools:true,..Default::default()};let view=s.layout(panel(),&c).view;let p=[view.x+view.w*0.5,view.y+view.h*0.5];assert!(s.update(&pointer(p,true),panel(),&c).is_empty());assert!(s.update(&pointer([p[0]+20.,p[1]],true),panel(),&c).is_empty());assert!(s.warp_preview().is_some());let out=s.update(&pointer([p[0]+20.,p[1]],false),panel(),&c);assert!(matches!(&out[0],Action::ClipEdit{revision:7,hook:"WorkstationDataSystem.SetWarpMap",input,..}if input["markers"][1]["source_frame"]==24000. && input["markers"][1]["destination_seconds"].as_f64().unwrap()>0.5));s.update(&pointer(p,true),panel(),&c);let mut changed=c.clone();changed.revision+=1;assert!(s.update(&pointer(p,false),panel(),&changed).is_empty());assert!(s.warp_preview().is_none());let out=click(&mut s,&changed,ControlId::WarpPitchUp);assert!(matches!(&out[0],Action::ClipEdit{input,..}if input["transpose_semitones"]==1.));}
 }
 
 #[cfg(test)]mod waveform_bar_tests {
@@ -1939,7 +1985,7 @@ mod tests {
   assert!(s.layout(panel,&context).controls.iter().any(|c|c.id==ControlId::ClipOutput&&c.label=="TO L"));
   let mut actions=Vec::new();s.activate(ControlId::ClipOutput,&context,&mut actions);
   assert!(matches!(&actions[0],Action::ClipEdit{hook:"WorkstationDataSystem.SetClipRouting",input,..}if input["output"]=="channel"));
-  s.editor_tab=EditorTab::Warp;assert!(!s.layout(panel,&context).controls.iter().any(|c|c.id==ControlId::ClipOutput));
+  s.warp_tools=true;s.editor_tab=EditorTab::Warp;assert!(!s.layout(panel,&context).controls.iter().any(|c|c.id==ControlId::ClipOutput));
  }
 }
 
@@ -1957,7 +2003,7 @@ fn warp_source_at(clip:&AudioClip,seconds:f64)->f64 {
  use super::*;use serde_json::json;
  #[test]fn bpm_drag_is_continuous_previews_and_commits_once(){
   let mut clip=AudioClip{loop_range:None,trackless:false,output:String::new(),id:"c".into(),source_offset:0,frames:48000,sample_rate:48000,gain:1.,start_seconds:0.,warp_enabled:true,spectral_masks:0,warp:json!({"bpm":120.,"markers":[{"source_frame":0.,"destination_beat":0.,"destination_seconds":0.},{"source_frame":48000.,"destination_beat":2.,"destination_seconds":1.}]})};
-  let c=Context{revision:7,selected_audio:Some(clip.clone()),..Default::default()};let panel=Rect{x:0.,y:0.,w:1000.,h:400.};let mut s=State{page:Page::ClipEditor,editor_tab:EditorTab::Warp,..Default::default()};
+  let c=Context{revision:7,selected_audio:Some(clip.clone()),..Default::default()};let panel=Rect{x:0.,y:0.,w:1000.,h:400.};let mut s=State{page:Page::ClipEditor,editor_tab:EditorTab::Warp,warp_tools:true,..Default::default()};
   let rect=s.layout(panel,&c).controls.iter().find(|c|c.id==ControlId::WarpBpm).unwrap().rect;let p=[rect.x+rect.w/2.,rect.y+rect.h/2.];
   assert!(s.update(&Input{pointer:Some(p),left:true,focused:true,..Default::default()},panel,&c).is_empty());
   let moved=[p[0],p[1]-10.];assert!(s.update(&Input{pointer:Some(moved),left:true,focused:true,..Default::default()},panel,&c).is_empty());assert_eq!(s.warp_bpm_preview().unwrap().1,121.5);

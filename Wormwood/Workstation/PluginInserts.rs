@@ -11,6 +11,12 @@ use super::{
 use crate::host::Host;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
+#[path="StockPanel.rs"]
+pub(crate) mod rack;
+fn rack_width(insert:&Value)->Option<f64>{
+    if rack::available(insert){return Some(match insert["plugin_id"].as_str(){Some("hyacinth")=>618.,Some("starried")=>600.,Some("color-distortion"|"color-distortion-midi")=>696.,_=>660.});}
+    None
+}
 
 /// Screen-space extent of the connected assembly, measured relative to the
 /// socket face. The cable is real geometry now, not Cardinal's painted offset.
@@ -148,12 +154,12 @@ impl Layout {
         if self.vertical{
             let mut y=self.top+scroll;
             for p in inserts.iter().take(index){y+=if inline_stock(p)||super::color_distortion::is_inline(p){132.*self.scale+20.}else{self.size+24.};}
-            let wide=inserts.get(index).is_some_and(|p|inline_stock(p)||super::color_distortion::is_inline(p));
+            let wide=inserts.get(index).is_some_and(|p|rack::available(p)||inline_stock(p)||super::color_distortion::is_inline(p));
             return Slot{rect:[self.viewport[0],y,if wide{self.viewport[2]}else{self.size},if wide{132.*self.scale}else{self.size}],index};
         }
         let mut x = self.viewport[0] - self.footprint[0] * self.size + scroll;
         for p in inserts.iter().take(index) {
-            x += if inline_stock(p) {
+            x += if let Some(width)=rack_width(p){(width+20.)*self.scale} else if inline_stock(p) {
                 230. * self.scale + 20. * self.scale
             } else if super::color_distortion::is_inline(p) {
                 360. * self.scale + 20. * self.scale
@@ -163,7 +169,7 @@ impl Layout {
         }
         let stock = inserts.get(index).is_some_and(|p| inline_stock(p));
         let inline=inserts.get(index).is_some_and(super::color_distortion::is_inline);
-        let width = if stock { 230. * self.scale } else if inline {360.*self.scale} else { self.size };
+        let width = if let Some(w)=inserts.get(index).and_then(rack_width){w*self.scale} else if stock { 230. * self.scale } else if inline {360.*self.scale} else { self.size };
         let height = if stock { 132. * self.scale } else if inline {132.*self.scale} else { self.size };
         Slot {
             rect: [x, self.top + self.size * 0.5 - height * 0.5, width, height],
@@ -293,9 +299,16 @@ pub(crate) fn layout(
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
     Insert(u64),
+    Presentation(u64),
     Navigation(usize),
     StockBypass(u64),
     StockRemove(u64),
+}
+fn presentation_button(slot: &Value, scale: f64) -> Option<[f64; 4]> {
+    let [x, y, w, _] = serde_json::from_value::<[f64; 4]>(slot["rect"].clone()).ok()?;
+    let [_, top, _, _] = serde_json::from_value::<[f64; 4]>(slot["clip"].clone()).ok()?;
+    let width = w.min(124. * scale);
+    (width > 0.).then_some([x + (w - width) * 0.5, (y - 24. * scale).max(top), width, 20. * scale])
 }
 struct Press {
     target: Target,
@@ -319,6 +332,7 @@ pub(crate) struct Ui {
     mixer: bool,
     shared_navigation: bool,
     selected_insert: Option<u64>,
+    generic_controls: std::collections::BTreeSet<u64>,
     hover: Option<u64>,
     press: Option<Press>,
     previous_delete: bool,
@@ -328,8 +342,11 @@ pub(crate) struct Ui {
     drop_index: Option<usize>,
     drop_x: Option<f64>,
     stock_drag: Option<(u64, usize)>,
+    value_drag: Option<super::stock_sidechain::ValueDrag>,
     balance_pan_drag: Option<u64>,
     sidechain_names: std::collections::BTreeMap<String,String>,
+    racks:std::collections::BTreeMap<u64,rack::Panel>,
+    rack_drag:Option<u64>,
     color_drag: Option<(u64,u32)>,
     color_editors: std::collections::BTreeMap<u64, super::color_distortion::Editor>,
     pub deck_picker: super::file_picker::Picker,
@@ -373,7 +390,7 @@ impl Ui {
         &self.caption
     }
     pub(crate) fn owns_pointer(&self) -> bool {
-        self.press.is_some() || self.stock_drag.is_some() || self.balance_pan_drag.is_some() || self.color_drag.is_some() || self.delete_consumed
+        self.press.is_some() || self.stock_drag.is_some() || self.value_drag.is_some() || self.balance_pan_drag.is_some() || self.rack_drag.is_some() || self.color_drag.is_some() || self.delete_consumed
     }
     pub(crate) fn consumes_input(&self) -> bool {
         self.consumes_input
@@ -385,6 +402,15 @@ impl Ui {
                 a.iter()
                     .filter(|p| p["track"].as_str() == self.selected.as_deref())
                     .cloned()
+                    .map(|mut p| {
+                        if p["inline"] == "external" {
+                            p["presentation_switch"] = json!(true);
+                            if !p["id"].as_u64().is_some_and(|id| self.generic_controls.contains(&id)) {
+                                p.as_object_mut().unwrap().remove("inline");
+                            }
+                        }
+                        p
+                    })
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -480,6 +506,8 @@ impl Ui {
                 Ok(())
             })?;
         }
+        self.generic_controls.retain(|id| self.status["inserts"].as_array().into_iter().flatten()
+            .any(|insert| insert["id"] == *id && insert["inline"] == "external"));
         let p = self.presentation();
         let inserts = p["inserts"].as_array().unwrap();
         if self
@@ -511,6 +539,7 @@ impl Ui {
             self.drag_origin = None;
             self.press = None;
             self.stock_drag = None;
+            self.value_drag = None;
             self.balance_pan_drag = None;
             self.color_drag = None;
             self.destination = None;
@@ -662,14 +691,18 @@ impl Ui {
             self.drag_origin = None;
         }
         if motion.fullscreen[1] >= 0.5 && moving.is_none() {
-            let chosen=self.selected_insert.and_then(|id|inserts.iter().find(|p|p["id"].as_u64()==Some(id)))
-                .filter(|p|inline_stock(p)||super::color_distortion::is_inline(p))
-                .or_else(||inserts.iter().find(|p|inline_stock(p)||super::color_distortion::is_inline(p)));
+            let selected = self.selected_insert.and_then(|id|inserts.iter().find(|p|p["id"].as_u64()==Some(id)));
+            let chosen=selected
+                .filter(|p|rack::available(p)||inline_stock(p)||super::color_distortion::is_inline(p))
+                .or_else(|| {
+                    if selected.is_some_and(|p| p["presentation_switch"] == true) { return None; }
+                    inserts.iter().find(|p|rack::available(p)||inline_stock(p)||super::color_distortion::is_inline(p))
+                });
             if let Some(insert)=chosen {
                 let pad=12.*view.ui_scale();
                 let mut r=[main.viewport[0]+pad,main.panel[1]+48.*view.ui_scale(),
                     (main.viewport[2]-2.*pad).max(1.),(main.panel[3]-76.*view.ui_scale()).max(1.)];
-                if inline_stock(insert) && !super::color_distortion::is_inline(insert) {
+                if !rack::available(insert) && inline_stock(insert) && !super::color_distortion::is_inline(insert) {
                     // Reserve the authored EQ buttons above and hint below.
                     let scale=(r[2]/230.).min(r[3]/192.);let width=230.*scale;let height=132.*scale;
                     r=[r[0]+(r[2]-width)*0.5,r[1]+(r[3]-192.*scale)*0.5+36.*scale,width,height];
@@ -697,14 +730,71 @@ impl Ui {
         };
         self.hover = hit;
         let mut target = hit.map(Target::Insert);
+        let mut rack_hit=false;
+        {
+            if cancelled { self.rack_drag=None; }
+            self.racks.retain(|id,_|self.rendered.iter().any(|slot|slot["id"]==*id));
+            if self.rack_drag.is_some_and(|id|!self.racks.contains_key(&id)){self.rack_drag=None;}
+            for slot in &self.rendered {
+                let Some(id)=slot["id"].as_u64() else{continue};
+                let Some(insert)=inserts.iter().find(|p|p["id"]==id && rack::available(p)) else{continue};
+                if let std::collections::btree_map::Entry::Vacant(e)=self.racks.entry(id){
+                    let Some(panel)=rack::Panel::new(insert["plugin_id"].as_str().unwrap_or_default()) else{continue};
+                    e.insert(panel);
+                }
+                let mut r:[f64;4]=serde_json::from_value(slot["rect"].clone()).unwrap();
+                r[1]-=slot["lift"].as_f64().unwrap_or(0.);
+                let plugin=insert["plugin_id"].as_str().unwrap_or_default();
+                let full=rack::expanded(slot,plugin);
+                let [width,height]=rack::dimensions(full,plugin);
+                let face=rack::rect(r,full,plugin);
+                let over=hit==Some(id)&&pointer.is_some_and(|pt|contains(face,pt));
+                if over && left && !self.previous_left {self.rack_drag=Some(id);}
+                let event=if self.rack_drag==Some(id)&&enabled{
+                    pointer.map(|pt|([((pt[0]-face[0])*width/face[2]) as f32,((pt[1]-face[1])*height/face[3]) as f32],left,input["shift"]==true))
+                }else{None};
+                let Some((dirty,edits))=self.racks.get_mut(&id).unwrap().update(insert,full,event) else{
+                    self.racks.remove(&id);
+                    if self.rack_drag==Some(id){self.rack_drag=None;}
+                    continue;
+                };
+                color_changed|=dirty;
+                if hit==Some(id){
+                    rack_hit=true;
+                    let rail=(r[0]+r[2]-face[0]-face[2]).min(24.);
+                    if !over && pointer.is_some_and(|pt|rail>=8. && pt[0]>=face[0]+face[2] && pt[0]<face[0]+face[2]+rail && pt[1]>=face[1] && pt[1]<face[1]+rail*2.){
+                        target=Some(if pointer.unwrap()[1]<face[1]+rail{Target::StockRemove(id)}else{Target::StockBypass(id)});
+                    }else if over{target=None;}
+                }
+                for mut edit in edits{
+                    edit["gesture"]=json!(self.gesture);
+                    match host.invoke("PluginConnectionSystem.Command",edit){
+                        Ok(status)=>{self.status=status;self.error=None;}
+                        Err(error)=>self.error=Some(error),
+                    }
+                }
+            }
+            if !left { self.rack_drag=None; }
+        }
         if enabled && let (Some(id), Some(point)) = (hit, pointer) {
-            if let Some(insert)=inserts.iter().find(|p|p["id"]==id&&p["available"]!=false&&super::color_distortion::is_inline(p)) {
+            if !rack_hit && let Some(insert)=inserts.iter().find(|p|p["id"]==id&&p["available"]!=false&&super::color_distortion::is_inline(p)) {
                 let slot=self.rendered.iter().find(|slot|slot["id"]==id).unwrap();
                 let r: [f64; 4]=serde_json::from_value(slot["rect"].clone()).unwrap();
                 let default_editor=super::color_distortion::Editor::default();
                 let controls=super::color_distortion::current_layout(insert,r,slot["full"]==true,view.ui_scale(),self.color_editors.get(&id).unwrap_or(&default_editor));
                 if contains(controls.bypass,point){target=Some(Target::StockBypass(id));}
                 else if contains(controls.remove,point){target=Some(Target::StockRemove(id));}
+                else if right && !self.previous_right && let Some(control)=controls.controls.iter().find(|c|contains(c.rect,point)) {
+                    let mut items=Vec::new();
+                    if chain_name(insert)=="playback" {
+                        items.push(json!({"label":"Create automation clip","automation":{"insert":id,"parameter":control.id,"track":insert["track"],"name":control.name,"value":control.value}}));
+                    }
+                    if insert["custom_controls"]==true {
+                        items.push(json!({"label":"Remove from panel","stock_change":{"op":"editor","id":id,"remove_control":control.id}}));
+                    }
+                    self.parameter_choices=Some(items);
+                    target=None;
+                }
                 else if left&&!self.previous_left {
                     if let Some(button)=super::color_distortion::button(&controls,point) {
                         color_changed = true;
@@ -713,6 +803,11 @@ impl Ui {
                         let root=super::audio_library::user_root(host.root());
                         let result=(||->Result<(),String>{
                             match button {
+                                Button::NativeEditor => action=Some(json!({"op":"toggle_editor","id":id})),
+                                Button::Configure => {
+                                    editor.page=0;
+                                    action=Some(json!({"op":"editor","id":id,"configure":insert["configuring"]!=true}));
+                                },
                                 Button::PageBack => {editor.page=editor.page.saturating_sub(1);editor.notice.clear();},
                                 Button::PageNext => {editor.page=(editor.page+1).min(color_distortion::page_count(insert)-1);editor.notice.clear();},
                                 Button::Deck(deck) => {self.deck_target=Some((id,deck));self.deck_picker.open_vinyl();},
@@ -751,19 +846,24 @@ impl Ui {
                 .unwrap();
                 let scale=if self.rendered.iter().any(|slot|slot["id"]==id&&slot["full"]==true){r[2]/230.}else{view.ui_scale()};
                 let controls = super::stock_eq::Controls::new(r, scale);
-                if contains(controls.bypass, point) {
+                if right && !self.previous_right && insert["plugin_id"]=="LShaping" && chain_name(insert)=="playback" {
+                    use super::stock_eq::Press;
+                    let param=if contains(controls.bypass,point){Some(5)}else{controls.press(point,&insert["state"]).map(|(control,_)|match control {
+                        Press::Slope(edge)=>3+edge, Press::Drag(2)=>0, Press::Drag(edge)=>edge+1,
+                    })};
+                    if let Some(parameter)=param {
+                        let name=["Gain","Low frequency","High frequency","Low slope","High slope","Bypass"][parameter];
+                        self.parameter_choices=Some(vec![json!({"label":"Create automation clip","automation":{"insert":id,"track":insert["track"],"parameter":parameter,"name":name}})]);
+                    }
+                    target=None;
+                } else if contains(controls.bypass, point) {
                     target = Some(Target::StockBypass(id));
                 } else if contains(controls.remove, point) {
                     target = Some(Target::StockRemove(id));
                 } else if insert["plugin_id"]=="Sidechain" {
                     if left&&!self.previous_left {
                         if let Some((key,_))=super::stock_sidechain::controls(r,scale).into_iter().find(|(_,rect)|contains(*rect,point)){
-                            let rows:Vec<_>=tracks.iter().copied().cloned().collect();
-                            let choices=super::stock_sidechain::choices(key,insert,&rows);
-                            self.parameter_choices=Some(choices.iter().map(|(label,value)|{
-                                let caption=if insert["state"][key]==*value{format!("[x] {label}")}else{label.clone()};
-                                json!({"label":caption,"stock_change":{"op":"stock_parameter","id":id,"parameter":key,"value":value}})
-                            }).collect());
+                            self.value_drag=super::stock_sidechain::drag(key,insert,tracks,point,scale);
                             target=None;
                         }
                     }
@@ -820,7 +920,7 @@ impl Ui {
                     if let Some((parameter, value)) = controls.press(point, &insert["state"]) {
                         match parameter {
                             super::stock_eq::Press::Slope(edge) => {
-                                action = Some(super::stock_eq::slope_command(id, edge, value))
+                                self.value_drag = super::stock_eq::slope_drag(id, edge, value, point, scale)
                             }
                             super::stock_eq::Press::Drag(pole) => {
                                 self.stock_drag = Some((id, pole))
@@ -831,9 +931,19 @@ impl Ui {
                 }
             }
         }
-        if enabled && chain_at.is_some() && left && !self.previous_left {
+        let presentation_hit = if enabled {
+            pointer.and_then(|point| self.rendered.iter().rev().find_map(|slot| {
+                let id = slot["id"].as_u64()?;
+                let clip = serde_json::from_value::<[f64; 4]>(slot["clip"].clone()).ok()?;
+                (contains(clip, point) && contains(presentation_button(slot, view.ui_scale())?, point)
+                    && inserts.iter().any(|p| p["id"] == id && p["presentation_switch"] == true && p["available"] != false))
+                    .then_some(id)
+            }))
+        } else { None };
+        if let Some(id) = presentation_hit { target = Some(Target::Presentation(id)); }
+        if enabled && (chain_at.is_some() || presentation_hit.is_some()) && left && !self.previous_left {
             let was_selected = hit.is_some() && hit == self.selected_insert;
-            self.selected_insert = hit;
+            self.selected_insert = presentation_hit.or(hit);
             self.press = target.map(|target| Press {
                 target,
                 start: pointer.unwrap(),
@@ -859,8 +969,23 @@ impl Ui {
                 );
             }
         }
+        if enabled && left && let (Some(drag),Some(point))=(&mut self.value_drag,pointer) {
+            if let Some(insert)=inserts.iter().find(|p|p["id"]==drag.id) {
+                if let Some(value)=drag.value(point) {
+                    let current=match drag.key {
+                        "low_slope"=>&insert["state"]["edges"][0]["slope_db_oct"],
+                        "high_slope"=>&insert["state"]["edges"][1]["slope_db_oct"],
+                        key=>&insert["state"][key],
+                    };
+                    if current!=&value && !current.as_f64().zip(value.as_f64()).is_some_and(|(a,b)|a==b) {
+                        action=Some(json!({"op":"stock_parameter","id":drag.id,"parameter":drag.key,"value":value}));
+                    }
+                }
+            }
+        }
         if !left {
             self.stock_drag = None;
+            self.value_drag = None;
             self.balance_pan_drag = None;
             self.color_drag = None;
         }
@@ -882,7 +1007,7 @@ impl Ui {
             }
         }
         if !left {self.color_drag=None;self.balance_pan_drag=None;}
-        let captured = self.press.is_some() || self.stock_drag.is_some() || self.balance_pan_drag.is_some() || self.color_drag.is_some();
+        let captured = self.press.is_some() || self.stock_drag.is_some() || self.value_drag.is_some() || self.balance_pan_drag.is_some() || self.rack_drag.is_some() || self.color_drag.is_some();
         if !left
             && self.previous_left
             && let Some(press) = self.press.take()
@@ -896,6 +1021,12 @@ impl Ui {
                     }
                 } else if Some(press.target) == target {
                     match press.target {
+                        Target::Presentation(id) => {
+                            if !self.generic_controls.remove(&id) {
+                                self.generic_controls.insert(id);
+                            }
+                            self.poses.remove(&id);
+                        }
                         Target::Insert(id) => {
                             if press.was_selected
                                 && inserts.iter().any(|p| p["id"] == id && !inline_stock(p) && !super::color_distortion::is_inline(p))
@@ -922,6 +1053,7 @@ impl Ui {
             && right
             && !self.previous_right
             && action.is_none()
+            && self.parameter_choices.is_none()
             && hit == self.selected_insert
             && let Some(p) = inserts.iter().find(|p| p["id"].as_u64() == hit)
         {
@@ -958,7 +1090,7 @@ impl Ui {
         }
         if left && !self.previous_left {self.gesture=self.gesture.wrapping_add(1);}
         if let Some(mut command) = action {
-            if left && (self.stock_drag.is_some()||self.color_drag.is_some()||self.balance_pan_drag.is_some()){
+            if left && (self.stock_drag.is_some() || self.value_drag.is_some()||self.color_drag.is_some()||self.balance_pan_drag.is_some()){
                 command["gesture"]=json!(self.gesture);
             }
             if self.last_stock_command.as_ref() != Some(&command) {
@@ -998,12 +1130,14 @@ impl Ui {
         Ok(before != self.presentation() || color_changed)
     }
     fn clear_selection(&mut self) {
+        self.rack_drag = None;
         self.selected_insert = None;
         self.press = None;
         self.hover = None;
         self.drop_index = None;
         self.drop_x = None;
         self.stock_drag = None;
+        self.value_drag = None;
         self.balance_pan_drag = None;
         self.color_drag = None;
         self.last_stock_command = None;
@@ -1024,6 +1158,10 @@ impl Ui {
         motion: &Snapshot,
         options: Options,
     ) -> Result<Value, String> {
+        self.panel_surface(view,motion,options,None)
+    }
+    pub(crate) fn panel_surface(&self,view:Viewport,motion:&Snapshot,options:Options,
+        mut baked:Option<(&mut Vec<Value>,Option<[f64;2]>)>)->Result<Value,String>{
         if self.mixer || !native_insert_controls() {
             return Ok(Value::Null);
         }
@@ -1044,11 +1182,47 @@ impl Ui {
                     groups.push(json!({"clip":clip,"labels":[],"graphs":[]}));
                     groups.len() - 1
                 });
+            if insert["presentation_switch"] == true && insert["available"] != false
+                && let Some(button @ [x, y, w, h]) = presentation_button(slot, view.ui_scale())
+            {
+                let group = &mut groups[index];
+                let text = if insert["inline"] == "external" { "EDISON" } else { "STOCK CONTROLS" };
+                group["labels"].as_array_mut().unwrap().push(json!({
+                    "text":text,"rect":button,"size":(10.*view.ui_scale()).min(w/9.),
+                    "center":true,"color":[244,237,219]
+                }));
+                if group["browser_faces"].is_null() { group["browser_faces"] = json!([]); }
+                let color = super::cardinal_theme::indicator_color(2).unwrap_or([0.9,0.06,0.06,1.]);
+                let [red, green, blue, _] = color.map(|c| f64::from(c) * 255.);
+                for edge in [[x,y,w,1.],[x,y+h-1.,w,1.],[x,y+1.,1.,h-2.],[x+w-1.,y+1.,1.,h-2.]] {
+                    group["browser_faces"].as_array_mut().unwrap().push(json!({
+                        "rect":edge,"color":[red,green,blue],"alpha":0.68,"radius":0.
+                    }));
+                }
+            }
+            if let Some(image)=self.racks.get(&insert["id"].as_u64().unwrap_or(0)).and_then(|panel|panel.image(r)){
+                let face=rack::rect(r,image["rack_full"]==true,image["rack_plugin"].as_str().unwrap_or_default());
+                let rail=(r[0]+r[2]-face[0]-face[2]).min(24.);
+                if groups[index]["preview_images"].is_null(){groups[index]["preview_images"]=json!([]);}
+                groups[index]["preview_images"].as_array_mut().unwrap().push(image);
+                if rail>=8. {
+                    for (row,text) in ["×",if insert["bypassed"]==true{"○"}else{"●"}].iter().enumerate(){
+                        groups[index]["labels"].as_array_mut().unwrap().push(json!({"text":text,"rect":[face[0]+face[2],face[1]+row as f64*rail,rail,rail],"size":(rail*0.8).min(16.),"center":true,"color":[241,219,194]}));
+                    }
+                }
+                continue;
+            }
             if insert["available"] == false {
                 groups[index]["labels"].as_array_mut().unwrap().push(json!({"text":super::plugin_surface::label_text(&format!("{} · Unavailable",insert["name"].as_str().unwrap_or("Plugin")),256),"rect":r,"size":12.*view.ui_scale(),"center":true,"color":[238,226,208]}));
             } else if super::color_distortion::is_inline(insert) {
                 let default_editor=super::color_distortion::Editor::default();
                 let editor=self.color_editors.get(&insert["id"].as_u64().unwrap_or(0)).unwrap_or(&default_editor);
+                if let Some((packets,pointer))=baked.as_mut() {
+                    if matches!(insert["inline"].as_str(),Some("external"|"mirror-stock")) {
+                        packets.push(super::color_distortion::hologram(insert,r,slot["full"]==true,view.ui_scale(),editor,&clip,*pointer));
+                        continue;
+                    }
+                }
                 let surface=super::color_distortion::presentation_editor(insert,r,slot["full"]==true,view.ui_scale(),editor);
                 for key in ["labels","browser_faces"] {
                     if groups[index][key].is_null(){groups[index][key]=json!([]);}
@@ -1076,7 +1250,8 @@ impl Ui {
                 graph["selected"] = json!(insert["id"].as_u64() == self.selected_insert);
                 groups[index]["graphs"].as_array_mut().unwrap().push(graph);
             } else {
-                groups[index]["labels"].as_array_mut().unwrap().push(json!({"text":super::plugin_surface::label_text(insert["name"].as_str().unwrap_or(""),1024),"rect":[r[0],r[1]-30.*view.ui_scale(),r[2],24.*view.ui_scale()],"size":10.*view.ui_scale(),"center":true,"color":[38.25,38.25,38.25]}));
+                let label_y = if insert["presentation_switch"] == true { r[1]+r[3] } else { r[1]-30.*view.ui_scale() };
+                groups[index]["labels"].as_array_mut().unwrap().push(json!({"text":super::plugin_surface::label_text(insert["name"].as_str().unwrap_or(""),1024),"rect":[r[0],label_y,r[2],24.*view.ui_scale()],"size":10.*view.ui_scale(),"center":true,"color":[38.25,38.25,38.25]}));
             }
         }
         let pre = preamp_layout(view, motion, options)?;
@@ -1099,7 +1274,7 @@ mod tests {
         let mut ui = Ui::default();
         // An absent native instance makes an editor request fail explicitly;
         // the first selection must never issue that request.
-        ui.refresh(json!({"inserts":[{"id":987654,"track":"a","name":"Fixture"}]}));
+        ui.refresh(json!({"inserts":[{"id":987654,"track":"a","name":"Fixture","inline":"external"}]}));
         let document = json!({"tracks":[{"id":"a","kind":"audio"}]});
         let view = Viewport {
             width: 1280.,
@@ -1128,6 +1303,7 @@ mod tests {
             .unwrap();
         }
         assert_eq!(ui.selected_insert, Some(987654));
+        assert!(ui.presentation()["inserts"][0]["inline"].is_null());
         assert!(ui.error.is_none(), "first click must only select");
         for left in [true, false] {
             ui.update(
@@ -1147,6 +1323,17 @@ mod tests {
             ui.error.is_some(),
             "second click requests the absent editor"
         );
+        for show_controls in [true, false] {
+            ui.update(&mut host, Some(&document), &json!({"pointer":point,"left":false}),
+                0., view, &motion, options, Some("a".into()), false).unwrap();
+            let [x, y, w, h] = presentation_button(&ui.rendered[0], view.ui_scale()).unwrap();
+            let point = [x + w * 0.5, y + h * 0.5];
+            for left in [true, false] {
+                ui.update(&mut host, Some(&document), &json!({"pointer":point,"left":left}),
+                    0., view, &motion, options, Some("a".into()), false).unwrap();
+            }
+            assert_eq!(ui.presentation()["inserts"][0]["inline"] == "external", show_controls);
+        }
     }
 
     #[test]

@@ -6,7 +6,18 @@ struct Input {@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@loc
 struct Output {@location(8) lampClip:vec4<f32>,@builtin(position) position:vec4<f32>,@location(0) worldPosition:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,@location(3) color:vec3<f32>,@location(4) properties:vec4<f32>,@location(5) @interpolate(flat) ridges:f32,@location(6) shadowPosition:vec4<f32>,@location(7) @interpolate(flat) materialKind:f32};
 fn vegetationVertex(i:Input)->Output {var o:Output;o.position=scene.viewProjection*vec4<f32>(i.position,1.0);o.lampClip=vec4<f32>(o.position.xyw,0.0);o.worldPosition=i.position;o.normal=i.normal;o.uv=i.uv;o.color=i.color;o.properties=i.properties;o.materialKind=i.properties.x;o.ridges=i.ridges;o.shadowPosition=scene.sunViewProjection*vec4<f32>(i.position,1.0);return o;}
 @vertex fn vs_main(i:Input)->Output {return vegetationVertex(i);}
-@vertex fn vs_shadow(i:Input)->Output {var o=vegetationVertex(i);o.position=o.shadowPosition;return o;}
+// Shadow coverage only uses the authored mask. No camera projection,
+// lighting, surface normals or lamp coordinates travel through this pass.
+struct ShadowOutput {
+ @builtin(position) position:vec4<f32>,
+ @location(2) uv:vec2<f32>,
+ @location(4) mask:vec2<f32>,
+ @location(5) @interpolate(flat) ridges:f32,
+ @location(7) @interpolate(flat) materialKind:f32
+};
+@vertex fn vs_shadow(i:Input)->ShadowOutput {
+ return ShadowOutput(scene.sunViewProjection*vec4<f32>(i.position,1.0),i.uv,i.properties.yz,i.ridges,i.properties.x);
+}
 // BEGIN TREE IMPOSTORS
 struct TreeImpostors {pixels:array<u32>};
 @group(0) @binding(3) var<storage,read> treeImpostors:TreeImpostors;
@@ -135,12 +146,16 @@ fn plantTuft(uv:vec2<f32>,seed:f32)->vec2<f32>{
   let root=0.5+(k/12.0-0.5)*0.42+(a-0.5)*0.05;let bottom=0.012+0.075*b;
   let spread=(root-0.5)/0.27;let envelope=sqrt(max(1.0-spread*spread,0.0));
   let height=(0.30+0.63*c)*(0.62+0.38*envelope);
+  // Coverage is the minimum of the horizontal and vertical margins.
+  // Outside the blade even the widest bend cannot cover this fragment.
+  let vertical=min(uv.y-bottom,bottom+height-uv.y);
+  if vertical<0.0{continue;}
   let t=clamp((uv.y-bottom)/height,0.0,1.0);
   var lean=(root-0.5)*1.3+select(-1.0,1.0,b>0.5)*(0.10+0.15*abs(b-0.5))+(fract(seed*0.037)-0.5)*0.12;
   lean=clamp(lean,0.03-root,0.97-root);
   let x=root+lean*(1.0-sqrt(max(1.0-t*t,0.0)))+(a-0.5)*0.12*t*(1.0-t);
   let width=(0.008+0.009*a)*sqrt(max(1.0-t,0.0))*(0.5+0.5*min(t*8.0,1.0));
-  let coverage=min(width-abs(uv.x-x),min(uv.y-bottom,bottom+height-uv.y));
+  let coverage=min(width-abs(uv.x-x),vertical);
   if coverage>result.x{result=vec2<f32>(coverage,a);}
  }
  return result;
@@ -365,9 +380,9 @@ fn plantIllumination(albedo:vec3<f32>,n:vec3<f32>,view:vec3<f32>,light:vec3<f32>
  let result=plantDisplay(lit);let haze=min(0.97,1.0-exp(-length(i.worldPosition)/max(scene.atmosphere.w,1.0)));
  return vec4<f32>(mix(result,scene.atmosphere.rgb,haze),1.0);
 }
-@fragment fn fs_shadow(i:Output){
+@fragment fn fs_shadow(i:ShadowOutput){
  let ux=dpdx(i.uv);let uy=dpdy(i.uv);
- if i.materialKind>5.5&&i.materialKind<6.5{if treeSurface(i.uv,i.ridges,i.properties.y,treeLod(ux,uy)).a<0.1{discard;}return;}
- if plantCoverage(i.uv,i.materialKind,select(i.ridges,i.properties.z,i.materialKind>1.5&&i.materialKind<4.5),i.properties.y)<0.0{discard;}
+ if i.materialKind>5.5&&i.materialKind<6.5{if treeSurface(i.uv,i.ridges,i.mask.x,treeLod(ux,uy)).a<0.1{discard;}return;}
+ if plantCoverage(i.uv,i.materialKind,select(i.ridges,i.mask.y,i.materialKind>1.5&&i.materialKind<4.5),i.mask.x)<0.0{discard;}
 }
 // END GENERATED PLANT LIGHTING

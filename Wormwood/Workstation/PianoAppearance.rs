@@ -2,7 +2,7 @@
 use serde::{Serialize,Deserialize};
 use std::sync::{Mutex,OnceLock,atomic::{AtomicUsize,Ordering}};
 #[derive(Clone,Serialize,Deserialize)]#[serde(default)]pub(crate) struct Config{pub cameras:[usize;2],pub notes:String,pub background:String,pub key_rgb:bool,pub note_rgb:bool,pub rgb_divisor:f64,pub rgb_endpoints:bool,pub rgb_themes:std::collections::BTreeMap<String,Palette>}
-impl Default for Config{fn default()->Self{Self{cameras:[0,1],notes:"bubble".into(),background:"plain".into(),key_rgb:false,note_rgb:false,rgb_divisor:0.,rgb_endpoints:false,rgb_themes:Default::default()}}}
+impl Default for Config{fn default()->Self{Self{cameras:[crate::theatre::cameras::THEATRE_CAMERA;2],notes:"bubble".into(),background:"passthrough".into(),key_rgb:false,note_rgb:false,rgb_divisor:0.,rgb_endpoints:false,rgb_themes:Default::default()}}}
 pub(crate) const STYLES:[(&str,&str);6]=[("bubble","Bubbles"),("gem","Gem"),("classic","Classic Minimal"),("modern","Modern Minimal"),("candy","Cardinal candy"),("pill","Pill")];
 struct State{saved:Config,current:Config,source:Option<String>,parameters:[f32;3],revision:u64}
 static STATE:OnceLock<Mutex<State>>=OnceLock::new();static STYLE:AtomicUsize=AtomicUsize::new(0);
@@ -54,4 +54,18 @@ pub(crate) fn inherit()->bool{state().lock().unwrap().current.background=="works
 pub(crate) fn passthrough()->bool{
     let (direct,workspace)={let s=state().lock().unwrap();(s.current.background=="passthrough",s.current.background=="workspace")};
     direct || (workspace && super::background::selected()=="passthrough")
+}
+
+// The plain piano canvas is for MIDI. Keep explicitly themed editor backdrops.
+pub(crate) fn editor_passthrough(automation:bool)->bool{
+    if automation && state().lock().unwrap().current.background=="plain" {return true;}
+    passthrough()
+}
+
+pub(crate) fn fresh_session(){
+    let mut s=state().lock().unwrap();
+    s.current=Config::default();s.saved=s.current.clone();s.source=None;
+    s.parameters=super::background::parameters_for(&s.current.background);
+    s.revision+=1;STYLE.store(0,Ordering::Release);
+    super::background::auxiliary_source(None);
 }

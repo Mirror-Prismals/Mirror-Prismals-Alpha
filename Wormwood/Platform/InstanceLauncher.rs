@@ -3,6 +3,8 @@ use crate::{instances, modding};
 use serde_json::{Value, json};
 #[path = "LauncherCatalog.rs"]
 mod catalog;
+#[path = "ModTrust.rs"]
+pub(crate) mod trust;
 use std::{
     collections::BTreeMap,
     ffi::{CStr, CString, c_char},
@@ -132,6 +134,7 @@ fn install_mod(directory: &Path) -> Result<(), String> {
             .map_err(|e| e.to_string())?,
     );
     let package = modding::Package::read(&source)?;
+    trust::verify(&package.id, &package.root)?;
     let existing = modding::inventory(&[directory.to_path_buf()])?.remove(&package.id);
     if let Some(old) = &existing {
         let message = format!(
@@ -212,6 +215,7 @@ fn install_package_checked(
         if staged.id != package.id || staged.version != package.version {
             return Err("Package changed while copying".into());
         }
+        trust::verify(&staged.id, &staged.root)?;
         validate_library(&staged)?;
         validate(&staged)?;
         if existing.is_some() {
@@ -345,6 +349,7 @@ fn validate_prismals_backrooms(package: &modding::Package) -> Result<(), String>
 }
 
 fn validate_prismals(package: &modding::Package) -> Result<(), String> {
+    trust::verify(&package.id, &package.root)?;
     if package.id != "prismals" {
         return Err("the replacement is not a Prismals package".into());
     }
@@ -447,7 +452,7 @@ fn play_preflight(
             reason,
         })),
         Err(error) => Err(format!(
-            "Prismals {} cannot start with this Mirror build: {reason}. A compatible bundled replacement is unavailable ({error}). Choose Install / update mod… with a complete Prismals 0.1.3 or newer package, or disable Prismals in Manage mods.",
+            "Prismals {} cannot start with this Mirror build: {reason}. A compatible bundled replacement is unavailable ({error}). Choose Install / update mod… with the matching Prismals package from this release, or disable Prismals in Manage mods.",
             installed.version
         )),
     }
@@ -513,6 +518,8 @@ fn play_instance(id: &str, directory: &Path) -> Result<bool, String> {
                 .into(),
         );
     }
+    let installed = modding::inventory(&[directory.to_path_buf()])?;
+    modding::trusted_order(&installed, &profile.enabled)?;
     let wrapper = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("Wormwood");
@@ -528,7 +535,7 @@ fn configure(id: &str, directory: &Path) -> Result<(), String> {
         let profile = instances::get(id)?;
         let packages = modding::inventory(&[directory.to_path_buf()])?;
         let mut names: BTreeMap<String, String> =
-            packages.into_iter().map(|(id, p)| (id, p.name)).collect();
+            packages.iter().map(|(id, p)| (id.clone(), p.name.clone())).collect();
         for missing in &profile.enabled {
             names
                 .entry(missing.clone())
@@ -552,6 +559,7 @@ fn configure(id: &str, directory: &Path) -> Result<(), String> {
         labels.extend([
             "Install / update mod…".into(),
             "Open Mods Folder".into(),
+            format!("Allow unofficial native mods   {}", if trust::allowed() {"ON"} else {"OFF"}),
             "Back".into(),
         ]);
         let Some(choice) = choose(&profile.name, "Enabled mods for this instance", &labels)? else {
@@ -563,6 +571,10 @@ fn configure(id: &str, directory: &Path) -> Result<(), String> {
             if enabled.contains(id) {
                 enabled.retain(|s| s != id);
             } else {
+                if let Err(error) = modding::trusted_order(&packages, std::slice::from_ref(id)) {
+                    notice(&error)?;
+                    continue;
+                }
                 enabled.push(id.clone());
             }
             instances::set_enabled(&profile.id, &enabled).map(|_| ())
@@ -570,6 +582,8 @@ fn configure(id: &str, directory: &Path) -> Result<(), String> {
             install_mod(directory)
         } else if choice == items.len() + 1 {
             open_mods(directory)
+        } else if choice == items.len() + 2 {
+            trust::toggle()
         } else {
             return Ok(());
         };
@@ -654,13 +668,16 @@ fn dashboard(
         "Your audio workstation.",
     );
     for package in modding::inventory(&[directory.to_path_buf()])?.values() {
+        if trust::verify(&package.id, &package.root).is_err() { continue; }
         slides.extend(slides_for(
             &package.root.join("Assets"),
             &package.name,
             &format!("Installed mod · {}", package.version),
         ));
     }
-    let model = json!({"version":current_version(&root),"instances":profiles.iter().map(|p|json!({"name":p.name,"id":p.id})).collect::<Vec<_>>(),"slides":slides});
+    let mut version = current_version(&root);
+    if trust::allowed() { version.push_str(" · Unofficial mods allowed"); }
+    let model = json!({"version":version,"instances":profiles.iter().map(|p|json!({"name":p.name,"id":p.id})).collect::<Vec<_>>(),"slides":slides});
     let data = cstr(&model.to_string())?;
     let action = unsafe { ww_launcher_dashboard(data.as_ptr(), selected) };
     if action < -1 || *selected >= profiles.len() {

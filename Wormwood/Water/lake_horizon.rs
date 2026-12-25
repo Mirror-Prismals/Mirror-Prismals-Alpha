@@ -7,7 +7,13 @@ use super::{
 };
 
 const SEGMENTS: usize = 512;
-const RADII: [f64; 6] = [480., 960., 1920., 3840., 7680., 16_384.];
+// A single wet sample on a doubling ring used to project a wedge of
+// water kilometres into dry land. Limit the distance between shore probes.
+fn radii() -> impl Iterator<Item = f64> {
+    (1..=15).map(|i| 240. + 112. * i as f64)
+        .chain((1..=25).map(|i| 1920. + 240. * i as f64))
+        .chain((1..=17).map(|i| 7920. + 498. * i as f64))
+}
 // Matches Drainage::covered: the 8192 m half-extent excludes its final 64 m
 // analysis cell. Keep a small margin for normalized shoreline intersections.
 const ANALYSIS_LIMIT: f64 = 8192. - 64. - 0.1;
@@ -210,33 +216,24 @@ pub(super) fn append(mesh: &mut Mesh, frame: Frame, focus: V, view: Option<&visi
     let anchor = chart.local(frame.origin);
     let heights = crate::terrain::drainage::water_height_bounds();
     let mut inner = Ring::new(240.);
-    for radius in RADII {
+    // Keep every local edge at the seam, then spend the remaining
+    // geometry budget on radial resolution instead of long thin spokes.
+    let mut stride = 1;
+    for radius in radii() {
         let mut outer = Ring::new(radius);
-        for i in 0..SEGMENTS {
-            let j = (i + 1) % SEGMENTS;
-            triangle(
-                mesh,
-                &mut inner,
-                &mut outer,
-                [(false, i), (false, j), (true, j)],
-                frame,
-                chart,
-                anchor,
-                heights,
-                view,
-            );
-            triangle(
-                mesh,
-                &mut inner,
-                &mut outer,
+        let next = if radius <= 1920. { 4 } else { 8 };
+        for i in (0..SEGMENTS).step_by(next) {
+            let j = (i + next) % SEGMENTS;
+            for k in (i..i + next).step_by(stride) {
+                triangle(mesh, &mut inner, &mut outer,
+                    [(false, k), (false, (k + stride) % SEGMENTS), (true, j)],
+                    frame, chart, anchor, heights, view);
+            }
+            triangle(mesh, &mut inner, &mut outer,
                 [(false, i), (true, j), (true, i)],
-                frame,
-                chart,
-                anchor,
-                heights,
-                view,
-            );
+                frame, chart, anchor, heights, view);
         }
+        stride = next;
         inner = outer;
     }
 }
@@ -294,7 +291,7 @@ mod tests {
         let (frame, eye) = town();
         let mut mesh = Mesh::default();
         append(&mut mesh, frame, eye, None);
-        // At most two triangles after clipping each of 6*512*2 source triangles.
+        // Keep the town mesh within the original vertex budget.
         assert!(!mesh.truncated && mesh.vertices.len() <= 36_864);
         assert!(
             mesh.indices

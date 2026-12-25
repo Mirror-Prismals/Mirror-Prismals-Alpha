@@ -65,6 +65,10 @@ impl Session {
   let size=[v["logical_width"].as_f64().unwrap_or(1.),v["logical_height"].as_f64().unwrap_or(1.)];
   request(16,json!({"visible":visible,"frame":self.pause.frame(size,&crate::pause_menu::Services::default())})).map(|_|())
  }
+ // Browser overlays use the same canvas bridge for diagnostics and live UI.
+ pub(super) fn portable_workstation_surface(&mut self,value:&Value){
+     if let Err(error)=request(17,value.clone()){eprintln!("Browser overlay: {error}");}
+ }
  pub(super) fn plugin_surface(&mut self,value:&Value,_font:&Path)->Result<(),String>{request(17,value.clone()).map(|_|())}
  pub(super) fn cursor_label(&mut self,value:&Value,_font:&Path)->Result<(),String>{request(18,value.clone()).map(|_|())}
  pub(super) fn selection_range(&mut self,value:&Value)->Result<(),String>{request(19,value.clone()).map(|_|())}

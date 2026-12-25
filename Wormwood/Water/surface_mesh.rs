@@ -90,6 +90,19 @@ impl Mesh {
 pub(crate) fn chart() -> Frame {
     Frame::radial([0., crate::terrain::RADIUS, 0.], [0., 0., -1.])
 }
+// One matched control for the two presentation shortcuts below. The older
+// sample reuse control also changes bed rays and chart construction.
+fn skip_redundant_work() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("WORMWOOD_WATER_SKIP_REDUNDANT").as_deref() != Ok("0"))
+}
+#[cfg(test)]
+thread_local! { static GRID_DRAINAGE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+fn grid_drainage(up: V) -> Option<crate::terrain::drainage::Water> {
+    #[cfg(test)]
+    GRID_DRAINAGE_CALLS.with(|n| n.set(n.get()+1));
+    crate::terrain::drainage::water_candidate(up)
+}
 pub(crate) fn free_surfaces(
     focus: V,
     _forward: V,
@@ -117,7 +130,7 @@ pub(crate) fn free_surfaces_cached(focus:V,forward:V,bodies:&bodies::State,mean:
 fn free_surfaces_with_samples(focus:V,forward:V,bodies:&bodies::State,mean:f64,ocean:&ocean::State,terrain:&hydrology::State,view:Option<&super::visibility::View>,samples:Option<&mut Option<SurfaceSamples>>)->(Frame,Mesh){
     static PARALLEL:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
     let parallel=*PARALLEL.get_or_init(||!cfg!(test)&&std::env::var("WORMWOOD_WATER_SAMPLE_PARALLEL").as_deref()!=Ok("0")&&std::thread::available_parallelism().map_or(false,|n|n.get()>=4));
-    let (frame,mut mesh)=natural_surfaces_impl_visible(focus,forward,bodies,mean,ocean,terrain,parallel,view,samples,bodies::sample_reuse_enabled());
+    let (frame,mut mesh)=natural_surfaces_impl_visible(focus,forward,bodies,mean,ocean,terrain,parallel,view,samples,bodies::sample_reuse_enabled(),skip_redundant_work());
     append_authored(&mut mesh,focus,frame,bodies,view);
     (frame,mesh)
 }
@@ -125,11 +138,11 @@ fn free_surfaces_impl(focus:V,_forward:V,bodies:&bodies::State,mean:f64,ocean:&o
     free_surfaces_impl_visible(focus,_forward,bodies,mean,ocean,terrain,parallel,None)
 }
 fn free_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f64,ocean:&ocean::State,terrain:&hydrology::State,parallel:bool,view:Option<&super::visibility::View>)->(Frame,Mesh){
-    let (frame,mut mesh)=natural_surfaces_impl_visible(focus,_forward,bodies,mean,ocean,terrain,parallel,view,None,bodies::sample_reuse_enabled());
+    let (frame,mut mesh)=natural_surfaces_impl_visible(focus,_forward,bodies,mean,ocean,terrain,parallel,view,None,bodies::sample_reuse_enabled(),skip_redundant_work());
     append_authored(&mut mesh,focus,frame,bodies,view);
     (frame,mesh)
 }
-fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f64,ocean:&ocean::State,terrain:&hydrology::State,parallel:bool,view:Option<&super::visibility::View>,samples:Option<&mut Option<SurfaceSamples>>,sample_reuse:bool)->(Frame,Mesh){
+fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f64,ocean:&ocean::State,terrain:&hydrology::State,parallel:bool,view:Option<&super::visibility::View>,samples:Option<&mut Option<SurfaceSamples>>,sample_reuse:bool,skip_redundant:bool)->(Frame,Mesh){
     let radial = unit(focus);
     let origin = mul(radial, crate::terrain::RADIUS);
     let frame = Frame::radial(origin, [0., 0., -1.]);
@@ -178,7 +191,18 @@ fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f
             let water = if deep {
                 bodies.depths_surface_boundary(p)
             } else {
-                bodies.natural_candidate_with_reuse(p, mean, ocean, terrain,sample_reuse).or_else(|| {
+                // Both queries use unit(p) at this exact grid corner. Keep
+                // even a dry answer, but allow the first lookup here if an
+                // authored river returned early without consulting drainage.
+                let mut regional = None;
+                let mut drainage = |up| {
+                    if skip_redundant {
+                        *regional.get_or_insert_with(|| grid_drainage(up))
+                    } else {
+                        grid_drainage(up)
+                    }
+                };
+                bodies.natural_candidate_with_drainage(p, mean, ocean, terrain, sample_reuse, &mut drainage).or_else(|| {
                     if !bodies.generated || coordinates[x].abs().max(coordinates[z].abs()) <= 48. {
                         return None;
                     }
@@ -195,7 +219,7 @@ fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f
                         let (shore,direction)=crate::terrain::regions::sea_shore(up);
                         return Some(super::flow::WetPoint {frame,point:frame.local(p),uv:[uv[0],uv[2]],surface_height:ocean.surface([uv[0],uv[2]],mean,bed,shore),mean_height:mean,bed_height:bed,shore_distance:shore,shore_gradient:direction.map(|v| -v),wave_amplitude:ocean.settings.amplitude,shore_direction:direction,downstream_direction:[0.;2],kind:super::flow::Kind::Ocean});
                     }
-                    let w = crate::terrain::drainage::water_candidate(up)?;
+                    let w = drainage(up)?;
                     let bed=bed.unwrap_or_else(||crate::terrain::height(up));
                     let world = [w.direction[0], 0., w.direction[1]];
                     Some(super::flow::WetPoint {
@@ -213,9 +237,17 @@ fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f
             };
             let vertex = water.map(|w| {
                 let up = unit(p);
-                let position = mul(up, crate::terrain::RADIUS + w.surface_height);
+                // Fade wave displacement and slope together as the grid coarsens.
+                // The first horizon ring must meet a calm, radial surface.
+                let ocean_vertex = w.kind == super::flow::Kind::Ocean;
+                let t = ((coordinates[x].hypot(coordinates[z]) - 48.) / 96.).clamp(0., 1.);
+                let detail = 1. - t*t*(3. - 2.*t);
+                let height = if ocean_vertex && t > 0. {
+                    w.mean_height + detail * (w.surface_height - w.mean_height)
+                } else { w.surface_height };
+                let position = mul(up, crate::terrain::RADIUS + height);
                 let uv = global.local(position);
-                let normal = if w.kind == super::flow::Kind::Ocean {
+                let normal = if ocean_vertex && detail > 0. {
                     let n = ocean.normal(
                         [uv[0], uv[2]],
                         w.mean_height,
@@ -226,17 +258,17 @@ fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f
                     unit(add(
                         up,
                         add(
-                            mul(global.right, n[0] / n[1].max(1e-6)),
-                            mul(global.forward, n[2] / n[1].max(1e-6)),
+                            mul(global.right, detail * n[0] / n[1].max(1e-6)),
+                            mul(global.forward, detail * n[2] / n[1].max(1e-6)),
                         ),
                     ))
                 } else {
                     up
                 };
                 let signed_depth = if w.kind == super::flow::Kind::River {
-                    (w.surface_height - w.bed_height).min(w.shore_distance)
+                    (height - w.bed_height).min(w.shore_distance)
                 } else {
-                    w.surface_height - w.bed_height
+                    height - w.bed_height
                 };
                 (
                     Vertex {
@@ -246,8 +278,8 @@ fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f
                         axis: up,
                         uv: [uv[0] - chart_origin[0], uv[2] - chart_origin[2]],
                         flow: w.downstream_direction,
-                        depth: (w.surface_height - w.bed_height).max(0.),
-                        thickness: (w.surface_height - w.bed_height).max(0.),
+                        depth: (height - w.bed_height).max(0.),
+                        thickness: (height - w.bed_height).max(0.),
                         class: match w.kind {
                             super::flow::Kind::River => 3,
                             super::flow::Kind::Lake => 2,
@@ -268,7 +300,7 @@ fn natural_surfaces_impl_visible(focus:V,_forward:V,bodies:&bodies::State,mean:f
     // ocean geography here to preserve its thread-local cache. The lake
     // shares the sample workers. Always join before assembling triangles.
     let ocean_ring=|m:&mut Mesh| {
-        if bodies.ocean && bodies.generated {super::horizon::append(m,frame,focus,mean,ocean,view);}
+        if bodies.ocean && bodies.generated {super::horizon::append(m,frame,focus,mean,ocean,view,skip_redundant);}
     };
     let lake_ring=|m:&mut Mesh| {
         if bodies.generated {super::lake_horizon::append(m,frame,focus,view);}
@@ -615,24 +647,71 @@ fn sample_grid<T: Send>(stride:usize, parallel:bool, needed:&[bool], sampled:&mu
  }
 }
 
+#[cfg(test)]
+pub(super) fn assert_mesh_bits(a: &Mesh, b: &Mesh) {
+    assert_eq!(a.indices, b.indices);
+    assert_eq!(a.truncated, b.truncated);
+    assert_eq!(a.visibility, b.visibility);
+    assert_eq!(a.vertices.len(), b.vertices.len());
+    for (a, b) in a.vertices.iter().zip(&b.vertices) {
+        for (a, b) in [a.position, a.normal, a.geometric, a.axis].into_iter()
+            .zip([b.position, b.normal, b.geometric, b.axis]) {
+            assert_eq!(a.map(f64::to_bits), b.map(f64::to_bits));
+        }
+        for (a, b) in [a.uv, a.flow].into_iter().zip([b.uv, b.flow]) {
+            assert_eq!(a.map(f64::to_bits), b.map(f64::to_bits));
+        }
+        assert_eq!([a.depth, a.thickness].map(f64::to_bits), [b.depth, b.thickness].map(f64::to_bits));
+        assert_eq!((a.class, a.flags), (b.class, b.flags));
+    }
+}
+
 #[cfg(test)]mod visibility_mesh_tests {
  use super::*;
+ #[test]
+ fn one_drainage_query_per_corner_including_dry_and_missing_beds() {
+    let r = crate::terrain::RADIUS;
+    let terrain = hydrology::State::default();
+    let wave = ocean::State::default();
+    let mut bodies = bodies::State { generated: true, ..Default::default() };
+    for authored in [false, true] {
+        if authored {
+            // The missing bed ends the authored path before drainage. The
+            // outer fallback still needs a first lookup in that case.
+            bodies.rivers.push(bodies::River {
+                id: 1, points: vec![[-240., r, 90.], [240., r, 90.]], width: 8.,
+            });
+        }
+        let run = |skip| {
+            GRID_DRAINAGE_CALLS.with(|n| n.set(0));
+            let (_, mesh) = natural_surfaces_impl_visible(
+                [0.,r+8.,0.], [0.,0.,-1.], &bodies, 0., &wave, &terrain,
+                false, None, None, true, skip,
+            );
+            (mesh, GRID_DRAINAGE_CALLS.with(|n| n.get()))
+        };
+        let (reference, before) = run(false);
+        let (optimized, after) = run(true);
+        assert_mesh_bits(&reference, &optimized);
+        assert_eq!(after, optimized.visibility.grid_samples);
+        assert!(before > after);
+        if !authored {
+            // The central 65 by 65 region never uses analytic fallback.
+            assert_eq!(before - after, after - 65*65);
+        }
+        eprintln!("Local drainage calls, authored={authored}, identical output: {before} -> {after}");
+    }
+ }
  #[test]fn deferred_dry_bed_preserves_generated_mesh_bits() {
   let r=crate::terrain::RADIUS;
   let bodies=bodies::State::parse(&serde_json::json!({"ocean":false,"generated":true,"rivers":[],"sources":[],"pools":[{"min":[-40.,r-70.,-300.],"max":[40.,r-64.,-240.]}],"sheets":[[[0.,r+10.,-50.],[1.,r+10.,-50.],[0.,r+5.,-60.]]]})).unwrap();
   let (bank,_)=crate::terrain::drainage::camera_bank();
   let mut sampled=0;
   for focus in [[0.,r+8.,0.],[bank[0],r+8.,bank[1]],[25.,r-64.,-272.]] {
-   let run=|reuse|{let(frame,mut mesh)=natural_surfaces_impl_visible(focus,[0.,0.,-1.],&bodies,0.,&Default::default(),&Default::default(),false,None,None,reuse);append_authored(&mut mesh,focus,frame,&bodies,None);(frame,mesh)};
+   let run=|reuse|{let(frame,mut mesh)=natural_surfaces_impl_visible(focus,[0.,0.,-1.],&bodies,0.,&Default::default(),&Default::default(),false,None,None,reuse,reuse);append_authored(&mut mesh,focus,frame,&bodies,None);(frame,mesh)};
    let (fa,a)=run(false);let(fb,b)=run(true);
    assert_eq!(fa.origin.map(f64::to_bits),fb.origin.map(f64::to_bits));
-   assert_eq!(a.indices,b.indices);assert_eq!(a.truncated,b.truncated);assert_eq!(a.visibility,b.visibility);
-   assert_eq!(a.vertices.len(),b.vertices.len());sampled+=a.vertices.len();
-   for (a,b) in a.vertices.iter().zip(&b.vertices) {
-    for (a,b) in [a.position,a.normal,a.geometric,a.axis].into_iter().zip([b.position,b.normal,b.geometric,b.axis]) {assert_eq!(a.map(f64::to_bits),b.map(f64::to_bits));}
-    for (a,b) in [a.uv,a.flow].into_iter().zip([b.uv,b.flow]) {assert_eq!(a.map(f64::to_bits),b.map(f64::to_bits));}
-    assert_eq!([a.depth,a.thickness].map(f64::to_bits),[b.depth,b.thickness].map(f64::to_bits));assert_eq!((a.class,a.flags),(b.class,b.flags));
-   }
+   assert_mesh_bits(&a,&b);sampled+=a.vertices.len();
   }
   assert!(sampled>1000,"must compare live natural, pool and sheet geometry");
  }
